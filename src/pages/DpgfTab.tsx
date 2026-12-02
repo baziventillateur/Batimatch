@@ -18,6 +18,7 @@ import { newItem, useStore } from '../store'
 import { linesOf } from '../lib/calc'
 import { UNITS, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole } from '../lib/parse'
 import { exportBlankDpgf } from '../lib/io'
+import { ProPaywall } from '../components/ProPaywall'
 import { fmtEur } from '../lib/format'
 import type { DpgfItem } from '../lib/types'
 import { AnimatedNumber, Button, Descriptif, Dialog, EmptyState, Menu, MenuItem, NumberInput, Progress, Segmented, Toggle, cx } from '../components/ui'
@@ -655,26 +656,13 @@ function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId
               {error}
             </p>
           )}
-          {paywall && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Button
-                variant="primary"
-                disabled={paying}
-                onClick={() => pay('price_1UiJIOIxnFq79wwOTWK6JARK')}
-              >
-                Annuel : 490 € TTC par an
-              </Button>
-              <Button variant="ghost" disabled={paying} onClick={() => pay('price_1UiJIQIxnFq79wwO2CMOgA9K')}>
-                Mensuel : 49 € TTC par mois
-              </Button>
-            </div>
-          )}
           <ul className="list-disc space-y-0.5 pl-5 text-[0.8125rem] leading-snug text-ink-2">
             <li>L’IA repère les chapitres, les désignations, les unités, les quantités et vos PU budget ; les montants et totaux sont ignorés.</li>
             <li>Rien n’est importé d’office : vous relisez et corrigez le résultat avant de valider.</li>
             <li>Le fichier est envoyé à Anthropic (Claude) pour être lu ; il n’est pas conservé par Batimatch.</li>
             <li>Fonction en bêta : 15 imports par 24 heures.</li>
           </ul>
+          <ProPaywall open={paywall} busy={paying} onClose={() => setPaywall(false)} onChoose={pay} />
         </div>
       )}
     </Dialog>
