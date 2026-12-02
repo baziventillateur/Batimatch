@@ -861,6 +861,8 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
   const [declining, setDeclining] = useState<ProjectBundle['catalog'][number] | null>(null)
   const [reason, setReason] = useState('')
   const [declineBusy, setDeclineBusy] = useState(false)
+  /** L'entreprise a déjà dit qu'elle répondrait à ce lot */
+  const intentOf = (lotId: string) => !!b.access.find((a) => a.lot_id === lotId && a.user_id === userId)?.intent_at
   const submitDecline = async () => {
     if (!declining || reason.trim().length < 3) return
     setDeclineBusy(true)
@@ -975,9 +977,9 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
                           closed || status === 'sent' ? 'border-line bg-sheet text-ink hover:border-ink-3' : 'border-plan-dark/40 bg-plan text-sheet hover:bg-plan-dark',
                         )}
                       >
-                        {closed ? 'Voir mon offre' : status === 'sent' ? 'Modifier mon offre' : priced > 0 || status === 'draft' ? 'Continuer ma réponse' : 'Répondre'}
+                        {closed ? 'Voir mon offre' : status === 'sent' ? 'Modifier mon offre' : priced > 0 || status === 'draft' ? 'Continuer ma réponse' : intentOf(lot.id) ? 'Répondre' : 'Accéder au dossier'}
                       </Link>
-                      {!closed && status !== 'sent' && (
+                      {!closed && status !== 'sent' && (priced > 0 || status === 'draft' || intentOf(lot.id)) && (
                         <Button size="sm" variant="ghost" className="self-center" onClick={() => setDeclining(lot)}>
                           Ne pas répondre
                         </Button>
@@ -1036,7 +1038,7 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
                             }
                           }}
                         >
-                          Demander l’accès
+                          Accéder au dossier
                         </Button>
                       )}
                     </div>

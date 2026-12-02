@@ -175,6 +175,7 @@ export default function OffersTab() {
                 >
                   <CompanyLogo name={m.profile?.company_name || '?'} url={m.profile?.logo_url} size={24} />
                   {m.profile?.company_name || 'Entreprise'}
+                  {bundle?.access.some((a) => a.lot_id === c.id && a.user_id === m.user_id && a.intent_at) && <span className="rounded-full bg-good-soft px-1.5 text-[0.75rem] font-medium text-good">va répondre</span>}
                   {reminders[m.user_id] && <span className="text-[0.75rem] text-ink-3">relancée</span>}
                 </button>
               </li>

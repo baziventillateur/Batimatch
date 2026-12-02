@@ -128,6 +128,10 @@ export interface Backend {
   decideLotAccess(lotId: string, userId: string, status: Exclude<AccessStatus, 'pending' | 'declined'>): Promise<void>
   /** Entreprise : ne pas répondre à un lot accessible, avec un motif obligatoire */
   declineLot(lotId: string, comment: string): Promise<void>
+  /** Entreprise : son accès au lot (statut, intention de répondre) */
+  getMyLotAccess(lotId: string): Promise<Pick<LotAccessRow, 'status' | 'intent_at'> | null>
+  /** Entreprise : prévient l'acheteur qu'elle répondra au lot */
+  confirmLotIntent(lotId: string): Promise<void>
   /** Entreprise : revenir sur un « ne pas répondre » */
   undeclineLot(lotId: string): Promise<void>
   /** Acheteur : relance par e-mail une entreprise acceptée qui n'a pas encore répondu. « example » : projet exemple, rien n'est envoyé. */

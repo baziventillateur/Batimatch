@@ -27,6 +27,8 @@ interface Mail {
   text: string
   /** Adresse de réponse, si ce n'est pas le contact Batimatch */
   replyTo?: string
+  /** Illustration animée (GIF) en tête de l'e-mail ; la première image du GIF est l'état final */
+  hero?: { src: string; alt: string }
 }
 
 /** Même charte que les e-mails de connexion (supabase/emails/code.html) */
@@ -64,6 +66,7 @@ function layout(m: Mail): string {
   <p style="margin:8px 0 0;font:400 15px/23px ${SANS};color:#C9D3DD;">${esc(m.subtitle)}</p>
  </td></tr>
  <tr><td class="bm-pad" bgcolor="#ffffff" style="background:#ffffff;border-radius:0 0 14px 14px;padding:32px 40px 34px;border:1px solid #D3DBE3;border-top:0;">
+  ${m.hero ? `<img src="${esc(m.hero.src)}" width="480" alt="${esc(m.hero.alt)}" style="display:block;width:100%;max-width:480px;height:auto;border-radius:12px;margin:0 0 6px;border:0;">` : ''}
   ${m.bodyHtml}
   <div style="height:24px;line-height:24px;font-size:0;">&nbsp;</div>
   <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${esc(m.cta.url)}" style="height:48px;v-text-anchor:middle;width:260px;" arcsize="12%" stroke="f" fillcolor="#2A5C8F"><center style="color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">${esc(m.cta.label)}</center></v:roundrect><![endif]-->
@@ -115,6 +118,7 @@ function compose(n: Notification): Mail | null {
       subtitle: 'Une entreprise souhaite répondre à l’un de vos lots.',
       bodyHtml: facts([['Entreprise', company], ['Contact', n.data.contact ?? ''], ['Lot', lot], ['Projet', project]]) +
         p('Tant que vous n’avez pas accepté, l’entreprise ne voit ni la DPGF ni les autres offres.'),
+      hero: { src: `${SITE}/mail/consultation.gif`, alt: 'Le comparatif de vos offres se construit à mesure qu’elles arrivent' },
       cta: { label: 'Voir la demande', url },
       reason: 'Vous recevez cet e-mail parce que vous êtes l’acheteur de ce projet sur Batimatch.',
       text: `${company} demande l'accès au lot ${lot} (projet ${project}).\nContact : ${n.data.contact ?? ''}\n\nAccepter ou refuser : ${url}`,
@@ -297,6 +301,7 @@ Deno.serve(async (req) => {
         (online.length ? p('Vous y saisissez vos prix unitaires dans la DPGF et joignez votre notice technique, avant la date de remise.') : '') +
         (drafts ? p(`${drafts === lots.length ? 'La DPGF n’est pas encore en ligne' : 'Une partie des DPGF n’est pas encore en ligne'} : vous recevrez un e-mail dès sa publication. D’ici là, vous pouvez déjà vous connecter.`) : '') +
         p('Si vous ne souhaitez pas répondre, indiquez-le sur la page du lot : l’acheteur en sera informé.'),
+      hero: { src: `${SITE}/mail/chiffrage.gif`, alt: 'Une DPGF chiffrée ligne après ligne, puis l’offre envoyée' },
       cta: { label: inv.user_id ? 'Ouvrir le projet' : 'Créer mon compte et répondre', url },
       reason: `Vous recevez cet e-mail parce que ${company} vous a invité à répondre à une consultation sur Batimatch.`,
       text: `${who} vous invite à répondre sur Batimatch.\nProjet : ${pr.name}\n${lots.map((l) => `- ${l.name}${l.status === 'draft' ? ' (DPGF bientôt en ligne)' : l.due_date ? ` (à remettre le ${day(l.due_date)})` : ''}`).join('\n')}\n\n${steps}\n\n${url}`,

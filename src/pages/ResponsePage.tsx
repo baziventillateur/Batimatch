@@ -12,6 +12,7 @@ import { Button, CompanyLogo, Dialog, ErrorBox, Field, Loading, NumberInput, Spi
 import { ExtrasEditor, MobileTotalBar, PriceGrid, Recap, useOfferTotals } from './OfferEditor'
 import { SaveIndicator } from './ConsultationLayout'
 import { TechNoteField } from '../components/TechNote'
+import { IntentPanel } from '../components/IntentPanel'
 import { StatusPill } from './ProjectPage'
 
 /** Espace entreprise : répondre à un lot (DPGF), jusqu'à la date de rendu */
@@ -139,6 +140,8 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
           </div>
         </dl>
       </section>
+
+      <IntentPanel lotId={c.id} pid={pid} hidden={closed || sent || !nothingYet} />
 
       {closed ? (
         <p className="flex items-center gap-2 rounded-md border border-line bg-paper px-4 py-3 text-[0.9062rem]">

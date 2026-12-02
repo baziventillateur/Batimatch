@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, ShieldCheck, UserPlus, X } from 'lucide-react'
+import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import type { NotificationRow } from '../data/rows'
 import { Button, IconButton, cx } from './ui'
@@ -157,6 +157,7 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
     sso_requested: { icon: <ShieldCheck size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> demande la connexion SSO</> },
     offer_reminder: { icon: <BellRing size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{d.buyer || 'L’acheteur'}</strong> vous relance : votre offre est attendue pour le lot <strong className="font-semibold">{lot}</strong>{d.due ? <>, avant le {d.due}</> : null}</> },
     lot_published: { icon: <Send size={16} />, tone: 'bg-good-soft text-good', text: <>La DPGF du lot <strong className="font-semibold">{lot}</strong> est en ligne{d.due ? <>, à remettre avant le {d.due}</> : null}. Vous pouvez répondre.</> },
+    lot_intent: { icon: <ThumbsUp size={16} />, tone: 'bg-good-soft text-good', text: <><strong className="font-semibold">{company}</strong> va répondre au lot <strong className="font-semibold">{lot}</strong></> },
     lot_declined: { icon: <CircleSlash size={16} />, tone: 'bg-paper text-ink-2', text: <><strong className="font-semibold">{company}</strong> ne répondra pas au lot <strong className="font-semibold">{lot}</strong></> },
   }[n.kind]
   return (

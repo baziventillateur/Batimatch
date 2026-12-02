@@ -54,9 +54,11 @@ export interface LotAccessRow {
   decided_at: string | null
   /** Motif de « ne pas répondre », visible de l'acheteur */
   comment?: string | null
+  /** L'entreprise a confirmé qu'elle répondra au lot */
+  intent_at?: string | null
 }
 
-export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'sso_requested' | 'offer_reminder' | 'lot_published'
+export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published'
 
 /** Invitation d'une entreprise par e-mail, sur un ou plusieurs lots */
 export interface InvitationRow {

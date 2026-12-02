@@ -224,6 +224,14 @@ export function createSupabaseBackend(): Backend {
       const { data } = await sb.auth.getUser()
       check(await sb.from('lot_access').update({ status: 'declined', comment: comment.trim(), decided_at: new Date().toISOString() }).eq('lot_id', lotId).eq('user_id', data.user?.id ?? ''))
     },
+    async getMyLotAccess(lotId) {
+      const { data } = await sb.auth.getUser()
+      const r = await sb.from('lot_access').select('status, intent_at').eq('lot_id', lotId).eq('user_id', data.user?.id ?? '').maybeSingle()
+      return (r.data as Pick<LotAccessRow, 'status' | 'intent_at'> | null) ?? null
+    },
+    async confirmLotIntent(lotId) {
+      check(await sb.rpc('confirm_lot_intent', { p_lot: lotId }))
+    },
     async undeclineLot(lotId) {
       const { data } = await sb.auth.getUser()
       check(await sb.from('lot_access').update({ status: 'approved', comment: null, decided_at: new Date().toISOString() }).eq('lot_id', lotId).eq('user_id', data.user?.id ?? ''))

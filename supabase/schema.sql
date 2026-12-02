@@ -1624,3 +1624,37 @@ end;
 $$;
 revoke all on function public.admin_audience() from public, anon;
 grant execute on function public.admin_audience() to authenticated;
+
+-- ─── Intention de réponse : l'entreprise dit d'abord si elle répond au lot ───────
+alter table public.lot_access add column if not exists intent_at timestamptz;
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check
+  check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published'));
+
+create or replace function public.confirm_lot_intent(p_lot uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_lot public.lots;
+  v_project public.projects;
+  v_company public.profiles;
+begin
+  update public.lot_access set intent_at = now()
+  where lot_id = p_lot and user_id = auth.uid() and status = 'approved' and intent_at is null;
+  if not found then return; end if;
+  select * into v_lot from public.lots where id = p_lot;
+  select * into v_project from public.projects where id = v_lot.project_id;
+  if v_project.is_example then return; end if;
+  select * into v_company from public.profiles where id = auth.uid();
+  insert into public.notifications (user_id, kind, project_id, lot_id, actor_id, data)
+  values (v_project.owner_id, 'lot_intent', v_project.id, v_lot.id, auth.uid(), jsonb_build_object(
+    'project', v_project.name, 'lot', v_lot.name,
+    'company', coalesce(nullif(v_company.company_name, ''), trim(v_company.first_name || ' ' || v_company.last_name)),
+    'contact', trim(coalesce(v_company.first_name, '') || ' ' || coalesce(v_company.last_name, ''))));
+end;
+$$;
+revoke all on function public.confirm_lot_intent(uuid) from public, anon;
+grant execute on function public.confirm_lot_intent(uuid) to authenticated;

@@ -455,6 +455,19 @@ export function createMockBackend(): Backend {
       save()
       await delay(null)
     },
+    async getMyLotAccess(lotId) {
+      const a = db.access.find((x) => x.lot_id === lotId && x.user_id === me())
+      return delay(a ? { status: a.status, intent_at: a.intent_at ?? null } : null)
+    },
+    async confirmLotIntent(lotId) {
+      const a = db.access.find((x) => x.lot_id === lotId && x.user_id === me())
+      if (a && a.status === 'approved' && !a.intent_at) {
+        a.intent_at = now()
+        notify('lot_intent', lotId, a.user_id, true)
+        save()
+      }
+      await delay(null)
+    },
     async undeclineLot(lotId) {
       const a = db.access.find((x) => x.lot_id === lotId && x.user_id === me())
       if (!a || a.status !== 'declined' || !lotOpen(lotId)) throw new Error('Action non autorisée sur ce lot.')
