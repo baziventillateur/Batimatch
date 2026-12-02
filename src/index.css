@@ -198,7 +198,7 @@
 
   /* Cartouche : bloc-titre inspiré des plans d'exécution */
   .cartouche {
-    @apply rounded-[10px] border border-ink/70 bg-sheet overflow-hidden;
+    @apply rounded-[10px] border border-ink/70 bg-sheet;
     background-image: linear-gradient(var(--sheet-top), var(--sheet-bottom));
     box-shadow: var(--shadow-2);
   }
