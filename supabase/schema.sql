@@ -1658,3 +1658,26 @@ end;
 $$;
 revoke all on function public.confirm_lot_intent(uuid) from public, anon;
 grant execute on function public.confirm_lot_intent(uuid) to authenticated;
+
+-- Email du profil synchronisé avec l'adresse de connexion (auth.users)
+update public.profiles p set email = u.email, updated_at = now() from auth.users u where u.id = p.id and p.email is distinct from u.email;
+
+create or replace function public.sync_profile_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.email is distinct from old.email then
+    update public.profiles set email = coalesce(new.email, ''), updated_at = now() where id = new.id;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.sync_profile_email() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_email_changed on auth.users;
+create trigger on_auth_user_email_changed
+  after update of email on auth.users
+  for each row execute function public.sync_profile_email();
