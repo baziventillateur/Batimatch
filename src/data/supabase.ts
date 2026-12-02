@@ -230,6 +230,15 @@ export function createSupabaseBackend(): Backend {
       }
       return out as { rows: string[][]; truncated: boolean; left: number }
     },
+    async startCheckout(priceId) {
+      const { data: out, error } = await sb.functions.invoke('stripe-checkout', { body: { price_id: priceId } })
+      if (error || !out?.url) {
+        const ctx = (error as { context?: Response } | null)?.context
+        const code = ctx && typeof ctx.json === 'function' ? await ctx.json().then((j: { error?: string }) => j?.error, () => null) : null
+        throw new Error(code || 'stripe_failed')
+      }
+      return out.url as string
+    },
     async inviteCompany(projectId, email, lotIds) {
       return check(await sb.rpc('invite_company', { p_project: projectId, p_email: email, p_lots: lotIds })) as 'sent' | 'example'
     },

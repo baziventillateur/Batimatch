@@ -9,6 +9,8 @@ const MODEL = 'claude-sonnet-5-5'
 const MAX_BYTES = 7 * 1024 * 1024
 const MAX_TEXT = 150_000
 const DAILY = 15
+// Essais gratuits par compte, sans abonnement actif : seuls les imports réussis comptent
+const FREE_AI = 2
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -60,6 +62,13 @@ Deno.serve(async (req) => {
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
   const { count } = await sb.from('ai_imports').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', since)
   if ((count ?? 0) >= DAILY) return json({ error: 'ai_quota' }, 429)
+
+  const { data: sub } = await sb.from('subscriptions').select('status, current_period_end').eq('user_id', user.id).maybeSingle()
+  const pro = !!sub && ['active', 'trialing'].includes(sub.status) && !!sub.current_period_end && new Date(sub.current_period_end) > new Date()
+  if (!pro) {
+    const { count: used } = await sb.from('ai_imports').select('id', { count: 'exact', head: true }).eq('user_id', user.id).not('lines', 'is', null)
+    if ((used ?? 0) >= FREE_AI) return json({ error: 'ai_paywall', free: FREE_AI }, 402)
+  }
 
   let bytes: Uint8Array
   try {

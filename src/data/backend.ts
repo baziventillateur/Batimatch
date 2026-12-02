@@ -103,6 +103,8 @@ export interface Backend {
   remindCompany(lotId: string, userId: string): Promise<'sent' | 'example'>
   /** Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité]. */
   importDpgfFile(lotId: string, file: File): Promise<{ rows: string[][]; truncated: boolean; left: number }>
+  /** Acheteur : ouvre le paiement Stripe Checkout d'une formule (prix Batimatch Pro) ; renvoie l'URL */
+  startCheckout(priceId: string): Promise<string>
   /** Acheteur : invite une adresse e-mail sur des lots du projet (e-mail avec le lien pour répondre) */
   inviteCompany(projectId: string, email: string, lotIds: string[]): Promise<'sent' | 'example'>
   /** Acheteur : invitations envoyées sur le projet */
@@ -142,6 +144,9 @@ export function errorMessage(e: unknown): string {
   if (/sso_email/.test(raw)) return 'Cette adresse e-mail ne semble pas valide.'
   if (/sso_company|sso_contact/.test(raw)) return 'Indiquez le nom de l’entreprise et celui du contact.'
   if (/ai_not_configured/.test(raw)) return 'L’import par IA n’est pas encore activé sur Batimatch.'
+  if (/stripe_not_configured|stripe_failed/.test(raw)) return 'Le paiement n’est pas disponible pour le moment. Réessayez plus tard.'
+  if (/already_pro/.test(raw)) return 'Votre abonnement Batimatch Pro est déjà actif.'
+  if (/ai_paywall/.test(raw)) return 'Vos 2 essais gratuits de l’IA sont utilisés. Passez à Batimatch Pro pour continuer.'
   if (/ai_quota/.test(raw)) return 'Limite atteinte : 15 imports par IA par 24 heures. Réessayez demain, ou collez le DPGF depuis Excel.'
   if (/ai_too_big/.test(raw)) return 'Ce fichier est trop volumineux pour l’import par IA (7 Mo ou environ 100 pages au maximum). Découpez-le par lot.'
   if (/ai_format/.test(raw)) return 'Format non pris en charge : déposez un PDF, un Excel (.xlsx, .xls) ou un CSV.'

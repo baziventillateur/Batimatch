@@ -560,6 +560,8 @@ function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [paywall, setPaywall] = useState(false)
+  const [paying, setPaying] = useState(false)
   const [over, setOver] = useState(false)
   const [secs, setSecs] = useState(0)
   useEffect(() => {
@@ -576,15 +578,28 @@ function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId
     }
   }, [open])
 
+  const pay = async (priceId: string) => {
+    setPaying(true)
+    try {
+      window.location.href = await api.startCheckout(priceId)
+    } catch (e) {
+      setError(errorMessage(e))
+      setPaying(false)
+    }
+  }
+
   const run = async (f: File) => {
     setFile(f)
     setError(null)
+    setPaywall(false)
     if (f.size > 7 * 1024 * 1024) return setError(errorMessage(new Error('ai_too_big')))
     setBusy(true)
     try {
       const out = await api.importDpgfFile(lotId, f)
       onRows(out.rows.map((r) => r.join('\t')).join('\n'))
     } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e)
+      setPaywall(/ai_paywall/.test(raw))
       setError(errorMessage(e))
     }
     setBusy(false)
@@ -640,8 +655,22 @@ function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId
               {error}
             </p>
           )}
+          {paywall && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button
+                variant="primary"
+                disabled={paying}
+                onClick={() => pay('price_1UiJIOIxnFq79wwOTWK6JARK')}
+              >
+                Annuel : 490 € TTC par an
+              </Button>
+              <Button variant="ghost" disabled={paying} onClick={() => pay('price_1UiJIQIxnFq79wwO2CMOgA9K')}>
+                Mensuel : 49 € TTC par mois
+              </Button>
+            </div>
+          )}
           <ul className="list-disc space-y-0.5 pl-5 text-[0.8125rem] leading-snug text-ink-2">
-            <li>L’IA repère les chapitres, les désignations, les unités et les quantités ; les prix sont ignorés.</li>
+            <li>L’IA repère les chapitres, les désignations, les unités, les quantités et vos PU budget ; les montants et totaux sont ignorés.</li>
             <li>Rien n’est importé d’office : vous relisez et corrigez le résultat avant de valider.</li>
             <li>Le fichier est envoyé à Anthropic (Claude) pour être lu ; il n’est pas conservé par Batimatch.</li>
             <li>Fonction en bêta : 15 imports par 24 heures.</li>

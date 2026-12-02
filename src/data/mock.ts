@@ -449,6 +449,10 @@ export function createMockBackend(): Backend {
       save()
       await delay(null)
     },
+    async startCheckout() {
+      // Démo : pas de paiement réel
+      throw new Error('stripe_failed')
+    },
     async importDpgfFile(lotId, file) {
       guard(lotProject(lotId))
       if (!/\.(pdf|xlsx?|xlsm|csv)$/i.test(file.name)) throw new Error('ai_format')
