@@ -73,6 +73,8 @@ interface State {
   setItems: (cid: string, items: DpgfItem[]) => void
   updateItem: (cid: string, itemId: string, patch: Partial<DpgfItem>) => void
   insertItems: (cid: string, items: DpgfItem[], afterId?: string | null) => void
+  /** Importe des lignes de DPGF avec leurs PU budget (remplace ou ajoute en fin). */
+  importItems: (cid: string, items: DpgfItem[], replace: boolean, prices: Record<string, number>) => void
   removeItem: (cid: string, itemId: string) => void
   moveItem: (cid: string, itemId: string, delta: number) => void
 
@@ -118,6 +120,12 @@ export const useStore = create<State>()((set, get) => {
     updateConsultation: (id, patch) => patchC(id, (c) => ({ ...c, ...patch })),
 
     setItems: (cid, items) => patchC(cid, (c) => ({ ...c, items })),
+    importItems: (cid, items, replace, prices) =>
+      patchC(cid, (c) => ({
+        ...c,
+        items: replace ? items : [...c.items, ...items],
+        budgetPrices: { ...c.budgetPrices, ...prices },
+      })),
     updateItem: (cid, itemId, patch) =>
       patchC(cid, (c) => ({ ...c, items: c.items.map((it) => (it.id === itemId ? { ...it, ...patch } : it)) })),
     insertItems: (cid, items, afterId) =>

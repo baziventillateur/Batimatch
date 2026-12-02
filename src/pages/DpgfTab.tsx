@@ -58,9 +58,10 @@ function renumber(items: DpgfItem[]): DpgfItem[] {
 export default function DpgfTab() {
   const c = useC()
   const updateItem = useStore((s) => s.updateItem)
-  const insertItems = useStore((s) => s.insertItems)
   const removeItem = useStore((s) => s.removeItem)
   const moveItem = useStore((s) => s.moveItem)
+  const importItems = useStore((s) => s.importItems)
+  const insertItems = useStore((s) => s.insertItems)
   const setItems = useStore((s) => s.setItems)
   const updateConsultation = useStore((s) => s.updateConsultation)
   const [pasting, setPasting] = useState(false)
@@ -168,7 +169,7 @@ export default function DpgfTab() {
           Copiez les colonnes N°, désignation, unité et quantité de votre DPGF Excel, puis collez-les : Batimatch reconnaît les
           colonnes et crée les chapitres. Ou déposez le fichier (PDF ou Excel) : l’IA en extrait les lignes, vous les relisez avant d’importer.
         </EmptyState>
-        <PasteDpgfDialog open={pasting} onClose={closePaste} initialText={aiText} hasItems={false} onImport={(items) => setItems(c.id, items)} />
+        <PasteDpgfDialog open={pasting} onClose={closePaste} initialText={aiText} hasItems={false} onImport={(items, _replace, prices) => importItems(c.id, items, true, prices)} />
         {aiDialog}
       </>
     )
@@ -375,14 +376,17 @@ export default function DpgfTab() {
         initialText={aiText}
         hasItems={c.items.length > 0}
         canReplace={c.offers.length === 0}
-        onImport={(items, replace) => (replace ? setItems(c.id, items) : insertItems(c.id, items, null))}
+        onImport={(items, replace, prices) => importItems(c.id, items, replace, prices)}
       />
       {aiDialog}
     </div>
   )
 }
 
-const ROLE_LABEL: Record<ColumnRole, string> = { ref: 'N°', label: 'Désignation', desc: 'Descriptif', unit: 'Unité', qty: 'Quantité', ignore: 'Ignorer' }
+const ROLE_LABEL: Record<ColumnRole, string> = { ref: 'N°', label: 'Désignation', desc: 'Descriptif', unit: 'Unité', qty: 'Quantité', pu: 'PU budget', ignore: 'Ignorer' }
+
+/** Colonnes renvoyées par l'import IA : N°, désignation, unité, quantité, PU budget. */
+const AI_ROLES: ColumnRole[] = ['ref', 'label', 'unit', 'qty', 'pu']
 
 function PasteDpgfDialog({
   open,
@@ -396,7 +400,7 @@ function PasteDpgfDialog({
   initialText?: string | null
   open: boolean
   onClose: () => void
-  onImport: (items: DpgfItem[], replace: boolean) => void
+  onImport: (items: DpgfItem[], replace: boolean, prices: Record<string, number>) => void
   hasItems: boolean
   canReplace?: boolean
 }) {
@@ -410,8 +414,13 @@ function PasteDpgfDialog({
   const [mode, setMode] = useState<'append' | 'replace'>('append')
   const rows = useMemo(() => splitClipboard(text), [text])
   const guessed = useMemo(() => guessDpgfColumns(rows), [rows])
-  const activeRoles = roles && roles.length === guessed.length ? roles : guessed
-  const items = useMemo(() => rowsToItems(rows, activeRoles, chapters), [rows, activeRoles, chapters])
+  const activeRoles = roles && roles.length === guessed.length ? roles : fromAi && guessed.length === AI_ROLES.length ? AI_ROLES : guessed
+  const parsed = useMemo(() => {
+    const prices: Record<string, number> = {}
+    const items = rowsToItems(rows, activeRoles, chapters, prices)
+    return { items, prices }
+  }, [rows, activeRoles, chapters])
+  const { items } = parsed
   const width = activeRoles.length
 
   const close = () => {
@@ -435,7 +444,7 @@ function PasteDpgfDialog({
             variant="primary"
             disabled={!items.length}
             onClick={() => {
-              onImport(items, mode === 'replace')
+              onImport(items, mode === 'replace', parsed.prices)
               close()
             }}
           >
@@ -454,7 +463,7 @@ function PasteDpgfDialog({
           </p>
         ) : (
           <p className="text-[0.875rem] text-ink-2">
-            Dans Excel, sélectionnez les colonnes N°, désignation, unité et quantité (sans les prix), copiez, puis collez ici.
+            Dans Excel, sélectionnez les colonnes N°, désignation, unité et quantité, et la colonne PU budget si vous voulez la garder, copiez, puis collez ici.
           </p>
         )}
         <textarea

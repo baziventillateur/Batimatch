@@ -79,7 +79,7 @@ const looksLikeUnit = (s: string) => {
 }
 const looksLikeRef = (s: string) => /^[A-Za-z]{0,4}\s?[\d]+([.-][\dA-Za-z]+)*\.?$/.test(s.trim()) && s.trim().length <= 12
 
-export type ColumnRole = 'ref' | 'label' | 'desc' | 'unit' | 'qty' | 'ignore'
+export type ColumnRole = 'ref' | 'label' | 'desc' | 'unit' | 'qty' | 'pu' | 'ignore'
 
 /** Devine le rôle de chaque colonne d'un collage de DPGF. */
 export function guessDpgfColumns(rows: string[][]): ColumnRole[] {
@@ -114,7 +114,13 @@ export function guessDpgfColumns(rows: string[][]): ColumnRole[] {
 }
 
 /** Construit des lignes de DPGF depuis un collage. Une ligne sans unité ni quantité devient un chapitre. */
-export function rowsToItems(rows: string[][], roles: ColumnRole[], chaptersFromEmpty = true): DpgfItem[] {
+export function rowsToItems(
+  rows: string[][],
+  roles: ColumnRole[],
+  chaptersFromEmpty = true,
+  /** Si fourni, reçoit les PU budget par id de ligne (colonne « pu »). */
+  budgetPrices?: Record<string, number>,
+): DpgfItem[] {
   const col = (r: string[], role: ColumnRole) => {
     const i = roles.indexOf(role)
     return i >= 0 ? (r[i] ?? '').trim() : ''
@@ -125,10 +131,13 @@ export function rowsToItems(rows: string[][], roles: ColumnRole[], chaptersFromE
     const ref = col(r, 'ref')
     const unit = normalizeUnit(col(r, 'unit'))
     const qty = parseNumber(col(r, 'qty'))
+    const pu = parseNumber(col(r, 'pu'))
     if (!label && !ref) continue
     const isChapter = chaptersFromEmpty && !unit && qty == null
+    const id = uid()
+    if (budgetPrices && pu != null && !isChapter) budgetPrices[id] = pu
     out.push({
-      id: uid(),
+      id,
       kind: isChapter ? 'chapter' : 'line',
       ref,
       label: label || ref,

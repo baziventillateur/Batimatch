@@ -1,5 +1,5 @@
 // Import d'un DPGF par IA (bêta) : l'acheteur dépose un PDF ou un Excel, la fonction le fait lire
-// par Claude et renvoie les lignes (N°, désignation, unité, quantité) sous forme de tableau.
+// par Claude et renvoie les lignes (N°, désignation, unité, quantité) sous forme de tableau (N°, désignation, unité, quantité, PU budget).
 // Rien n'est écrit dans le lot : l'acheteur relit le résultat dans l'appli avant de l'importer.
 // La clé Anthropic reste côté serveur (secret ANTHROPIC_API_KEY) ; 15 imports par compte et par 24 h.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -21,14 +21,15 @@ const PROMPT = `Tu extrais un DPGF (décomposition du prix global et forfaitaire
 Recopie toutes les lignes du document, dans l'ordre, sans en inventer ni en résumer.
 
 Réponds uniquement par un tableau, une ligne par ligne du DPGF, colonnes séparées par une tabulation, sans en-tête, sans phrase avant ni après, sans mise en forme :
-N°<TAB>Désignation<TAB>Unité<TAB>Quantité
+N°<TAB>Désignation<TAB>Unité<TAB>Quantité<TAB>PU budget HT
 
 Règles :
-- Titre de chapitre ou de sous-chapitre : N° et désignation seulement, unité et quantité vides.
+- Titre de chapitre ou de sous-chapitre : N° et désignation seulement, les trois dernières colonnes vides.
 - Ligne d'ouvrage : unité telle qu'écrite (m2, m3, ml, u, ens, ft, kg…) et quantité en nombre avec une virgule décimale, sans séparateur de milliers. Si la quantité est absente, laisse-la vide.
+- PU budget HT : le prix unitaire HT écrit dans le document, sans symbole ni espace de milliers, avec une virgule décimale. Si la colonne est vide ou absente, laisse-la vide. Ne prends jamais un montant de ligne (PU × quantité) à la place du prix unitaire.
 - Garde la numérotation du document (1, 1.1, 2.3.4, PSE 1…). S'il n'y en a pas, laisse N° vide.
 - Désignation sur une seule ligne, sans tabulation ; si elle court sur plusieurs lignes dans le document, réunis-les.
-- Ignore les prix unitaires, les montants, les totaux, les sous-totaux, la TVA, les en-têtes et pieds de page, les cartouches et les signatures.
+- Ignore les montants de ligne, les totaux, les sous-totaux, la TVA, les en-têtes et pieds de page, les cartouches et les signatures.
 - Si le document contient plusieurs lots ou plusieurs feuilles, extrais-les tous à la suite, chaque lot commençant par une ligne de chapitre à son nom.
 - Si le document n'est pas un DPGF ou un bordereau de prix (aucune liste d'ouvrages), réponds exactement : AUCUN_DPGF`
 
@@ -124,7 +125,7 @@ Deno.serve(async (req) => {
     .split('\n')
     .map((l) => l.replace(/\r/g, '').split('\t').map((c) => c.trim()))
     .filter((r) => r.length >= 2 && (r[0] || r[1]))
-    .map((r) => [r[0] ?? '', r[1] ?? '', r[2] ?? '', r[3] ?? ''])
+    .map((r) => [r[0] ?? '', r[1] ?? '', r[2] ?? '', r[3] ?? '', r[4] ?? ''])
   if (!rows.length) return json({ error: 'ai_no_dpgf' }, 422)
   if (log?.id) await sb.from('ai_imports').update({ lines: rows.length }).eq('id', log.id)
   return json({ rows, truncated: out.stop_reason === 'max_tokens', left: Math.max(0, DAILY - (count ?? 0) - 1) })
