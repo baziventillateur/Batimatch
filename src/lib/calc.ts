@@ -49,11 +49,14 @@ export function linesOf(items: DpgfItem[]): LineRef[] {
 
 export const qtyOf = (it: DpgfItem) => it.qty ?? 0
 
+/** Quantité retenue pour une offre : celle de l'entreprise si elle l'a modifiée, sinon celle du DPGF */
+export const offerQtyOf = (offer: Offer, it: DpgfItem): number => offer.quantities?.[it.id] ?? qtyOf(it)
+
 /** Montant d'une ligne pour une offre : null si non chiffrée, 0 si « inclus » */
-export function lineAmount(price: PriceValue | undefined, it: DpgfItem): number | null {
+export function lineAmount(price: PriceValue | undefined, it: DpgfItem, qty: number = qtyOf(it)): number | null {
   if (price === undefined) return null
   if (price === 'inclus') return 0
-  return price * qtyOf(it)
+  return price * qty
 }
 
 /** Montant de base déclaré par l'offre (avant remise, lignes non chiffrées exclues) */
@@ -61,7 +64,7 @@ export function declaredBase(offer: Offer, items: DpgfItem[]): number {
   return sum(
     linesOf(items)
       .filter((l) => l.item.scope === 'base')
-      .map((l) => lineAmount(offer.prices[l.item.id], l.item) ?? 0),
+      .map((l) => lineAmount(offer.prices[l.item.id], l.item, offerQtyOf(offer, l.item)) ?? 0),
   )
 }
 
@@ -105,6 +108,8 @@ export interface LineCell {
   offerId: string
   price: PriceValue | undefined
   amount: number | null
+  /** Quantité retenue par l'entreprise pour cette ligne */
+  qty: number
   /** Écart du PU à la médiane des autres prix (0,25 = +25 %) */
   deviation: number | null
   flag: CellFlag
@@ -231,7 +236,8 @@ export function analyze(c: Consultation): Analysis {
     const max = numeric.length ? Math.max(...numeric) : null
     const cells: LineCell[] = offers.map((o) => {
       const price = o.prices[item.id]
-      const amount = lineAmount(price, item)
+      const qty = offerQtyOf(o, item)
+      const amount = lineAmount(price, item, qty)
       let deviation: number | null = null
       let flag: CellFlag = 'ok'
       if (price === undefined) flag = 'missing'
@@ -254,7 +260,7 @@ export function analyze(c: Consultation): Analysis {
         const ref = fillMode === 'max' ? max : med
         filled = (ref ?? 0) * qtyOf(item)
       }
-      return { offerId: o.id, price, amount, deviation, flag, isMin: false, filled }
+      return { offerId: o.id, price, amount, qty, deviation, flag, isMin: false, filled }
     })
     if (min != null && numeric.length >= 2) {
       cells.forEach((cell) => {
@@ -285,7 +291,7 @@ export function analyze(c: Consultation): Analysis {
       declared += cell.amount ?? 0
       fill += cell.filled
       if (typeof cell.price === 'number' && l.median != null && cell.price > l.median) {
-        overMedian += (cell.price - l.median) * qtyOf(l.item)
+        overMedian += (cell.price - l.median) * cell.qty
       }
       const key = l.chapterId ?? '_'
       chapterTotals[key] = (chapterTotals[key] ?? 0) + (cell.amount ?? 0) + cell.filled

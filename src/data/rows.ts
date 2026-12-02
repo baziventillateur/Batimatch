@@ -176,6 +176,7 @@ export interface OfferRow {
   logo_url: string | null
   received_at: string | null
   prices: Record<string, PriceValue>
+  quantities?: Record<string, number>
   discount_pct: number
   extras: Extra[]
   duration_weeks: number | null
@@ -274,6 +275,7 @@ export const toOffer = (r: OfferRow): Offer => ({
   reserves: r.reserves ?? '',
   message: r.message ?? '',
   techNote: r.tech_note ?? null,
+  quantities: r.quantities ?? {},
 })
 
 export const fromOffer = (o: Offer, lotId: string): OfferRow => ({
@@ -298,6 +300,7 @@ export const fromOffer = (o: Offer, lotId: string): OfferRow => ({
   reserves: o.reserves,
   message: o.message,
   tech_note: o.techNote ?? null,
+  quantities: o.quantities ?? {},
   submitted_at: o.submittedAt,
 })
 

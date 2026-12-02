@@ -5,7 +5,7 @@ import { useC } from './ConsultationLayout'
 import { useStore } from '../store'
 import { useAuth } from '../data/auth'
 import { api, errorMessage } from '../data'
-import { activeOffers, ANOMALY_THRESHOLD, companyKey, linesOf, median, offerLabel, qtyOf } from '../lib/calc'
+import { activeOffers, ANOMALY_THRESHOLD, companyKey, linesOf, median, offerLabel, offerQtyOf } from '../lib/calc'
 import { fmtDate, fmtEur, fmtEur2, fmtNum } from '../lib/format'
 import { guessPriceColumn, parseNumber, parsePrice, splitClipboard } from '../lib/parse'
 import { resizeImage } from '../lib/image'
@@ -243,7 +243,7 @@ export function useOfferTotals(c: Consultation, offer: Offer) {
     let filled = 0
     for (const l of lines) {
       const p = offer.prices[l.item.id]
-      const amount = p === undefined ? 0 : p === 'inclus' ? 0 : p * qtyOf(l.item)
+      const amount = p === undefined ? 0 : p === 'inclus' ? 0 : p * offerQtyOf(offer, l.item)
       if (l.item.scope === 'base') {
         base += amount
         if (p !== undefined) filled++
@@ -364,6 +364,14 @@ export function PriceGrid({
   }, [showBudget])
   const setPrice = useStore((s) => s.setPrice)
   const setPrices = useStore((s) => s.setPrices)
+  const updateOffer = useStore((s) => s.updateOffer)
+  /** Quantité saisie par l'entreprise ; vide ou égale au DPGF = pas de modification */
+  const setQty = (itemId: string, v: number | null, dpgf: number | null) => {
+    const q = { ...(offer.quantities ?? {}) }
+    if (v == null || v === dpgf) delete q[itemId]
+    else q[itemId] = v
+    updateOffer(c.id, offer.id, { quantities: q })
+  }
   const [filter, setFilter] = useState<'all' | 'todo'>('all')
   const [todoSnapshot, setTodoSnapshot] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
@@ -393,7 +401,7 @@ export function PriceGrid({
         continue
       }
       const p = offer.prices[it.id]
-      if (chapter && typeof p === 'number') chapter.subtotal += p * qtyOf(it)
+      if (chapter && typeof p === 'number') chapter.subtotal += p * offerQtyOf(offer, it)
       if (filter === 'todo' && !todoSnapshot.has(it.id)) continue
       if (q && !norm(`${it.ref} ${it.label}`).includes(q)) continue
       out.push({ kind: 'line', item: it, idx: idx++ })
@@ -463,7 +471,7 @@ export function PriceGrid({
         )}
       </div>
 
-      {showBudget && budgetPrices && <BudgetBanner lines={lines.map((l) => l.item)} prices={offer.prices} budgetPrices={budgetPrices} />}
+      {showBudget && budgetPrices && <BudgetBanner lines={lines.map((l) => l.item)} prices={offer.prices} quantities={offer.quantities} budgetPrices={budgetPrices} />}
 
       {undo && (
         <div className="anim-pop flex items-center justify-between gap-3 rounded-md border border-good/30 bg-good-soft px-3 py-2 text-[0.875rem]" role="status">
@@ -516,6 +524,8 @@ export function PriceGrid({
                 value={offer.prices[r.item.id]}
                 med={medians.m[r.item.id] ?? null}
                 readOnly={readOnly}
+                offerQty={offer.quantities?.[r.item.id] ?? r.item.qty}
+                onQty={(v) => setQty(r.item.id, v, r.item.qty)}
                 budget={showBudget && budgetPrices ? (budgetPrices[r.item.id] ?? null) : undefined}
                 onCommit={(v) => setPrice(c.id, offer.id, r.item.id, v)}
                 onNav={(d) => focusIdx(r.idx + d)}
@@ -563,15 +573,16 @@ function BudgetGap({ ratio }: { ratio: number }) {
 }
 
 /** Bandeau affiché quand les budgets sont visibles : légende des couleurs et écart global sur les lignes comparables */
-function BudgetBanner({ lines, prices, budgetPrices }: { lines: DpgfItem[]; prices: Offer['prices']; budgetPrices: Record<string, number> }) {
+function BudgetBanner({ lines, prices, quantities, budgetPrices }: { lines: DpgfItem[]; prices: Offer['prices']; quantities?: Offer['quantities']; budgetPrices: Record<string, number> }) {
   let budget = 0
   let offer = 0
   for (const it of lines) {
     const b = budgetPrices[it.id]
     const p = prices[it.id]
-    if (b == null || it.qty == null || p === undefined || it.scope !== 'base') continue
+    const q = quantities?.[it.id] ?? it.qty
+    if (b == null || it.qty == null || q == null || p === undefined || it.scope !== 'base') continue
     budget += b * it.qty
-    offer += p === 'inclus' ? 0 : p * it.qty
+    offer += p === 'inclus' ? 0 : p * q
   }
   return (
     <div className="anim-pop no-print flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-budget/35 bg-budget-soft px-3 py-2 text-[0.8125rem]" role="status">
@@ -606,6 +617,8 @@ const PriceRow = memo(function PriceRow({
   onCommit,
   onNav,
   onPasteMany,
+  offerQty,
+  onQty,
 }: {
   item: DpgfItem
   idx: number
@@ -617,10 +630,13 @@ const PriceRow = memo(function PriceRow({
   onCommit: (v: PriceValue | null) => void
   onNav: (delta: number) => boolean
   onPasteMany: (values: (PriceValue | null)[]) => void
+  /** Quantité retenue pour cette offre (null = à définir) */
+  offerQty: number | null
+  onQty: (v: number | null) => void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const sel = useAutoSelect()
-  const amount = value === undefined ? null : value === 'inclus' ? 0 : value * qtyOf(item)
+  const amount = value === undefined ? null : value === 'inclus' ? 0 : value * (offerQty ?? 0)
   const deviation = typeof value === 'number' && med != null && med > 0 ? (value - med) / med : null
   const strong = deviation != null && Math.abs(deviation) > ANOMALY_THRESHOLD
   const included = value === 'inclus'
@@ -671,6 +687,7 @@ const PriceRow = memo(function PriceRow({
       className={cx(
         'grid grid-cols-[minmax(0,1fr)_8.25rem] items-center gap-x-3 border-b border-line-2 px-3 py-2 last:border-0 md:grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem] md:gap-x-2 md:py-1',
         value === undefined && !readOnly && 'bg-[linear-gradient(90deg,var(--color-warn-soft)_0_3px,transparent_3px)]',
+        item.scope === 'option' && 'border-l-[3px] border-l-plan bg-plan-soft/60',
       )}
     >
       <span className="num hidden text-[0.875rem] text-ink-2 md:block">{item.ref}</span>
@@ -678,13 +695,17 @@ const PriceRow = memo(function PriceRow({
         <p className="text-[0.9062rem] leading-snug">
           <span className="num mr-1.5 text-ink-3 md:hidden">{item.ref}</span>
           {item.label || <span className="text-ink-3">Sans désignation</span>}
-          {item.scope === 'option' && <span className="ml-2 rounded-[3px] bg-plan-soft px-1 text-[0.7188rem] font-semibold text-plan-dark">PSE</span>}
+          {item.scope === 'option' && <span className="ml-2 rounded-[3px] bg-plan px-1.5 text-[0.7188rem] font-bold text-white">PSE</span>}
         </p>
         <Descriptif className="-ml-1.5" value={item.description ?? ''} />
         <p className="num mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7812rem] text-ink-3 md:hidden">
-          <span>
-            {fmtNum(item.qty)} {item.unit}
-          </span>
+          {readOnly ? (
+            <span>
+              {fmtNum(offerQty)} {item.unit}
+            </span>
+          ) : (
+            <NumberInput className="h-8 w-28 py-0.5 text-right text-[0.8125rem]" aria-label={`Quantité, ${item.ref} ${item.label}`} value={offerQty} onCommit={onQty} suffix={item.unit} />
+          )}
           {amount != null && amount > 0 && <span>= {fmtEur(amount)}</span>}
           <DeviationChip value={deviation} strong={strong} />
         </p>
@@ -703,7 +724,20 @@ const PriceRow = memo(function PriceRow({
         )}
       </div>
       <span className="hidden text-[0.875rem] text-ink-2 md:block">{item.unit}</span>
-      <span className={cx('num hidden text-right text-[0.875rem] md:block', item.qty == null && 'text-warn')}>{item.qty == null ? 'à définir' : fmtNum(item.qty)}</span>
+      {readOnly ? (
+        <span className={cx('num hidden text-right text-[0.875rem] md:block', offerQty == null && 'text-warn')}>{offerQty == null ? 'à définir' : fmtNum(offerQty)}</span>
+      ) : (
+        <div className="hidden md:block">
+          <NumberInput
+            className="h-9 py-1 text-right text-[0.875rem]"
+            aria-label={`Quantité, ${item.ref} ${item.label}`}
+            title={`Quantité du DPGF : ${item.qty == null ? 'non définie' : fmtNum(item.qty)}`}
+            value={offerQty}
+            onCommit={onQty}
+          />
+          {offerQty !== item.qty && <span className="num block text-right text-[0.6875rem] text-plan-dark">DPGF {item.qty == null ? '—' : fmtNum(item.qty)}</span>}
+        </div>
+      )}
       {readOnly ? (
         <span className={cx('num pr-3 text-right text-[0.9688rem] font-medium text-sst', value === 'inclus' && 'text-good italic', value === undefined && 'text-[0.8125rem] font-normal text-warn italic')}>
           {value === undefined ? 'non chiffré' : value === 'inclus' ? 'inclus' : fmtNum(value)}

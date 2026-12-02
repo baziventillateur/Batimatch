@@ -94,6 +94,8 @@ export interface Offer {
   receivedAt: string | null
   submittedAt: string | null
   prices: Record<string, PriceValue>
+  /** Quantités saisies par l'entreprise, par id de ligne (absent = quantité du DPGF) */
+  quantities?: Record<string, number>
   /** Remise commerciale en % appliquée au montant de base déclaré */
   discountPct: number
   extras: Extra[]
