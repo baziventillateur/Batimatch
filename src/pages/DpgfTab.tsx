@@ -203,7 +203,7 @@ export default function DpgfTab() {
         </div>
       </div>
 
-      <div ref={listRef} className="panel overflow-hidden">
+      <div ref={listRef} className="panel">
         <div className="hidden grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] gap-2 border-b border-line bg-paper/70 px-3 py-2 text-[0.8125rem] text-ink-3 md:grid">
           <span className="pl-2">N°</span>
           <span className="pl-2">Désignation</span>
