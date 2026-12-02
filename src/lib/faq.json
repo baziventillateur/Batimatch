@@ -1,0 +1,30 @@
+[
+  {
+    "q": "Est-ce payant pour les entreprises qui répondent ?",
+    "a": "Non. Répondre à une consultation est gratuit et le restera : création du compte, saisie des prix, variantes, envoi de l’offre."
+  },
+  {
+    "q": "Les entreprises voient-elles mon budget ou les prix des autres ?",
+    "a": "Non. Les prix budget de l’acheteur ne sont jamais transmis aux entreprises, et chaque entreprise ne voit que sa propre offre."
+  },
+  {
+    "q": "Puis-je reprendre ma DPGF existante ?",
+    "a": "Oui. Collez-la depuis Excel, ou déposez le fichier PDF ou Excel : l’IA repère les chapitres, les unités, les quantités et vos prix budget, puis vous relisez avant de valider."
+  },
+  {
+    "q": "Une entreprise peut-elle proposer ses propres quantités ?",
+    "a": "Oui. Chaque ligne garde la quantité de la DPGF, que l’entreprise peut remplacer par son propre métré. L’écart reste visible."
+  },
+  {
+    "q": "Que comprend Batimatch Pro ?",
+    "a": "Les projets, les lots, les offres et le comparatif sont gratuits. Batimatch Pro (49 € TTC par mois ou 490 € TTC par an) débloque l’import de DPGF par IA au-delà des 2 essais offerts."
+  },
+  {
+    "q": "Où sont hébergées mes données ?",
+    "a": "Dans l’Union européenne (Irlande). Elles ne sont ni revendues ni utilisées pour de la publicité."
+  },
+  {
+    "q": "Faut-il installer quelque chose ?",
+    "a": "Non, Batimatch s’ouvre dans le navigateur. Sur téléphone, vous pouvez l’ajouter à l’écran d’accueil pour l’ouvrir comme une application."
+  }
+]

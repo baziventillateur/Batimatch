@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from 'react'
 import { Building2, CalendarClock, HardHat, MailCheck, ShieldCheck } from 'lucide-react'
 import { DEMO_CODE } from '../data/mock'
 import { api, errorMessage } from '../data'
@@ -6,6 +6,10 @@ import { pendingCode, useAuth } from '../data/auth'
 import type { Role } from '../lib/types'
 import { Button, Field, Spinner, cx } from '../components/ui'
 import { SsoRequestDialog } from '../components/SsoRequestDialog'
+import { InviteCard } from '../components/InviteCard'
+import { Landing, LegalLinks } from '../components/Landing'
+
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches
 
 type Mode = 'login' | 'password' | 'signup' | 'code' | 'reset' | 'reset-sent'
 
@@ -20,6 +24,26 @@ export default function AuthPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sso, setSso] = useState(false)
+  // Piège à robots : un champ invisible qu'une personne ne remplit jamais
+  const [trap, setTrap] = useState('')
+  const cardRef = useRef<HTMLElement>(null)
+  const installed = standalone()
+  useEffect(() => {
+    let src = ''
+    try {
+      src = document.referrer && new URL(document.referrer).host !== location.host ? new URL(document.referrer).host : ''
+    } catch {
+      /* ignoré */
+    }
+    api.trackVisit(code ? 'invitation' : 'accueil', src, window.innerWidth < 700, installed).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const startSignup = () => {
+    setMode('signup')
+    setError(null)
+    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setTimeout(() => document.getElementById('a-email')?.focus({ preventScroll: true }), 450)
+  }
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
 
   // Connecté mais sans profil : on le complète
@@ -35,6 +59,7 @@ export default function AuthPage() {
         await api.requestCode(email)
         goCode()
       } else if (mode === 'signup') {
+        if (trap) return goCode()
         const { needsConfirmation } = await api.signUp({ ...form, email, role })
         if (needsConfirmation) goCode()
       } else if (mode === 'code') await api.verifyCode(email, code6)
@@ -79,6 +104,7 @@ export default function AuthPage() {
   }
 
   return (
+    <>
     <div className="auth-bg relative min-h-dvh overflow-hidden bg-night text-white" onPointerMove={onMove}>
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-grid" aria-hidden="true" />
@@ -122,13 +148,8 @@ export default function AuthPage() {
           <p className="auth-in text-[1rem] text-white/80 lg:hidden">Vos consultations d’entreprises, de la DPGF au bon choix.</p>
 
           {/* Formulaire */}
-          <main className="auth-card w-full max-w-[440px] justify-self-center rounded-xl bg-sheet p-5 text-ink sm:p-8 lg:justify-self-end">
-          {code && (
-            <p className="mb-5 rounded-md border border-plan/25 bg-plan-soft px-4 py-3 text-[0.9062rem]">
-              Vous avez été invité sur un projet (code <strong className="num tracking-wider">{code}</strong>). Créez votre compte entreprise ou
-              connectez-vous pour y accéder.
-            </p>
-          )}
+          <main ref={cardRef} className="auth-card w-full max-w-[440px] justify-self-center rounded-xl bg-sheet p-5 text-ink sm:p-8 lg:justify-self-end">
+          {code && <InviteCard code={code} />}
 
           {mode === 'reset-sent' ? (
             <div className="anim-pop flex flex-col items-start gap-4">
@@ -186,7 +207,7 @@ export default function AuthPage() {
             <>
               <div className="mb-6">
                 <h2 className="font-title text-[2.125rem] leading-tight font-bold">
-                  {mode === 'signup' ? 'Créer un compte' : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}
+                  {mode === 'signup' ? (code ? 'Répondre en 1 minute' : 'Créer un compte') : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}
                 </h2>
                 {mode !== 'reset' && (
                   <p className="mt-1 text-ink-2">
@@ -199,13 +220,13 @@ export default function AuthPage() {
               </div>
 
               <form onSubmit={submit} className="grid gap-4">
-                {mode === 'signup' && (
+                {mode === 'signup' && !code && (
                   <fieldset className="grid grid-cols-2 gap-2.5">
-                    <legend className="mb-2 text-[0.8438rem] font-medium text-ink-2">Vous êtes</legend>
+                    <legend className="mb-2 text-[0.8438rem] font-medium text-ink-2">Pour commencer (modifiable ensuite)</legend>
                     {(
                       [
-                        { v: 'buyer', icon: <HardHat size={22} />, t: 'Acheteur', d: 'Je lance des consultations' },
-                        { v: 'company', icon: <Building2 size={22} />, t: 'Entreprise', d: 'Je réponds aux consultations' },
+                        { v: 'buyer', icon: <HardHat size={22} />, t: 'Je consulte', d: 'Je lance des consultations d’entreprises' },
+                        { v: 'company', icon: <Building2 size={22} />, t: 'Je chiffre', d: 'Je réponds à des consultations' },
                       ] as const
                     ).map((o) => (
                       <label
@@ -226,27 +247,17 @@ export default function AuthPage() {
 
                 {mode === 'signup' && (
                   <>
-                    <div className="grid grid-cols-2 gap-3">
-                      <Field label="Prénom" htmlFor="a-first">
-                        <input id="a-first" className="field" required autoComplete="given-name" value={form.firstName} onChange={(e) => set({ firstName: e.target.value })} />
-                      </Field>
-                      <Field label="Nom" htmlFor="a-last">
-                        <input id="a-last" className="field" required autoComplete="family-name" value={form.lastName} onChange={(e) => set({ lastName: e.target.value })} />
-                      </Field>
-                    </div>
                     <Field label="Entreprise" htmlFor="a-company">
                       <input id="a-company" className="field" required autoComplete="organization" value={form.companyName} onChange={(e) => set({ companyName: e.target.value })} />
                     </Field>
-                    <Field label="Téléphone de l’entreprise" htmlFor="a-phone">
-                      <input id="a-phone" className="field" type="tel" autoComplete="tel" value={form.phone} onChange={(e) => set({ phone: e.target.value })} />
-                    </Field>
+                    <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={(e) => setTrap(e.target.value)} className="absolute -left-[9999px] h-0 w-0 opacity-0" />
                   </>
                 )}
 
                 <Field
                   label="Email"
                   htmlFor="a-email"
-                  hint={mode === 'login' ? 'Vous recevrez un code à saisir ici. L’email peut mettre quelques minutes à arriver.' : mode === 'signup' ? 'Un code vous sera envoyé une seule fois, pour valider cette adresse.' : undefined}
+                  hint={mode === 'login' ? 'Vous recevrez un code à saisir ici. L’email peut mettre quelques minutes à arriver.' : undefined}
                 >
                   <input id="a-email" className="field" type="email" required autoComplete="email" value={form.email} onChange={(e) => set({ email: e.target.value })} />
                 </Field>
@@ -259,13 +270,25 @@ export default function AuthPage() {
                 {error && (
                   <p className="anim-shake rounded-md bg-bad-soft px-3 py-2 text-[0.875rem] text-bad" role="alert">
                     {error}
+                    {mode === 'signup' && /existe déjà/.test(error) && (
+                      <button type="button" className="ml-1 font-semibold underline underline-offset-2" onClick={() => go('password')}>
+                        Me connecter
+                      </button>
+                    )}
                   </p>
                 )}
 
-                <Button type="submit" variant="primary" disabled={busy} className="mt-1 h-11">
+                <Button type="submit" variant="primary" disabled={busy} className={cx('mt-1 h-12 text-[1rem] font-semibold', mode === 'signup' && 'cta-pulse')}>
                   {busy && <Spinner />}
-                  {mode === 'login' ? 'Recevoir mon code' : mode === 'password' ? 'Se connecter' : mode === 'signup' ? 'Créer mon compte' : 'Recevoir le lien'}
+                  {mode === 'login' ? 'Recevoir mon code' : mode === 'password' ? 'Se connecter' : mode === 'signup' ? (code ? 'Accéder au projet' : 'Créer mon compte') : 'Recevoir le lien'}
                 </Button>
+                {mode === 'signup' && (
+                  <p className="-mt-1 text-[0.75rem] leading-snug text-ink-3">
+                    Le reste (nom, téléphone, logo) se complète plus tard. En continuant, vous acceptez les{' '}
+                    <a href="./conditions/" className="underline underline-offset-2 hover:text-ink">conditions générales</a> et la{' '}
+                    <a href="./confidentialite/" className="underline underline-offset-2 hover:text-ink">politique de confidentialité</a>.
+                  </p>
+                )}
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-[0.875rem] text-ink-2">
                   {mode === 'login' && (
                     <button type="button" className="hover:text-ink" onClick={() => go('password')}>
@@ -292,7 +315,7 @@ export default function AuthPage() {
 
               {/* Grandes entreprises : connexion avec les comptes professionnels, activée sur demande */}
               <div className="mt-5 flex justify-center border-t border-line-2 pt-3.5">
-                <button type="button" className="inline-flex items-center gap-1.5 rounded-sm text-[0.8125rem] text-ink-3 underline-offset-2 hover:text-ink hover:underline" onClick={() => setSso(true)}>
+                <button type="button" className="inline-flex items-center gap-1.5 rounded-sm text-[0.75rem] text-ink-3 underline-offset-2 hover:text-ink hover:underline" onClick={() => setSso(true)}>
                   <ShieldCheck size={14} aria-hidden="true" />
                   Connexion entreprise par SSO (Microsoft)
                 </button>
@@ -303,7 +326,10 @@ export default function AuthPage() {
         </div>
       </div>
       <SsoRequestDialog open={sso} onClose={() => setSso(false)} />
+      {installed && <LegalLinks className="relative flex flex-wrap justify-center gap-x-5 gap-y-1 px-4 pb-5 text-[0.75rem] text-white/55" />}
     </div>
+    {!installed && <Landing onStart={startSignup} />}
+    </>
   )
 }
 
@@ -424,13 +450,10 @@ function CompleteProfile() {
         }}
       >
         <select className="field" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })} aria-label="Type de compte">
-          <option value="buyer">Acheteur : je lance des consultations</option>
-          <option value="company">Entreprise : je réponds aux consultations</option>
+          <option value="buyer">Je consulte : je lance des consultations</option>
+          <option value="company">Je chiffre : je réponds aux consultations</option>
         </select>
-        <input className="field" placeholder="Prénom" required value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-        <input className="field" placeholder="Nom" required value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
         <input className="field" placeholder="Entreprise" required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
-        <input className="field" placeholder="Téléphone" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         {error && <p className="text-[0.875rem] text-bad">{error}</p>}
         <Button type="submit" variant="primary" disabled={busy}>
           Enregistrer

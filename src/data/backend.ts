@@ -37,6 +37,8 @@ export interface ProjectListItem {
   project: ProjectRow
   lots: Pick<LotRow, 'id' | 'name' | 'code' | 'due_date'>[]
   offers: Pick<OfferRow, 'id' | 'lot_id' | 'status' | 'company_id'>[]
+  /** Acheteur du projet : entreprise et logo, pour les projets où l'on est consulté */
+  owner?: { company_name: string; logo_url: string | null }
 }
 
 export interface LotBundle {
@@ -46,6 +48,29 @@ export interface LotBundle {
   offers: OfferRow[]
   reviews: ReviewRow[]
   comments: CommentRow[]
+}
+
+export interface ProjectPreview {
+  name: string
+  buyer: string
+  logo_url: string | null
+  lots: number
+  due: string | null
+}
+
+export interface AdminAudience {
+  d7: number
+  d30: number
+  mobile30: number
+  installed30: number
+  invites30: number
+  signups30: number
+  accounts: number
+  buyers: number
+  projects: number
+  pro: number
+  sources: { source: string; n: number }[]
+  days: { day: string; n: number }[]
 }
 
 export interface Backend {
@@ -82,6 +107,12 @@ export interface Backend {
   resetLockCode(id: string, reset: string, code: string): Promise<'ok' | 'wrong' | 'expired' | 'blocked'>
   getProject(id: string): Promise<ProjectBundle>
   joinProject(code: string): Promise<string>
+  /** Aperçu public d'un projet à partir de son code (lien d'invitation) ; null si le code est inconnu */
+  projectPreview(code: string): Promise<ProjectPreview | null>
+  /** Mesure d'audience sans cookie : une ligne anonyme par ouverture */
+  trackVisit(kind: 'accueil' | 'invitation' | 'appli', source: string, mobile: boolean, installed: boolean): Promise<void>
+  /** Administrateur : chiffres d'audience et d'usage */
+  adminAudience(): Promise<AdminAudience>
   removeMember(projectId: string, userId: string): Promise<void>
   /** Acheteur : ouvre son projet exemple, en le créant à partir du modèle s'il n'en a pas encore */
   openExampleProject(): Promise<string>

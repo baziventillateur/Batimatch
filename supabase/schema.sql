@@ -718,9 +718,7 @@ begin
   if v_uid is null then
     raise exception 'Connectez-vous pour ouvrir le projet exemple.';
   end if;
-  if not exists (select 1 from public.profiles where id = v_uid and role = 'buyer') then
-    raise exception 'example_buyer_only';
-  end if;
+  -- Tout compte peut ouvrir l'exemple : le mode Consultation est accessible à chacun
   -- Un seul exemple par acheteur, même si le bouton est cliqué deux fois de suite
   perform pg_advisory_xact_lock(hashtext('batimatch-example:' || v_uid::text));
   select id into v_project from public.projects where owner_id = v_uid and is_example order by created_at desc limit 1;
@@ -1544,3 +1542,85 @@ create table if not exists public.ai_imports (
 create index if not exists ai_imports_user_idx on public.ai_imports (user_id, created_at desc);
 alter table public.ai_imports enable row level security;
 revoke all on public.ai_imports from anon, authenticated;
+
+-- ─── Aperçu d'un projet par son code (lien d'invitation, avant connexion) ─────────
+-- Donne seulement de quoi reconnaître le projet : son nom, l'entreprise de l'acheteur et son logo.
+create or replace function public.project_preview(p_code text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'name', p.name,
+    'buyer', coalesce(nullif(pr.company_name, ''), ''),
+    'logo_url', pr.logo_url,
+    'lots', (select count(*) from public.lots l where l.project_id = p.id and l.status = 'published'),
+    'due', (select min(l.due_date) from public.lots l where l.project_id = p.id and l.status = 'published' and l.due_date >= current_date)
+  )
+  from public.projects p
+  left join public.profiles pr on pr.id = p.owner_id
+  where p.access_code = upper(replace(trim(p_code), ' ', '')) and not p.is_example
+$$;
+revoke all on function public.project_preview(text) from public;
+grant execute on function public.project_preview(text) to anon, authenticated;
+
+-- ─── Mesure d'audience maison : sans cookie, sans identifiant, sans adresse IP ────
+create table if not exists public.visits (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  kind text not null default 'accueil',
+  source text not null default '',
+  mobile boolean not null default false,
+  installed boolean not null default false
+);
+create index if not exists visits_at_idx on public.visits (at desc);
+alter table public.visits enable row level security;
+revoke all on public.visits from anon, authenticated;
+
+create or replace function public.track_visit(p_kind text, p_source text, p_mobile boolean, p_installed boolean)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.visits (kind, source, mobile, installed)
+  select case when p_kind in ('accueil', 'invitation', 'appli') then p_kind else 'accueil' end,
+         left(coalesce(p_source, ''), 80), coalesce(p_mobile, false), coalesce(p_installed, false)
+  where not public.is_admin()
+$$;
+revoke all on function public.track_visit(text, text, boolean, boolean) from public;
+grant execute on function public.track_visit(text, text, boolean, boolean) to anon, authenticated;
+
+create or replace function public.admin_audience()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  return jsonb_build_object(
+    'd7', (select count(*) from visits where at > now() - interval '7 days'),
+    'd30', (select count(*) from visits where at > now() - interval '30 days'),
+    'mobile30', (select count(*) from visits where at > now() - interval '30 days' and mobile),
+    'installed30', (select count(*) from visits where at > now() - interval '30 days' and installed),
+    'invites30', (select count(*) from visits where at > now() - interval '30 days' and kind = 'invitation'),
+    'signups30', (select count(*) from profiles p join auth.users u on u.id = p.id where u.created_at > now() - interval '30 days'),
+    'accounts', (select count(*) from profiles),
+    'buyers', (select count(*) from profiles where role = 'buyer'),
+    'projects', (select count(*) from projects where not is_example),
+    'pro', (select count(*) from subscriptions where status in ('active', 'trialing')),
+    'sources', coalesce((select jsonb_agg(jsonb_build_object('source', s, 'n', n) order by n desc)
+                from (select case when source = '' then 'Accès direct' else source end s, count(*) n
+                      from visits where at > now() - interval '30 days' group by 1 order by 2 desc limit 8) t), '[]'::jsonb),
+    'days', coalesce((select jsonb_agg(jsonb_build_object('day', d, 'n', n) order by d)
+                from (select g::date d, (select count(*) from visits v where v.at::date = g::date) n
+                      from generate_series(current_date - 13, current_date, interval '1 day') g) t), '[]'::jsonb)
+  );
+end;
+$$;
+revoke all on function public.admin_audience() from public, anon;
+grant execute on function public.admin_audience() to authenticated;

@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { Backend, OfferLite, ProjectBundle, ProjectListItem } from './backend'
+import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview } from './backend'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -111,10 +111,15 @@ export function createSupabaseBackend(): Backend {
       const offers = lotIds.length
         ? (check(await sb.from('offers').select('id, lot_id, status, company_id').in('lot_id', lotIds)) as ProjectListItem['offers'])
         : []
+      const others = [...new Set(projects.filter((p) => p.owner_id !== me.user?.id).map((p) => p.owner_id))]
+      const owners = others.length
+        ? (((await sb.from('profiles').select('id, company_name, logo_url').in('id', others)).data ?? []) as { id: string; company_name: string; logo_url: string | null }[])
+        : []
       return projects.map((project) => {
         const pl = lots.filter((l) => l.project_id === project.id)
         const set = new Set(pl.map((l) => l.id))
-        return { project, lots: pl, offers: offers.filter((o) => set.has(o.lot_id)) }
+        const o = owners.find((x) => x.id === project.owner_id)
+        return { project, lots: pl, offers: offers.filter((x) => set.has(x.lot_id)), owner: o && { company_name: o.company_name, logo_url: o.logo_url } }
       })
     },
     async createProject(input) {
@@ -161,6 +166,15 @@ export function createSupabaseBackend(): Backend {
         offers: (check(offers) ?? []) as OfferLite[],
         members: memberRows.map((m) => ({ ...m, profile: profRows.find((p) => p.id === m.user_id) ?? null })),
       }
+    },
+    async projectPreview(code) {
+      return (check(await sb.rpc('project_preview', { p_code: code })) as ProjectPreview | null) ?? null
+    },
+    async trackVisit(kind, source, mobile, installed) {
+      await sb.rpc('track_visit', { p_kind: kind, p_source: source, p_mobile: mobile, p_installed: installed })
+    },
+    async adminAudience() {
+      return check(await sb.rpc('admin_audience')) as AdminAudience
     },
     async joinProject(code) {
       return check(await sb.rpc('join_project', { p_code: code })) as string

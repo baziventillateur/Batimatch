@@ -5,6 +5,7 @@ import { Navigate } from 'react-router-dom'
 import { isAdminEmail } from '../lib/admin'
 import { Segmented, cx } from '../components/ui'
 import AdminSso from './AdminSso'
+import AdminAudience from './AdminAudience'
 
 const REPO = 'https://github.com/baziventillateur/batimatch'
 const SUPABASE = 'https://supabase.com/dashboard/project/uhdanxctslncwwmcziba'
@@ -51,7 +52,7 @@ const LOCAL_NOTE = 'Dossier de travail : /home/claude/batimatch (session Claude)
 
 export default function AdminPage() {
   const { profile } = useAuth()
-  const [tab, setTab] = useState<'sso' | 'links'>('sso')
+  const [tab, setTab] = useState<'kpi' | 'sso' | 'links'>('kpi')
   const [todo, setTodo] = useState(0)
   if (!profile) return null
   if (!isAdminEmail(profile.email)) return <Navigate to="/" replace />
@@ -61,13 +62,14 @@ export default function AdminPage() {
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="font-title text-[1.625rem] leading-tight font-bold">Panneau admin</h1>
-          <p className="text-[0.875rem] text-ink-3">{tab === 'sso' ? 'Demandes de connexion SSO des entreprises.' : 'Liens utiles pour le projet Batimatch.'}</p>
+          <p className="text-[0.875rem] text-ink-3">{tab === 'kpi' ? 'Comptes, projets, abonnés et visites.' : tab === 'sso' ? 'Demandes de connexion SSO des entreprises.' : 'Liens utiles pour le projet Batimatch.'}</p>
         </div>
         <Segmented
           label="Rubrique"
           value={tab}
           onChange={setTab}
           options={[
+            { value: 'kpi', label: 'Chiffres' },
             {
               value: 'sso',
               label: (
@@ -82,7 +84,10 @@ export default function AdminPage() {
         />
       </header>
 
-      {tab === 'sso' && <AdminSso onCount={setTodo} />}
+      {tab === 'kpi' && <AdminAudience />}
+      <div className={tab === 'sso' ? '' : 'hidden'}>
+        <AdminSso onCount={setTodo} />
+      </div>
 
       {tab === 'links' && GROUPS.map((g) => (
         <section key={g.title} className="overflow-hidden rounded-md border border-line bg-sheet">

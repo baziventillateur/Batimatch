@@ -8,14 +8,14 @@ import AuthPage from './AuthPage'
 /** Lien d'invitation : …/#/rejoindre/K7M4QX */
 export default function JoinPage() {
   const { code = '' } = useParams()
-  const { userId, profile } = useAuth()
+  const { userId, profile, mode, setMode } = useAuth()
   const nav = useNavigate()
   const [error, setError] = useState<string | null>(null)
 
   if (!userId) pendingCode.set(code)
 
   useEffect(() => {
-    if (!userId || !profile || profile.role !== 'company') return
+    if (!userId || !profile || mode !== 'company') return
     let alive = true
     api
       .joinProject(code)
@@ -27,13 +27,25 @@ export default function JoinPage() {
     return () => {
       alive = false
     }
-  }, [userId, profile, code, nav])
+  }, [userId, profile, mode, code, nav])
 
   if (!userId) return <AuthPage />
-  if (profile?.role === 'buyer') {
+  if (profile && mode === 'buyer') {
     return (
-      <EmptyState title="Lien réservé aux entreprises" action={<Button onClick={() => nav('/')}>Revenir à mes projets</Button>}>
-        Ce lien permet aux entreprises de rejoindre un projet. Vous êtes connecté avec un compte acheteur.
+      <EmptyState
+        title="Ce lien est une invitation à chiffrer"
+        action={
+          <span className="flex flex-wrap justify-center gap-2">
+            <Button variant="ghost" onClick={() => nav('/')}>
+              Revenir à mes projets
+            </Button>
+            <Button variant="primary" className="cta-pulse" onClick={() => setMode('company')}>
+              Passer en mode Chiffrage et rejoindre
+            </Button>
+          </span>
+        }
+      >
+        Vous êtes en mode Consultation. Pour répondre à ce projet, passez en mode Chiffrage : vos propres projets restent intacts.
       </EmptyState>
     )
   }

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, KeyRound, Lock, Plus, Sparkles } from 'lucide-react'
+import { ArrowRight, KeyRound, Lock, Plus, Search, Sparkles } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { pendingCode, useAuth } from '../data/auth'
 import type { ProjectListItem } from '../data/backend'
 import { daysUntil, fmtDate } from '../lib/format'
-import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../components/ui'
+import { Button, CompanyLogo, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../components/ui'
 
 export default function Home() {
-  const { profile } = useAuth()
+  const { profile, mode } = useAuth()
   const [items, setItems] = useState<ProjectListItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -25,7 +25,9 @@ export default function Home() {
   }, [load])
 
   if (!profile) return null
-  return profile.role === 'buyer' ? <BuyerHome items={items} error={error} reload={load} /> : <CompanyHome items={items} error={error} reload={load} />
+  // Chaque mode a ses projets : ceux que je pilote, ou ceux où je suis consulté
+  const mine = items && items.filter((it) => (it.project.owner_id === profile.id) === (mode === 'buyer'))
+  return mode === 'buyer' ? <BuyerHome items={mine} error={error} reload={load} /> : <CompanyHome items={mine} error={error} reload={load} />
 }
 
 // ————————————————————————— Acheteur —————————————————————————
@@ -258,6 +260,9 @@ function CompanyHome({ items, error, reload }: { items: ProjectListItem[] | null
   const nav = useNavigate()
   const { userId } = useAuth()
   const [autoJoin, setAutoJoin] = useState(() => pendingCode.get())
+  const [q, setQ] = useState('')
+  const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const shown = items?.filter((it) => !q.trim() || fold(`${it.project.name} ${it.project.reference} ${it.owner?.company_name ?? ''} ${it.lots.map((l) => l.name).join(' ')}`).includes(fold(q.trim())))
 
   // Arrivée par un lien d'invitation : on rejoint le projet automatiquement
   useEffect(() => {
@@ -288,16 +293,32 @@ function CompanyHome({ items, error, reload }: { items: ProjectListItem[] | null
       {items && !autoJoin && items.length === 0 && (
         <EmptyState title="Aucun projet pour l’instant">Saisissez ci-dessus le code transmis par l’acheteur pour accéder à ses demandes d’offre.</EmptyState>
       )}
-      {items && items.length > 0 && (
+      {items && !autoJoin && items.length > 0 && (
+        <label className="relative block">
+          <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
+          <input className="field h-10 w-full pl-9" type="search" placeholder="Rechercher un projet, un acheteur, un lot" aria-label="Rechercher" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+      )}
+      {shown && items && items.length > 0 && shown.length === 0 && <p className="text-ink-2">Aucun projet ne correspond à « {q.trim()} ».</p>}
+      {shown && shown.length > 0 && (
         <ul className="grid gap-3 md:grid-cols-2">
-          {items.map((it) => {
+          {shown.map((it) => {
             const mine = it.offers.filter((o) => o.company_id === userId)
             const sent = mine.filter((o) => o.status === 'submitted').length
             const open = it.lots.filter((l) => (daysUntil(l.due_date) ?? 0) >= 0)
             return (
               <li key={it.project.id}>
-                <Link to={`/p/${it.project.id}`} className="panel group flex h-full flex-col gap-3 p-5 hover:border-ink-3">
-                  <h3 className="text-[1.1875rem] font-semibold">{it.project.name}</h3>
+                <Link to={`/p/${it.project.id}`} className="panel group flex h-full flex-col gap-2.5 p-4 hover:border-ink-3">
+                  <div className="flex items-center gap-3">
+                    <CompanyLogo name={it.owner?.company_name || it.project.name} url={it.owner?.logo_url ?? null} size={40} />
+                    <div className="min-w-0">
+                      <h3 className="truncate text-[1.125rem] leading-tight font-semibold">{it.project.name}</h3>
+                      <p className="truncate text-[0.8438rem] text-ink-2">
+                        {it.owner?.company_name?.trim() || 'Acheteur'}
+                        {it.project.reference && <span className="text-ink-3">, réf. {it.project.reference}</span>}
+                      </p>
+                    </div>
+                  </div>
                   <p className="text-[0.875rem] text-ink-2">
                     <span className="num font-semibold text-ink">{it.lots.length}</span> lot{it.lots.length > 1 ? 's' : ''},{' '}
                     <span className="num font-semibold text-ink">{sent}</span> offre{sent > 1 ? 's' : ''} envoyée{sent > 1 ? 's' : ''}

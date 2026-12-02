@@ -379,7 +379,7 @@ await db.exec(example)
 await db.exec(example) // relançable
 const demoAccounts = (await db.query(`select id, banned_until, encrypted_password from auth.users where email like '%.example'`)).rows
 assert.ok(demoAccounts.length >= 10 && demoAccounts.every((u) => u.banned_until > new Date('2900-01-01') && u.encrypted_password === ''), 'comptes fictifs bloqués')
-await fails(C1, `select public.open_example_project()`, 'exemple ouvert par une entreprise')
+// Le mode Consultation est ouvert à chaque compte : l'exemple n'est plus réservé aux comptes créés en « acheteur »
 const notifBefore = (await db.query(`select count(*)::int as n from public.notifications`)).rows[0].n
 const ex = (await as(B, `select public.open_example_project() as id`)).rows[0].id
 assert.equal((await as(B, `select public.open_example_project() as id`)).rows[0].id, ex, 'un seul exemple par acheteur')

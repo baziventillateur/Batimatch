@@ -753,3 +753,388 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .pw-overlay, .pw-card, .pw-step, .pw-glow { animation: none; }
 }
+
+/* ───────── Action principale : un halo discret attire l'œil sur l'étape suivante ───────── */
+.cta-pulse {
+  position: relative;
+}
+.cta-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-plan) 55%, transparent);
+  animation: cta-pulse 2.4s ease-out infinite;
+  pointer-events: none;
+}
+.cta-pulse:disabled::after {
+  animation: none;
+}
+@keyframes cta-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-plan) 55%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 10px transparent; }
+}
+
+/* ───────── Carton d'invitation : « projet trouvé » ───────── */
+.invite {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  background: linear-gradient(155deg, #223a52, #1b2a3a 60%);
+  color: #fff;
+  box-shadow: 0 18px 34px -18px rgb(27 42 58 / 0.75), inset 0 1px 0 rgb(255 255 255 / 0.1);
+  animation: pop-in 0.5s 0.25s cubic-bezier(0.2, 0.8, 0.3, 1.1) both;
+}
+.invite::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(120deg, #000, transparent 70%);
+}
+/* Reflet qui balaie le carton en boucle */
+.invite::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 34%;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.13), transparent);
+  animation: invite-sheen 4.2s ease-in-out 1.2s infinite;
+}
+@keyframes invite-sheen {
+  0% { left: -40%; }
+  45%, 100% { left: 120%; }
+}
+.invite-logo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  flex: none;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: var(--color-night);
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 1.375rem;
+  box-shadow: 0 8px 16px -8px rgb(0 0 0 / 0.6);
+}
+.invite-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+  padding: 3px;
+}
+/* Ondes de radar autour du logo : le projet vient d'être reconnu */
+.invite-logo::before,
+.invite-logo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid var(--color-marker);
+  opacity: 0;
+  animation: invite-ping 2.6s ease-out infinite;
+}
+.invite-logo::after {
+  animation-delay: 1.3s;
+}
+@keyframes invite-ping {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+.invite-check {
+  display: inline-grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--color-marker);
+  color: var(--color-night);
+  animation: pop-in 0.45s 0.7s cubic-bezier(0.2, 0.8, 0.3, 1.4) both;
+}
+.invite-skel {
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.08));
+  background-size: 200% 100%;
+  animation: invite-skel 1.2s linear infinite;
+}
+@keyframes invite-skel {
+  to { background-position: -200% 0; }
+}
+
+/* ───────── Bas de la page d'accueil ───────── */
+.land {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.land-card {
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-line);
+  background: linear-gradient(var(--sheet-top), var(--sheet-bottom));
+  box-shadow: var(--shadow-2);
+}
+.land-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.6s ease-out, transform 0.6s cubic-bezier(0.2, 0.8, 0.25, 1);
+  transition-delay: var(--d, 0ms);
+}
+.land-reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+.land-num {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  flex: none;
+  border-radius: 50%;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  background: var(--color-night);
+  color: #fff;
+}
+.land-faq summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  font-weight: 600;
+}
+.land-faq summary::-webkit-details-marker { display: none; }
+.land-faq summary::after {
+  content: '+';
+  flex: none;
+  font-family: var(--font-title);
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--color-plan);
+  transition: transform 0.2s;
+}
+.land-faq details[open] summary::after { transform: rotate(45deg); }
+.land-faq details + details { border-top: 1px solid var(--color-line-2); }
+.land-faq details p {
+  padding: 0 1rem 1rem;
+  color: var(--color-ink-2);
+  max-width: 62ch;
+  animation: fade-in 0.25s ease-out;
+}
+
+/* ───────── Onboarding ───────── */
+.ob-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 0.75rem;
+  background: #131e2a;
+  overflow: hidden auto;
+  animation: pw-fade 0.3s ease-out both;
+}
+.ob-card {
+  position: relative;
+  width: 100%;
+  max-width: 27rem;
+  border-radius: 1.125rem;
+  background: linear-gradient(165deg, #24384d, #1b2a3a 55%);
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  box-shadow: 0 50px 90px -30px rgb(0 0 0 / 0.75), inset 0 1px 0 rgb(255 255 255 / 0.1);
+  animation: pw-rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ob-stage {
+  position: relative;
+  height: 13rem;
+  perspective: 900px;
+  overflow: hidden;
+  border-radius: 1.125rem 1.125rem 0 0;
+  background:
+    radial-gradient(60% 80% at 50% 0%, rgb(116 171 228 / 0.22), transparent),
+    linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px) 0 0 / 26px 26px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px) 0 0 / 26px 26px;
+}
+.ob-scene {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  animation: ob-scene 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes ob-scene {
+  from { opacity: 0; transform: translateX(26px) scale(0.96); }
+}
+.ob-sheet {
+  width: 15.5rem;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: var(--color-night);
+  padding: 0.625rem 0.75rem;
+  box-shadow: 0 26px 40px -18px rgb(0 0 0 / 0.7);
+  transform: rotateX(9deg) rotateY(-8deg);
+  animation: ob-sway 7s ease-in-out infinite alternate;
+}
+@keyframes ob-sway {
+  to { transform: rotateX(5deg) rotateY(7deg) translateY(-4px); }
+}
+.ob-chip {
+  position: absolute;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  background: #2c435b;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  font-size: 0.75rem;
+  box-shadow: 0 14px 24px -12px rgb(0 0 0 / 0.7);
+  animation: auth-float 5s ease-in-out infinite;
+}
+.ob-row {
+  display: grid;
+  grid-template-columns: 1fr 3.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  font-size: 0.6875rem;
+  border-top: 1px solid #e6ebf0;
+}
+.ob-row:first-of-type { border-top: 0; }
+.ob-bar {
+  height: 0.375rem;
+  border-radius: 99px;
+  background: #d3dbe3;
+}
+/* Prix qui se remplissent l'un après l'autre, en boucle */
+.ob-price {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #b4500c;
+  opacity: 0;
+  animation: ob-type 5s ease-out infinite;
+  animation-delay: var(--d, 0s);
+}
+@keyframes ob-type {
+  0%, 8% { opacity: 0; transform: translateY(4px); }
+  14%, 88% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+.ob-grow {
+  transform-origin: left;
+  animation: ob-grow 5s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  animation-delay: var(--d, 0s);
+}
+@keyframes ob-grow {
+  0% { transform: scaleX(0); }
+  22%, 90% { transform: scaleX(1); }
+  100% { transform: scaleX(0); }
+}
+.ob-dot {
+  height: 0.375rem;
+  width: 0.375rem;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.25);
+  transition: width 0.3s, background-color 0.3s;
+}
+.ob-dot.is-on {
+  width: 1.375rem;
+  background: var(--color-marker);
+}
+.ob-text {
+  animation: auth-in 0.45s cubic-bezier(0.2, 0.8, 0.25, 1) both;
+}
+.ob-field {
+  width: 100%;
+  height: 2.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.07);
+  padding: 0 0.75rem;
+  color: #fff;
+  font-size: 0.9375rem;
+}
+.ob-field::placeholder { color: rgb(255 255 255 / 0.45); }
+.ob-field:focus {
+  outline: 2px solid var(--color-marker);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cta-pulse::after, .invite::after, .invite-logo::before, .invite-logo::after,
+  .ob-sheet, .ob-chip, .ob-scene, .ob-overlay, .ob-card { animation: none; }
+  .ob-price { animation: none; opacity: 1; }
+  .ob-grow { animation: none; }
+  .land-reveal { opacity: 1; transform: none; transition: none; }
+}
+
+/* ───────── Modes : Consultation (bleu de plan) et Chiffrage (orange entreprise) ───────── */
+.mode-buyer { --mode: #2a5c8f; --mode-soft: var(--color-plan-soft); --mode-ink: var(--color-plan-dark); }
+.mode-company { --mode: #b4500c; --mode-soft: var(--color-warn-soft); --mode-ink: var(--color-sst); }
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border-radius: 99px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--mode-soft);
+  color: var(--mode-ink);
+  border: 1px solid color-mix(in oklab, var(--mode) 35%, transparent);
+}
+/* Liseré de couleur sous la barre : le mode se lit d'un coup d'œil */
+.app-bar[data-mode] { box-shadow: inset 0 -3px 0 var(--mode), var(--shadow-1); }
+.mode-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  text-align: center;
+  background:
+    linear-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.06) 1px, transparent 1px) 0 0 / 40px 40px,
+    radial-gradient(70% 60% at 50% 40%, var(--mode), color-mix(in oklab, var(--mode) 55%, #0c141d)),
+    #0c141d;
+  animation: mode-curtain 1.9s cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+@keyframes mode-curtain {
+  0% { clip-path: circle(0% at 50% 0%); }
+  30%, 72% { clip-path: circle(150% at 50% 0%); opacity: 1; }
+  100% { clip-path: circle(150% at 50% 0%); opacity: 0; }
+}
+.mode-curtain-in { animation: pw-rise 0.6s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mode-curtain-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 5rem;
+  height: 5rem;
+  border-radius: 1.25rem;
+  background: #fff;
+  color: var(--mode);
+  box-shadow: 0 30px 50px -20px rgb(0 0 0 / 0.6);
+  animation: ob-flip 0.9s 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes ob-flip {
+  from { transform: perspective(600px) rotateY(-180deg) scale(0.6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-curtain { animation-duration: 1.9s; clip-path: none; }
+  .mode-curtain-icon, .mode-curtain-in { animation: none; }
+}

@@ -213,7 +213,9 @@ export function createMockBackend(): Backend {
         projects.map((project) => {
           const lots = db.lots.filter((l) => l.project_id === project.id).sort((a, b) => a.position - b.position)
           const ids = new Set(lots.map((l) => l.id))
+          const o = db.profiles.find((x) => x.id === project.owner_id)
           return {
+            owner: o && project.owner_id !== uidMe ? { company_name: o.company_name, logo_url: o.logo_url } : undefined,
             project: clone(project),
             lots: lots.filter((l) => isOwner(project.id) || hasAccess(l.id)).map(({ id, name, code, due_date }) => ({ id, name, code, due_date })),
             offers: db.offers.filter((o) => ids.has(o.lot_id) && canSeeOffer(o)).map(({ id, lot_id, status, company_id }) => ({ id, lot_id, status, company_id })),
@@ -337,6 +339,17 @@ export function createMockBackend(): Backend {
           members: members.map((m) => ({ ...m, profile: db.profiles.find((p) => p.id === m.user_id) ?? null })),
         }),
       )
+    },
+    async projectPreview(c) {
+      const p = db.projects.find((x) => x.access_code === c.trim().toUpperCase().replace(/\s/g, '') && !x.is_example)
+      if (!p) return delay(null)
+      const owner = db.profiles.find((x) => x.id === p.owner_id)
+      const lots = db.lots.filter((l) => l.project_id === p.id && l.status === 'published')
+      return delay({ name: p.name, buyer: owner?.company_name ?? '', logo_url: owner?.logo_url ?? null, lots: lots.length, due: lots.map((l) => l.due_date).filter(Boolean).sort()[0] ?? null })
+    },
+    async trackVisit() {},
+    async adminAudience() {
+      return delay({ d7: 0, d30: 0, mobile30: 0, installed30: 0, invites30: 0, signups30: 0, accounts: db.profiles.length, buyers: db.profiles.filter((p) => p.role === 'buyer').length, projects: db.projects.length, pro: 0, sources: [], days: [] })
     },
     async joinProject(c) {
       const uidMe = me()

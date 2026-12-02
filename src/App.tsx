@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { HashRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { LogOut, Moon, Shield, Sun, UserRound } from 'lucide-react'
+import { ArrowLeftRight, LogOut, Moon, Shield, Sun, UserRound } from 'lucide-react'
 import { AuthProvider, useAuth } from './data/auth'
 import { api, errorMessage } from './data'
-import { Button, CompanyLogo, Dialog, Field, IconButton, Loading, Menu, MenuItem } from './components/ui'
+import { Button, CompanyLogo, Dialog, Field, IconButton, Loading, Menu, MenuItem, cx } from './components/ui'
 import { useTheme } from './lib/theme'
 import { Version } from './components/Version'
 import { LockedToast } from './components/ProjectLock'
 import { Bell } from './components/Bell'
+import { Onboarding } from './components/Onboarding'
+import { MODES, ModeBadge, useModeSwitch } from './components/ModeSwitch'
 import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'
 import ProfilePage from './pages/ProfilePage'
@@ -50,8 +52,9 @@ function ThemeToggle() {
 }
 
 function UserMenu() {
-  const { profile } = useAuth()
+  const { profile, mode } = useAuth()
   const nav = useNavigate()
+  const sw = useModeSwitch()
   if (!profile) return null
   const name = profile.companyName || [profile.firstName, profile.lastName].filter(Boolean).join(' ') || profile.email
   return (
@@ -60,7 +63,7 @@ function UserMenu() {
       <Bell />
       <span className="hidden text-right leading-tight sm:block">
         <span className="block text-[0.875rem] font-medium">{name}</span>
-        <span className="block text-[0.75rem] text-ink-3">{profile.role === 'buyer' ? 'Acheteur' : 'Entreprise'}</span>
+        <span className="block text-[0.75rem] text-ink-3">{MODES[mode].verb}</span>
       </span>
       <CompanyLogo name={name} url={profile.logoUrl} size={32} />
       <Menu label="Mon compte" icon={<UserRound size={18} />}>
@@ -68,6 +71,9 @@ function UserMenu() {
           <>
             <MenuItem icon={<UserRound />} onClick={() => (close(), nav('/profil'))}>
               Mon profil et mon logo
+            </MenuItem>
+            <MenuItem icon={<ArrowLeftRight />} onClick={() => (close(), sw.ask())}>
+              Passer en mode {MODES[sw.target].label}
             </MenuItem>
             {isAdminEmail(profile.email) && (
               <MenuItem icon={<Shield />} onClick={() => (close(), nav('/admin'))}>
@@ -87,6 +93,7 @@ function UserMenu() {
           </>
         )}
       </Menu>
+      {sw.ui}
     </div>
   )
 }
@@ -124,7 +131,7 @@ function PasswordRecovery() {
 }
 
 function Shell() {
-  const { userId, profile } = useAuth()
+  const { userId, profile, mode } = useAuth()
   const loc = useLocation()
 
   if (userId === undefined) return <Loading label="Connexion" />
@@ -141,7 +148,7 @@ function Shell() {
     return <AuthPage />
   }
 
-  const isBuyer = profile.role === 'buyer'
+  const isBuyer = mode === 'buyer'
   return (
     <div className="flex min-h-dvh flex-col">
       {api.kind === 'mock' && (
@@ -149,9 +156,12 @@ function Shell() {
           Mode démonstration : les données restent dans ce navigateur.
         </p>
       )}
-      <header className="app-bar no-print">
+      <header className={cx('app-bar no-print', isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={mode}>
         <div className="mx-auto flex h-12 max-w-[1320px] sm:h-14 items-center justify-between gap-4 px-3 sm:px-6">
-          <Logo />
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Logo />
+            <ModeBadge />
+          </span>
           <UserMenu />
         </div>
       </header>
@@ -194,6 +204,7 @@ export default function App() {
         <LockedToast />
         <Version />
         <PasswordRecovery />
+        <Onboarding />
       </AuthProvider>
     </HashRouter>
   )
