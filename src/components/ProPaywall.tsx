@@ -83,7 +83,7 @@ export function ProPaywall({
               )}
               style={{ ['--d' as string]: '430ms' }}
             >
-              <span className="absolute -top-2.5 right-3 rounded-full bg-warn px-2 py-0.5 text-[0.6875rem] font-bold text-night">2 mois offerts</span>
+              <span className="absolute -top-2.5 right-3 rounded-full bg-warn px-2 py-0.5 text-[0.6875rem] font-bold text-white">2 mois offerts</span>
               <span className="block text-[0.8125rem] text-white/70">Annuel</span>
               <span className="num mt-1 block text-[1.5rem] font-bold">490 € TTC</span>
               <span className="num block text-[0.8125rem] text-white/60">soit 40,83 € / mois</span>
