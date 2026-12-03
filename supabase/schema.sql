@@ -1724,3 +1724,86 @@ alter table public.profiles
 
 -- Remise commerciale en montant (remplace le pourcentage quand elle est renseignée)
 alter table public.offers add column if not exists discount_amount numeric not null default 0;
+
+-- Dossier de consultation (DCE) : pièces communes au projet ou propres à un lot.
+--   • pièce commune (lot_id null) : visible par toute entreprise acceptée sur au moins un lot du projet ;
+--   • pièce de lot : visible seulement par les entreprises acceptées sur ce lot.
+-- L'acheteur dépose, renomme et supprime. Fichiers dans le stockage privé « consultation-files » :
+--   <projet>/common/<id>/<nom>  ou  <projet>/<lot>/<id>/<nom>
+create table if not exists public.consultation_files (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  lot_id uuid references public.lots (id) on delete cascade,
+  path text not null unique,
+  name text not null,
+  folder text not null default '',
+  size bigint not null default 0,
+  mime text not null default '',
+  created_by uuid default auth.uid() references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists consultation_files_project_idx on public.consultation_files (project_id);
+create index if not exists consultation_files_lot_idx on public.consultation_files (lot_id);
+alter table public.consultation_files enable row level security;
+
+create or replace function public.try_uuid(p text)
+returns uuid language plpgsql immutable as $$
+begin
+  return p::uuid;
+exception when others then
+  return null;
+end;
+$$;
+
+-- Entreprise acceptée sur au moins un lot visible du projet
+create or replace function public.has_project_access(p_project uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.lots l where l.project_id = p_project and l.deleted_at is null and public.is_lot_member(l.id));
+$$;
+revoke all on function public.has_project_access(uuid) from public, anon;
+grant execute on function public.has_project_access(uuid) to authenticated;
+
+drop policy if exists consultation_files_select on public.consultation_files;
+create policy consultation_files_select on public.consultation_files for select to authenticated
+  using (
+    public.is_project_owner(project_id)
+    or (lot_id is null and public.has_project_access(project_id))
+    or (lot_id is not null and public.is_lot_member(lot_id))
+  );
+drop policy if exists consultation_files_insert on public.consultation_files;
+create policy consultation_files_insert on public.consultation_files for insert to authenticated
+  with check (
+    public.is_project_owner(project_id)
+    and (lot_id is null or public.lot_project(lot_id) = project_id)
+    and path like project_id::text || '/' || coalesce(lot_id::text, 'common') || '/%'
+  );
+drop policy if exists consultation_files_update on public.consultation_files;
+create policy consultation_files_update on public.consultation_files for update to authenticated
+  using (public.is_project_owner(project_id)) with check (public.is_project_owner(project_id));
+drop policy if exists consultation_files_delete on public.consultation_files;
+create policy consultation_files_delete on public.consultation_files for delete to authenticated
+  using (public.is_project_owner(project_id));
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('consultation-files', 'consultation-files', false, 524288000)
+on conflict (id) do update set public = false, file_size_limit = 524288000;
+
+drop policy if exists consultation_obj_read on storage.objects;
+create policy consultation_obj_read on storage.objects for select to authenticated
+  using (
+    bucket_id = 'consultation-files' and (
+      public.is_project_owner(public.try_uuid((storage.foldername(name))[1]))
+      or ((storage.foldername(name))[2] = 'common' and public.has_project_access(public.try_uuid((storage.foldername(name))[1])))
+      or public.is_lot_member(public.try_uuid((storage.foldername(name))[2]))
+    )
+  );
+drop policy if exists consultation_obj_insert on storage.objects;
+create policy consultation_obj_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'consultation-files' and public.is_project_owner(public.try_uuid((storage.foldername(name))[1])));
+drop policy if exists consultation_obj_update on storage.objects;
+create policy consultation_obj_update on storage.objects for update to authenticated
+  using (bucket_id = 'consultation-files' and public.is_project_owner(public.try_uuid((storage.foldername(name))[1])))
+  with check (bucket_id = 'consultation-files' and public.is_project_owner(public.try_uuid((storage.foldername(name))[1])));
+drop policy if exists consultation_obj_delete on storage.objects;
+create policy consultation_obj_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'consultation-files' and public.is_project_owner(public.try_uuid((storage.foldername(name))[1])));

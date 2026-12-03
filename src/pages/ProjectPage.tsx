@@ -14,6 +14,9 @@ import { declaredBase, discountOf, linesOf } from '../lib/calc'
 import { daysUntil, fmtDate, fmtEur, fmtPctSigned, todayIso } from '../lib/format'
 import { Button, CompanyLogo, Dialog, Segmented, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx, dueLabel } from '../components/ui'
 import { ProjectForm } from './Home'
+import { Dossier } from '../components/Dossier'
+import { PendingFiles } from '../components/PendingFiles'
+import { useUploads } from '../lib/uploads'
 
 export default function ProjectPage() {
   const { pid = '' } = useParams()
@@ -181,6 +184,8 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
 
       <Companies b={b} reload={reload} />
 
+      <Dossier projectId={b.project.id} lotId={null} editable={!locked} projectName={b.project.name} />
+
       <section className="flex flex-col gap-3" aria-labelledby="lots-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="lots-title" className="font-title text-[1.625rem] font-semibold">
@@ -228,7 +233,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
         onClose={() => setAddingLot(false)}
         projectId={b.project.id}
         position={b.lots.length}
-        onCreated={(id) => nav(`/p/${b.project.id}/l/${id}/dpgf`)}
+        onCreated={(id, withFiles) => nav(`/p/${b.project.id}/l/${id}/${withFiles ? 'dossier' : 'dpgf'}`)}
       />
     </div>
   )
@@ -799,7 +804,7 @@ export function LotForm({
   onClose: () => void
   projectId: string
   position: number
-  onCreated: (id: string) => void
+  onCreated: (id: string, withFiles: boolean) => void
 }) {
   return (
     <Dialog open={open} onClose={onClose} title="Nouveau lot">
@@ -808,8 +813,10 @@ export function LotForm({
   )
 }
 
-function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () => void; projectId: string; position: number; onCreated: (id: string) => void }) {
+function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () => void; projectId: string; position: number; onCreated: (id: string, withFiles: boolean) => void }) {
   const [f, setF] = useState({ name: '', code: '', due: '', budget: null as number | null })
+  const [pending, setPending] = useState<{ file: File; folder: string }[]>([])
+  const addUploads = useUploads((s) => s.add)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   return (
@@ -822,7 +829,9 @@ function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () 
         try {
           const lot = await api.createLot({ project_id: projectId, name: f.name.trim(), code: f.code.trim(), due_date: f.due || null, description: '', items: [], position })
           await api.upsertLotPrivate({ lot_id: lot.id, budget: f.budget, budget_prices: {}, settings: DEFAULT_SETTINGS, awarded_offer_id: null })
-          onCreated(lot.id)
+          // Les pièces jointes partent en tâche de fond ; leur progression s'affiche dans le dossier du lot
+          if (pending.length) addUploads(projectId, lot.id, pending)
+          onCreated(lot.id, pending.length > 0)
         } catch (err) {
           setError(errorMessage(err))
           setBusy(false)
@@ -843,6 +852,7 @@ function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () 
       <Field label="Budget objectif HT" htmlFor="l-budget" hint="Visible de vous seul : il sert de référence dans le comparatif.">
         <NumberInput id="l-budget" suffix="€" value={f.budget} onCommit={(v) => setF({ ...f, budget: v })} />
       </Field>
+      <PendingFiles files={pending} onChange={setPending} />
       {error && <p className="text-[0.875rem] text-bad">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
@@ -939,6 +949,8 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
           </div>
         )}
       </section>
+
+      <Dossier projectId={b.project.id} lotId={null} editable={false} projectName={b.project.name} />
 
       <h2 className="font-title text-[1.625rem] font-semibold">Lots de la consultation</h2>
       {b.catalog.length === 0 ? (

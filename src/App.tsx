@@ -21,6 +21,7 @@ import ProjectPage from './pages/ProjectPage'
 import JoinPage from './pages/JoinPage'
 import ConsultationLayout from './pages/ConsultationLayout'
 import DpgfTab from './pages/DpgfTab'
+import DossierTab from './pages/DossierTab'
 import OffersTab from './pages/OffersTab'
 import OfferEditor from './pages/OfferEditor'
 import CompareTab from './pages/CompareTab'
@@ -190,6 +191,7 @@ function Shell() {
             <>
               <Route path="/p/:pid/l/:cid" element={<ConsultationLayout />}>
                 <Route index element={<Navigate to="dpgf" replace />} />
+                <Route path="dossier" element={<DossierTab />} />
                 <Route path="dpgf" element={<DpgfTab />} />
                 <Route path="offres" element={<OffersTab />} />
                 <Route path="offres/:oid" element={<OfferEditor />} />

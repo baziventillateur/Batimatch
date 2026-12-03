@@ -1,5 +1,6 @@
 import type { InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
+import type { FileRow } from '../lib/files'
 
 /** Contenu de la corbeille de l'acheteur */
 export interface TrashItems {
@@ -155,6 +156,13 @@ export interface Backend {
   remindCompany(lotId: string, userId: string): Promise<'sent' | 'example'>
   /** Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité]. */
   importDpgfFile(lotId: string, file: File): Promise<{ rows: string[][]; truncated: boolean; left: number }>
+  /** Dossier de consultation : pièces communes du projet, plus celles du lot si un lot est donné */
+  listFiles(projectId: string, lotId?: string | null): Promise<FileRow[]>
+  /** Dépose une pièce (envoi par morceaux, avec progression) ; lotId null = pièce commune à tous les lots */
+  uploadFile(input: { projectId: string; lotId: string | null; file: File; folder: string }, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<FileRow>
+  deleteFile(row: FileRow): Promise<void>
+  /** Adresse temporaire pour lire ou télécharger une pièce */
+  fileUrl(row: FileRow, download?: boolean): Promise<string>
   /** Après l'envoi d'une offre : PDF déposé, avis à l'acheteur et copie à l'entreprise (avec la notice technique) */
   sendOfferCopy(lotId: string, offerId: string, version: number, pdf: Blob): Promise<{ buyer: boolean; company: boolean }>
   /** Acheteur : ouvre le paiement Stripe Checkout d'une formule (prix Batimatch Pro) ; renvoie l'URL */

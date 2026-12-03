@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
+import { storageName, type FileRow } from '../lib/files'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -132,6 +133,8 @@ export function createSupabaseBackend(): Backend {
       check(await sb.from('projects').update({ deleted_at: new Date().toISOString() }).eq('id', id))
     },
     async listTrash(): Promise<TrashItems> {
+      // Les éléments de plus de 30 jours partent définitivement à l'ouverture de la corbeille
+      await sb.rpc('purge_my_trash').then(() => {}, () => {})
       const [projects, lots] = await Promise.all([
         sb.from('projects').select('*').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }),
         sb.from('lots').select('*, projects!inner(name)').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }),
@@ -258,6 +261,55 @@ export function createSupabaseBackend(): Backend {
     async undeclineLot(lotId) {
       const { data } = await sb.auth.getUser()
       check(await sb.from('lot_access').update({ status: 'approved', comment: null, decided_at: new Date().toISOString() }).eq('lot_id', lotId).eq('user_id', data.user?.id ?? ''))
+    },
+    async listFiles(projectId, lotId) {
+      let q = sb.from('consultation_files').select('*').eq('project_id', projectId)
+      q = lotId ? q.or(`lot_id.is.null,lot_id.eq.${lotId}`) : q.is('lot_id', null)
+      return check(await q.order('folder').order('name')) as FileRow[]
+    },
+    async uploadFile({ projectId, lotId, file, folder }, onProgress, signal) {
+      const { data: s } = await sb.auth.getSession()
+      const token = s.session?.access_token
+      if (!token) throw new Error('Session expirée : reconnectez-vous.')
+      const id = crypto.randomUUID()
+      const path = `${projectId}/${lotId ?? 'common'}/${id}/${storageName(file.name)}`
+      const { Upload } = await import('tus-js-client')
+      // Envoi par morceaux de 6 Mo (protocole TUS du stockage Supabase) : reprend après une coupure, suit la progression
+      await new Promise<void>((resolve, reject) => {
+        const up = new Upload(file, {
+          endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
+          retryDelays: [0, 2000, 5000, 10000],
+          headers: { authorization: `Bearer ${token}`, 'x-upsert': 'false' },
+          uploadDataDuringCreation: true,
+          removeFingerprintOnSuccess: true,
+          chunkSize: 6 * 1024 * 1024,
+          metadata: { bucketName: 'consultation-files', objectName: path, contentType: file.type || 'application/octet-stream', cacheControl: '3600' },
+          onError: (e) => reject(new Error(/413|too large|exceeded/i.test(String(e)) ? 'Fichier trop volumineux pour le stockage.' : 'L’envoi du fichier a échoué.')),
+          onProgress: (sent, total) => onProgress(sent, total),
+          onSuccess: () => resolve(),
+        })
+        signal?.addEventListener('abort', () => {
+          up.abort(true).catch(() => {})
+          reject(new DOMException('Envoi annulé', 'AbortError'))
+        })
+        up.start()
+      })
+      const row = { project_id: projectId, lot_id: lotId, path, name: file.name, folder, size: file.size, mime: file.type || '' }
+      const { data, error } = await sb.from('consultation_files').insert(row).select('*').single()
+      if (error) {
+        await sb.storage.from('consultation-files').remove([path])
+        throw error
+      }
+      return data as FileRow
+    },
+    async deleteFile(row) {
+      check(await sb.from('consultation_files').delete().eq('id', row.id))
+      await sb.storage.from('consultation-files').remove([row.path])
+    },
+    async fileUrl(row, download) {
+      const { data, error } = await sb.storage.from('consultation-files').createSignedUrl(row.path, 3600, download ? { download: row.name } : undefined)
+      if (error || !data) throw new Error('Fichier introuvable.')
+      return data.signedUrl
     },
     async sendOfferCopy(lotId, offerId, version, pdf) {
       const uid = (await sb.auth.getUser()).data.user?.id

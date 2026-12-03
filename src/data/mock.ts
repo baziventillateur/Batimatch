@@ -1,6 +1,7 @@
 // Backend de démonstration en mémoire (stocké dans le navigateur), qui reproduit
 // les règles d'accès de la base Supabase. Sert au développement et aux tests visuels.
 import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
+import type { FileRow } from '../lib/files'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
@@ -44,6 +45,7 @@ function load(): Db {
 
 export function createMockBackend(): Backend {
   let db = load()
+  let memFiles: { row: FileRow; url: string }[] = []
   const listeners = new Set<(id: string | null) => void>()
   const save = () => {
     try {
@@ -508,6 +510,31 @@ export function createMockBackend(): Backend {
     async startCheckout() {
       // Démo : pas de paiement réel
       throw new Error('stripe_failed')
+    },
+    async listFiles(projectId, lotId) {
+      return delay(memFiles.filter((f) => f.row.project_id === projectId && (f.row.lot_id === null || f.row.lot_id === lotId)).map((f) => ({ ...f.row })))
+    },
+    async uploadFile({ projectId, lotId, file, folder }, onProgress, signal) {
+      if (!isOwner(projectId)) deny()
+      // Progression simulée : en démonstration, le fichier reste dans le navigateur
+      for (let i = 1; i <= 5; i++) {
+        if (signal?.aborted) throw new DOMException('Envoi annulé', 'AbortError')
+        await new Promise((r) => setTimeout(r, 120))
+        onProgress((file.size * i) / 5, file.size)
+      }
+      const id = uid()
+      const row: FileRow = { id, project_id: projectId, lot_id: lotId, path: `${projectId}/${lotId ?? 'common'}/${id}/${file.name}`, name: file.name, folder, size: file.size, mime: file.type, created_at: now() }
+      memFiles.push({ row, url: URL.createObjectURL(file) })
+      return row
+    },
+    async deleteFile(row) {
+      if (!isOwner(row.project_id)) deny()
+      memFiles = memFiles.filter((f) => f.row.id !== row.id)
+    },
+    async fileUrl(row) {
+      const f = memFiles.find((x) => x.row.id === row.id)
+      if (!f) throw new Error('Fichier introuvable (démonstration : les fichiers ne survivent pas au rechargement).')
+      return f.url
     },
     async sendOfferCopy() {
       // Démonstration : rien n'est envoyé

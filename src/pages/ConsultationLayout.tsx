@@ -92,10 +92,11 @@ export default function ConsultationLayout() {
   if (isSynthese) return <Outlet context={c} />
 
   const tabs = [
-    { to: 'dpgf', n: 1, done: meta.lines > 0, label: 'DPGF', count: meta.lines ? `${meta.lines} ligne${meta.lines > 1 ? 's' : ''}` : 'à saisir' },
-    { to: 'offres', n: 2, done: c.offers.length > 0, label: 'Offres', count: c.offers.length ? `${meta.companies} entreprise${meta.companies > 1 ? 's' : ''}` : 'aucune' },
-    { to: 'comparatif', n: 3, done: meta.companies >= 2, label: 'Comparatif', count: meta.companies >= 2 ? 'prêt' : 'dès 2 offres' },
-    { to: 'decision', n: 4, done: !!c.awardedOfferId, label: 'Décision', count: c.awardedOfferId ? 'offre retenue' : meta.companies >= 2 ? 'à arbitrer' : 'dès 2 offres' },
+    { to: 'dossier', n: 1, done: false, label: 'Dossier', count: 'plans, pièces' },
+    { to: 'dpgf', n: 2, done: meta.lines > 0, label: 'DPGF', count: meta.lines ? `${meta.lines} ligne${meta.lines > 1 ? 's' : ''}` : 'à saisir' },
+    { to: 'offres', n: 3, done: c.offers.length > 0, label: 'Offres', count: c.offers.length ? `${meta.companies} entreprise${meta.companies > 1 ? 's' : ''}` : 'aucune' },
+    { to: 'comparatif', n: 4, done: meta.companies >= 2, label: 'Comparatif', count: meta.companies >= 2 ? 'prêt' : 'dès 2 offres' },
+    { to: 'decision', n: 5, done: !!c.awardedOfferId, label: 'Décision', count: c.awardedOfferId ? 'offre retenue' : meta.companies >= 2 ? 'à arbitrer' : 'dès 2 offres' },
   ]
 
   return (
