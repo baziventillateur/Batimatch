@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
+import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, Megaphone, MessageCircleQuestionMark, MessageCircleReply, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import type { NotificationRow } from '../data/rows'
 import { Button, IconButton, cx } from './ui'
@@ -105,6 +105,8 @@ export function Bell() {
       api.markNotificationsRead([n.id]).catch(() => {})
     }
     if (sso) return nav('/admin')
+    if (n.kind === 'question_asked' && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}/questions`)
+    if ((n.kind === 'question_answered' || n.kind === 'question_published') && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}#questions`)
     nav((n.kind === 'access_approved' || n.kind === 'offer_reminder' || n.kind === 'lot_published') && n.lot_id ? `/p/${n.project_id}/l/${n.lot_id}` : `/p/${n.project_id}`)
   }
 
@@ -159,6 +161,9 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
     lot_published: { icon: <Send size={16} />, tone: 'bg-good-soft text-good', text: <>La DPGF du lot <strong className="font-semibold">{lot}</strong> est en ligne{d.due ? <>, à remettre avant le {d.due}</> : null}. Vous pouvez répondre.</> },
     lot_intent: { icon: <ThumbsUp size={16} />, tone: 'bg-good-soft text-good', text: <><strong className="font-semibold">{company}</strong> va répondre au lot <strong className="font-semibold">{lot}</strong></> },
     lot_declined: { icon: <CircleSlash size={16} />, tone: 'bg-paper text-ink-2', text: <><strong className="font-semibold">{company}</strong> ne répondra pas au lot <strong className="font-semibold">{lot}</strong></> },
+    question_asked: { icon: <MessageCircleQuestionMark size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> pose une question sur le lot <strong className="font-semibold">{lot}</strong></> },
+    question_answered: { icon: <MessageCircleReply size={16} />, tone: 'bg-good-soft text-good', text: <><strong className="font-semibold">{d.buyer || 'L’acheteur'}</strong> a répondu à votre question sur le lot <strong className="font-semibold">{lot}</strong></> },
+    question_published: { icon: <Megaphone size={16} />, tone: 'bg-plan-soft text-plan', text: <>Nouvelle réponse publiée pour toutes les entreprises du lot <strong className="font-semibold">{lot}</strong></> },
   }[n.kind]
   return (
     <li className={cx('border-b border-line-2 last:border-b-0', !n.read_at && 'bg-plan-soft/50')}>
@@ -166,7 +171,7 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
         <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-full', view.tone)}>{view.icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[0.875rem] leading-snug">{view.text}</span>
-          {n.kind === 'lot_declined' && d.comment && <span className="mt-0.5 block text-[0.8125rem] leading-snug text-ink-2 italic">« {d.comment} »</span>}
+          {(n.kind === 'lot_declined' || n.kind.startsWith('question_')) && d.comment && <span className="mt-0.5 line-clamp-2 block text-[0.8125rem] leading-snug text-ink-2 italic">« {d.comment} »</span>}
           <span className="mt-0.5 block text-[0.75rem] text-ink-3">
             {[d.project, (n.kind === 'access_requested' || n.kind === 'sso_requested') && d.contact, ago(n.created_at)].filter(Boolean).join(', ')}
           </span>

@@ -1807,3 +1807,189 @@ create policy consultation_obj_update on storage.objects for update to authentic
 drop policy if exists consultation_obj_delete on storage.objects;
 create policy consultation_obj_delete on storage.objects for delete to authenticated
   using (bucket_id = 'consultation-files' and public.is_project_owner(public.try_uuid((storage.foldername(name))[1])));
+
+-- Questions-réponses d'un lot : l'entreprise acceptée pose ses questions pendant le chiffrage,
+-- l'acheteur répond et peut publier l'échange pour toutes les entreprises du lot (sans le nom de l'auteur).
+-- Tout passe par des fonctions : la table n'est lisible ni modifiable directement.
+create table if not exists public.lot_questions (
+  id uuid primary key default gen_random_uuid(),
+  lot_id uuid not null references public.lots (id) on delete cascade,
+  company_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  question text not null check (char_length(question) between 3 and 4000),
+  answer text check (answer is null or char_length(answer) <= 8000),
+  is_public boolean not null default false,
+  answered_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists lot_questions_lot_idx on public.lot_questions (lot_id, created_at);
+alter table public.lot_questions enable row level security;
+
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check
+  check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published',
+                  'question_asked', 'question_answered', 'question_published'));
+
+create or replace function public.notification_send_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.kind in ('access_requested', 'access_approved', 'sso_requested', 'offer_reminder', 'lot_published', 'question_asked', 'question_answered', 'question_published')
+     and exists (select 1 from pg_extension where extname = 'pg_net') then
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/notify-email',
+      body := jsonb_build_object('id', new.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+  end if;
+  return new;
+exception when others then
+  return new; -- un e-mail qui ne part pas ne doit jamais bloquer l'action
+end;
+$$;
+
+-- Lecture : l'acheteur voit tout (avec le nom de l'entreprise) ; l'entreprise voit ses questions et les échanges publiés
+create or replace function public.list_lot_questions(p_lot uuid)
+returns table (id uuid, question text, answer text, is_public boolean, answered_at timestamptz, created_at timestamptz, mine boolean, company_name text, company_logo text)
+language sql stable security definer set search_path = public as $$
+  select q.id, q.question, q.answer, q.is_public, q.answered_at, q.created_at,
+         q.company_id = auth.uid(),
+         case when public.is_lot_owner(q.lot_id) or q.company_id = auth.uid()
+              then coalesce(nullif(p.company_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, ''))) end,
+         case when public.is_lot_owner(q.lot_id) or q.company_id = auth.uid() then p.logo_url end
+  from public.lot_questions q
+  left join public.profiles p on p.id = q.company_id
+  where q.lot_id = p_lot
+    and (public.is_lot_owner(p_lot)
+         or (public.is_lot_member(p_lot) and (q.company_id = auth.uid() or (q.is_public and q.answer is not null))))
+  order by q.created_at;
+$$;
+
+create or replace function public.ask_lot_question(p_lot uuid, p_question text)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_lot public.lots;
+  v_project public.projects;
+  v_company public.profiles;
+begin
+  if not public.is_lot_member(p_lot) then raise exception 'Accès au lot requis pour poser une question.'; end if;
+  if not public.lot_open(p_lot) then raise exception 'Le lot est clos : les questions sont fermées.'; end if;
+  if char_length(trim(coalesce(p_question, ''))) < 3 then raise exception 'Question trop courte.'; end if;
+  -- Garde-fou : 30 questions par jour et par entreprise sur un lot
+  if (select count(*) from public.lot_questions where lot_id = p_lot and company_id = auth.uid() and created_at > now() - interval '1 day') >= 30 then
+    raise exception 'Trop de questions aujourd’hui sur ce lot.';
+  end if;
+  insert into public.lot_questions (lot_id, company_id, question) values (p_lot, auth.uid(), trim(p_question)) returning id into v_id;
+  select * into v_lot from public.lots where id = p_lot;
+  select * into v_project from public.projects where id = v_lot.project_id;
+  if v_project.is_example then return v_id; end if;
+  select * into v_company from public.profiles where id = auth.uid();
+  insert into public.notifications (user_id, kind, project_id, lot_id, actor_id, data)
+  values (v_project.owner_id, 'question_asked', v_project.id, v_lot.id, auth.uid(), jsonb_build_object(
+    'project', v_project.name, 'lot', v_lot.name,
+    'company', coalesce(nullif(v_company.company_name, ''), trim(v_company.first_name || ' ' || v_company.last_name)),
+    'contact', trim(coalesce(v_company.first_name, '') || ' ' || coalesce(v_company.last_name, '')),
+    'email', v_company.email,
+    'comment', left(trim(p_question), 600)));
+  return v_id;
+end;
+$$;
+
+-- Alerte aux autres entreprises acceptées sur le lot quand un échange devient public
+create or replace function public.notify_question_published(p_q public.lot_questions)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_lot public.lots;
+  v_project public.projects;
+  v_buyer public.profiles;
+begin
+  select * into v_lot from public.lots where id = p_q.lot_id;
+  select * into v_project from public.projects where id = v_lot.project_id;
+  if v_project.is_example then return; end if;
+  select * into v_buyer from public.profiles where id = v_project.owner_id;
+  insert into public.notifications (user_id, kind, project_id, lot_id, actor_id, data)
+  select a.user_id, 'question_published', v_project.id, v_lot.id, auth.uid(), jsonb_build_object(
+    'project', v_project.name, 'lot', v_lot.name,
+    'buyer', coalesce(nullif(v_buyer.company_name, ''), 'L’acheteur'),
+    'comment', left(p_q.question, 600), 'answer', left(p_q.answer, 1200))
+  from public.lot_access a
+  where a.lot_id = p_q.lot_id and a.status = 'approved' and a.user_id <> p_q.company_id;
+end;
+$$;
+revoke all on function public.notify_question_published(public.lot_questions) from public, anon, authenticated;
+
+create or replace function public.answer_lot_question(p_id uuid, p_answer text, p_public boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_old public.lot_questions;
+  v_new public.lot_questions;
+  v_lot public.lots;
+  v_project public.projects;
+  v_buyer public.profiles;
+begin
+  select * into v_old from public.lot_questions where id = p_id;
+  if v_old.id is null or not public.is_lot_owner(v_old.lot_id) then raise exception 'Question introuvable.'; end if;
+  if char_length(trim(coalesce(p_answer, ''))) < 1 then raise exception 'Réponse vide.'; end if;
+  update public.lot_questions set answer = trim(p_answer), is_public = coalesce(p_public, false), answered_at = coalesce(answered_at, now())
+  where id = p_id returning * into v_new;
+  select * into v_lot from public.lots where id = v_new.lot_id;
+  select * into v_project from public.projects where id = v_lot.project_id;
+  if v_project.is_example then return; end if;
+  select * into v_buyer from public.profiles where id = v_project.owner_id;
+  -- L'auteur est prévenu à la première réponse
+  if v_old.answer is null then
+    insert into public.notifications (user_id, kind, project_id, lot_id, actor_id, data)
+    values (v_new.company_id, 'question_answered', v_project.id, v_lot.id, auth.uid(), jsonb_build_object(
+      'project', v_project.name, 'lot', v_lot.name,
+      'buyer', coalesce(nullif(v_buyer.company_name, ''), 'L’acheteur'),
+      'email', v_buyer.email,
+      'comment', left(v_new.question, 600), 'answer', left(v_new.answer, 1200), 'public', v_new.is_public));
+  end if;
+  if v_new.is_public and not (v_old.is_public and v_old.answer is not null) then
+    perform public.notify_question_published(v_new);
+  end if;
+end;
+$$;
+
+create or replace function public.set_lot_question_public(p_id uuid, p_public boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_old public.lot_questions;
+  v_new public.lot_questions;
+begin
+  select * into v_old from public.lot_questions where id = p_id;
+  if v_old.id is null or not public.is_lot_owner(v_old.lot_id) then raise exception 'Question introuvable.'; end if;
+  if p_public and v_old.answer is null then raise exception 'Répondez avant de publier.'; end if;
+  update public.lot_questions set is_public = p_public where id = p_id returning * into v_new;
+  if v_new.is_public and not v_old.is_public then perform public.notify_question_published(v_new); end if;
+end;
+$$;
+
+create or replace function public.delete_lot_question(p_id uuid)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.lot_questions q
+  where q.id = p_id
+    and (public.is_lot_owner(q.lot_id) or (q.company_id = auth.uid() and q.answer is null));
+  if not found then raise exception 'Suppression impossible.'; end if;
+end;
+$$;
+
+revoke all on function public.list_lot_questions(uuid) from public, anon;
+revoke all on function public.ask_lot_question(uuid, text) from public, anon;
+revoke all on function public.answer_lot_question(uuid, text, boolean) from public, anon;
+revoke all on function public.set_lot_question_public(uuid, boolean) from public, anon;
+revoke all on function public.delete_lot_question(uuid) from public, anon;
+grant execute on function public.list_lot_questions(uuid) to authenticated;
+grant execute on function public.ask_lot_question(uuid, text) to authenticated;
+grant execute on function public.answer_lot_question(uuid, text, boolean) to authenticated;
+grant execute on function public.set_lot_question_public(uuid, boolean) to authenticated;
+grant execute on function public.delete_lot_question(uuid) to authenticated;

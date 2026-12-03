@@ -22,6 +22,7 @@ import JoinPage from './pages/JoinPage'
 import ConsultationLayout from './pages/ConsultationLayout'
 import DpgfTab from './pages/DpgfTab'
 import DossierTab from './pages/DossierTab'
+import QuestionsTab from './pages/QuestionsTab'
 import OffersTab from './pages/OffersTab'
 import OfferEditor from './pages/OfferEditor'
 import CompareTab from './pages/CompareTab'
@@ -197,6 +198,7 @@ function Shell() {
                 <Route path="offres/:oid" element={<OfferEditor />} />
                 <Route path="comparatif" element={<CompareTab />} />
                 <Route path="decision" element={<DecisionTab />} />
+                <Route path="questions" element={<QuestionsTab />} />
                 <Route path="synthese" element={<SynthesePage />} />
               </Route>
             </>

@@ -427,4 +427,36 @@ assert.notEqual(ex3, ex)
 assert.equal((await as(B, `select count(*)::int as n from public.lot_access where status = 'pending' and lot_id in (select id from public.lots where project_id = $1)`, [ex3])).rows[0].n, 1)
 console.log('✓ projet exemple : copie privée par acheteur, comptes fictifs bloqués, aucune alerte')
 
+// Questions-réponses d'un lot : privées entre l'entreprise et l'acheteur, publiables sans le nom de l'auteur
+const qlot = (await as(B, `insert into public.lots (project_id, name, due_date, status) values ($1, 'Lot Q', current_date + 5, 'published') returning id`, [pid])).rows[0].id
+try { await as(C2, `select public.join_project($1)`, [code]) } catch { /* déjà membre */ }
+for (const c of [C1, C2]) await as(c, `insert into public.lot_access (lot_id, user_id) values ($1, $2) on conflict do nothing`, [qlot, c])
+await as(B, `update public.lot_access set status = 'approved', decided_at = now() where lot_id = $1`, [qlot])
+const qid = (await as(C1, `select public.ask_lot_question($1, 'Le forage est-il en Ø 64 ?') as id`, [qlot])).rows[0].id
+try {
+  assert.equal((await as(C1, `select * from public.lot_questions`)).rows.length, 0, 'table illisible en direct')
+} catch (e) {
+  assert.match(String(e), /permission denied/)
+}
+assert.equal((await as(C2, `select * from public.list_lot_questions($1)`, [qlot])).rows.length, 0, 'question privée invisible des autres')
+const qB = (await as(B, `select * from public.list_lot_questions($1)`, [qlot])).rows
+assert.equal(qB.length, 1)
+assert.ok(qB[0].company_name, 'l’acheteur voit l’auteur')
+await fails(C1, `select public.answer_lot_question('${qid}', 'oui', true)`, 'réponse par une entreprise')
+await fails(C2, `select public.ask_lot_question('${lid}', 'Question sur un lot sans accès')`, 'question sans accès au lot')
+await as(B, `select public.answer_lot_question($1, 'Oui, Ø 64 mm.', true)`, [qid])
+const qC2 = (await as(C2, `select * from public.list_lot_questions($1)`, [qlot])).rows
+assert.equal(qC2.length, 1, 'échange publié visible des autres entreprises')
+assert.equal(qC2[0].company_name, null, 'sans le nom de l’auteur')
+assert.equal(qC2[0].mine, false)
+assert.equal((await as(C1, `select * from public.list_lot_questions($1)`, [qlot])).rows[0].mine, true)
+const kinds = async (u) => (await as(u, `select kind from public.notifications where lot_id = $1 and kind like 'question%'`, [qlot])).rows.map((r) => r.kind)
+assert.deepEqual(await kinds(B), ['question_asked'])
+assert.deepEqual(await kinds(C1), ['question_answered'])
+assert.deepEqual(await kinds(C2), ['question_published'])
+await as(B, `select public.set_lot_question_public($1, false)`, [qid])
+assert.equal((await as(C2, `select * from public.list_lot_questions($1)`, [qlot])).rows.length, 0, 'dépublié')
+await fails(C1, `select public.delete_lot_question('${qid}')`, 'supprimer une question déjà répondue')
+console.log('✓ questions-réponses : privées, réponse par l’acheteur seul, publication anonyme')
+
 console.log('\nTous les tests de sécurité passent.')

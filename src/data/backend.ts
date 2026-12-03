@@ -1,4 +1,4 @@
-import type { InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
+import type { InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
 
@@ -156,6 +156,13 @@ export interface Backend {
   remindCompany(lotId: string, userId: string): Promise<'sent' | 'example'>
   /** Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité]. */
   importDpgfFile(lotId: string, file: File): Promise<{ rows: string[][]; truncated: boolean; left: number }>
+  /** Questions-réponses d'un lot (l'acheteur voit tout ; l'entreprise ses questions et les échanges publiés) */
+  listQuestions(lotId: string): Promise<QuestionRow[]>
+  askQuestion(lotId: string, question: string): Promise<void>
+  /** Acheteur : répond, et publie ou non l'échange pour toutes les entreprises du lot */
+  answerQuestion(id: string, answer: string, isPublic: boolean): Promise<void>
+  setQuestionPublic(id: string, isPublic: boolean): Promise<void>
+  deleteQuestion(id: string): Promise<void>
   /** Dossier de consultation : pièces communes du projet, plus celles du lot si un lot est donné */
   listFiles(projectId: string, lotId?: string | null): Promise<FileRow[]>
   /** Dépose une pièce (envoi par morceaux, avec progression) ; lotId null = pièce commune à tous les lots */

@@ -2,7 +2,7 @@
 // les règles d'accès de la base Supabase. Sert au développement et aux tests visuels.
 import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
-import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
+import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
@@ -46,6 +46,8 @@ function load(): Db {
 export function createMockBackend(): Backend {
   let db = load()
   let memFiles: { row: FileRow; url: string }[] = []
+  /** Démonstration : questions gardées le temps de la session */
+  let questions: (QuestionRow & { lot_id: string; company_id: string })[] = []
   const listeners = new Set<(id: string | null) => void>()
   const save = () => {
     try {
@@ -510,6 +512,40 @@ export function createMockBackend(): Backend {
     async startCheckout() {
       // Démo : pas de paiement réel
       throw new Error('stripe_failed')
+    },
+    async listQuestions(lotId) {
+      const pid = lotProject(lotId)
+      const owner = isOwner(pid)
+      const meId = db.session
+      return delay(
+        questions
+          .filter((q) => q.lot_id === lotId && (owner || q.company_id === meId || (q.is_public && q.answer)))
+          .map(({ lot_id: _l, company_id, ...q }) => ({ ...q, mine: company_id === meId, company_name: owner || company_id === meId ? q.company_name : null, company_logo: null })),
+      )
+    },
+    async askQuestion(lotId, question) {
+      if (!hasAccess(lotId)) deny()
+      const me = db.profiles.find((p) => p.id === db.session)
+      questions.push({ id: uid(), lot_id: lotId, company_id: db.session ?? '', question: question.trim(), answer: null, is_public: false, answered_at: null, created_at: now(), mine: true, company_name: me?.company_name || 'Entreprise', company_logo: null })
+      const l = db.lots.find((x) => x.id === lotId)
+      const p = db.projects.find((x) => x.id === l?.project_id)
+      if (p) db.notifications.unshift({ id: uid(), user_id: p.owner_id, kind: 'question_asked', project_id: p.id, lot_id: lotId, actor_id: db.session, data: { project: p.name, lot: l?.name, company: me?.company_name, comment: question.trim() }, read_at: null, created_at: now() })
+      save()
+    },
+    async answerQuestion(id, answer, isPublic) {
+      const q = questions.find((x) => x.id === id)
+      if (!q || !isOwner(lotProject(q.lot_id))) return deny()
+      q.answer = answer.trim()
+      q.is_public = isPublic
+      q.answered_at = q.answered_at ?? now()
+    },
+    async setQuestionPublic(id, isPublic) {
+      const q = questions.find((x) => x.id === id)
+      if (!q || !isOwner(lotProject(q.lot_id))) return deny()
+      q.is_public = isPublic
+    },
+    async deleteQuestion(id) {
+      questions = questions.filter((x) => x.id !== id)
     },
     async listFiles(projectId, lotId) {
       return delay(memFiles.filter((f) => f.row.project_id === projectId && (f.row.lot_id === null || f.row.lot_id === lotId)).map((f) => ({ ...f.row })))

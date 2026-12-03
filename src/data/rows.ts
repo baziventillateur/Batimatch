@@ -67,7 +67,23 @@ export interface LotAccessRow {
   intent_at?: string | null
 }
 
-export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published'
+export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published' | 'question_asked' | 'question_answered' | 'question_published'
+
+/** Question d'une entreprise sur un lot, et la réponse de l'acheteur */
+export interface QuestionRow {
+  id: string
+  question: string
+  answer: string | null
+  /** Échange publié pour toutes les entreprises du lot (sans le nom de l'auteur) */
+  is_public: boolean
+  answered_at: string | null
+  created_at: string
+  /** Posée par l'utilisateur connecté */
+  mine: boolean
+  /** Nom de l'entreprise : visible de l'acheteur et de l'auteur seulement */
+  company_name: string | null
+  company_logo: string | null
+}
 
 /** Invitation d'une entreprise par e-mail, sur un ou plusieurs lots */
 export interface InvitationRow {
@@ -90,7 +106,7 @@ export interface NotificationRow {
   lot_id: string | null
   /** Celui qui a provoqué l'alerte */
   actor_id: string | null
-  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string }
+  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string; answer?: string; public?: boolean }
   read_at: string | null
   created_at: string
 }

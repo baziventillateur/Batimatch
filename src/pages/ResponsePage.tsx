@@ -14,6 +14,7 @@ import { SaveIndicator } from './ConsultationLayout'
 import { TechNoteField } from '../components/TechNote'
 import { IntentPanel } from '../components/IntentPanel'
 import { Dossier } from '../components/Dossier'
+import { Questions } from '../components/Questions'
 import { StatusPill } from './ProjectPage'
 
 /** Espace entreprise : répondre à un lot (DPGF), jusqu'à la date de rendu */
@@ -165,6 +166,8 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
       <IntentPanel lotId={c.id} pid={pid} hidden={closed || sent || !nothingYet} />
 
       <Dossier projectId={c.projectId || pid} lotId={c.id} editable={false} lotName={[c.lot, c.name].filter(Boolean).join(' ')} projectName={c.affaire} />
+
+      <Questions lotId={c.id} buyer={false} open={!closed} />
 
       {closed ? (
         <p className="flex items-center gap-2 rounded-md border border-line bg-paper px-4 py-3 text-[0.9062rem]">

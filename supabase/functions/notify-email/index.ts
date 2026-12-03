@@ -97,10 +97,13 @@ interface Notification {
   kind: string
   project_id: string | null
   lot_id: string | null
-  data: { project?: string; lot?: string; company?: string; contact?: string; email?: string; phone?: string; users?: string; provider?: string; message?: string; buyer?: string; due?: string }
+  data: { project?: string; lot?: string; company?: string; contact?: string; email?: string; phone?: string; users?: string; provider?: string; message?: string; buyer?: string; due?: string; comment?: string; answer?: string; public?: boolean }
 }
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/
+/** Citation d'une question ou d'une réponse */
+const quote = (label: string, text: string, color = '#2A5C8F') =>
+  `<div style="margin:18px 0 0;padding:12px 16px;border-left:3px solid ${color};background:#F3F5F8;border-radius:0 8px 8px 0;"><p style="margin:0 0 4px;font:700 12px/16px ${SANS};color:#75838F;">${esc(label)}</p><p style="margin:0;font:400 15px/23px ${SANS};color:#1B2A3A;">${esc(text).replace(/\n/g, '<br>')}</p></div>`
 /** Texte libre → paragraphes HTML échappés */
 const paragraphs = (text: string) =>
   text.trim().split(/\n{2,}/).map((b) => p(esc(b).replace(/\n/g, '<br>'))).join('')
@@ -173,6 +176,42 @@ Répondre à la DPGF : ${url}`,
       reason: 'Vous recevez cet e-mail parce que vous êtes invité sur ce lot dans Batimatch.',
       text: `La DPGF du lot ${lot} (projet ${project}) est en ligne${n.data.due ? `, à remettre avant le ${n.data.due}` : ''}.\n\nRépondre à la DPGF : ${url}`,
       replyTo: n.data.email && EMAIL_RE.test(n.data.email) ? n.data.email : undefined,
+    }
+  }
+  if (n.kind === 'question_asked') {
+    const url = `${SITE}/#/p/${n.project_id}/l/${n.lot_id}/questions`
+    const q = n.data.comment ?? ''
+    return {
+      subject: `Question de ${company} : lot ${lot}`,
+      preheader: q.slice(0, 110),
+      title: 'Nouvelle question',
+      subtitle: `${company} vous pose une question sur le lot ${lot}.`,
+      bodyHtml: facts([['Entreprise', company], ['Contact', n.data.contact ?? ''], ['Lot', lot], ['Projet', project]]) +
+        quote('Question', q) +
+        p('Répondez depuis Batimatch : en privé, ou en publiant l’échange pour toutes les entreprises du lot, sans le nom de l’auteur.'),
+      cta: { label: 'Répondre', url },
+      reason: 'Vous recevez cet e-mail parce que vous êtes l’acheteur de ce projet sur Batimatch.',
+      text: `${company} vous pose une question sur le lot ${lot} (projet ${project}) :\n\n${q}\n\nRépondre : ${url}`,
+    }
+  }
+  if (n.kind === 'question_answered' || n.kind === 'question_published') {
+    const url = `${SITE}/#/p/${n.project_id}/l/${n.lot_id}#questions`
+    const buyer = n.data.buyer || 'L’acheteur'
+    const mine = n.kind === 'question_answered'
+    const q = n.data.comment ?? ''
+    const a = n.data.answer ?? ''
+    return {
+      subject: mine ? `Réponse à votre question : lot ${lot}` : `Nouvelle réponse publiée : lot ${lot}`,
+      preheader: a.slice(0, 110),
+      title: mine ? 'Réponse à votre question' : 'Nouvelle réponse publiée',
+      subtitle: mine ? `${buyer} a répondu à votre question.` : `${buyer} a publié une réponse pour toutes les entreprises du lot.`,
+      bodyHtml: facts([['Projet', project], ['Lot', lot]]) +
+        quote(mine ? 'Votre question' : 'Question d’une entreprise', q, '#75838F') +
+        quote(`Réponse de ${buyer}`, a) +
+        (mine && n.data.public ? p('L’acheteur a publié cet échange pour toutes les entreprises du lot, sans votre nom.') : ''),
+      cta: { label: 'Voir dans Batimatch', url },
+      reason: mine ? 'Vous recevez cet e-mail parce que vous avez posé cette question sur Batimatch.' : 'Vous recevez cet e-mail parce que vous êtes accepté sur ce lot dans Batimatch.',
+      text: `${mine ? 'Votre question' : 'Question'} : ${q}\n\nRéponse de ${buyer} : ${a}\n\nVoir dans Batimatch : ${url}`,
     }
   }
   if (n.kind === 'sso_requested') {
@@ -380,7 +419,7 @@ Deno.serve(async (req) => {
     .update({ emailed_at: new Date().toISOString() })
     .eq('id', id)
     .is('emailed_at', null)
-    .in('kind', ['access_requested', 'access_approved', 'sso_requested', 'offer_reminder', 'lot_published'])
+    .in('kind', ['access_requested', 'access_approved', 'sso_requested', 'offer_reminder', 'lot_published', 'question_asked', 'question_answered', 'question_published'])
     .gte('created_at', since)
     .select('id, user_id, kind, project_id, lot_id, data')
     .maybeSingle()

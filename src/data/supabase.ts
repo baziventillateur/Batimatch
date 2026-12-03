@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
-import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
+import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
 let claimedFor: string | null = null
@@ -261,6 +261,21 @@ export function createSupabaseBackend(): Backend {
     async undeclineLot(lotId) {
       const { data } = await sb.auth.getUser()
       check(await sb.from('lot_access').update({ status: 'approved', comment: null, decided_at: new Date().toISOString() }).eq('lot_id', lotId).eq('user_id', data.user?.id ?? ''))
+    },
+    async listQuestions(lotId) {
+      return check(await sb.rpc('list_lot_questions', { p_lot: lotId })) as QuestionRow[]
+    },
+    async askQuestion(lotId, question) {
+      check(await sb.rpc('ask_lot_question', { p_lot: lotId, p_question: question }))
+    },
+    async answerQuestion(id, answer, isPublic) {
+      check(await sb.rpc('answer_lot_question', { p_id: id, p_answer: answer, p_public: isPublic }))
+    },
+    async setQuestionPublic(id, isPublic) {
+      check(await sb.rpc('set_lot_question_public', { p_id: id, p_public: isPublic }))
+    },
+    async deleteQuestion(id) {
+      check(await sb.rpc('delete_lot_question', { p_id: id }))
     },
     async listFiles(projectId, lotId) {
       let q = sb.from('consultation_files').select('*').eq('project_id', projectId)

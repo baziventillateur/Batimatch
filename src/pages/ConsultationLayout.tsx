@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
-import { AlertTriangle, Check, ChevronLeft, EyeOff, FileSpreadsheet, Lock, MailPlus, MoreHorizontal, PauseCircle, Pencil, Send, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, MessageCircleQuestionMark, ChevronLeft, EyeOff, FileSpreadsheet, Lock, MailPlus, MoreHorizontal, PauseCircle, Pencil, Send, Trash2 } from 'lucide-react'
 import { useConsultation, useStore } from '../store'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
@@ -10,6 +10,7 @@ import { daysUntil, fmtDate, fmtEur } from '../lib/format'
 import { exportBlankDpgf } from '../lib/io'
 import type { Consultation } from '../lib/types'
 import { InviteCompanyDialog } from '../components/InviteCompany'
+import { useQuestions } from '../components/Questions'
 import { Button, Dialog, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx } from '../components/ui'
 
 export const useC = () => useOutletContext<Consultation>()
@@ -84,6 +85,10 @@ export default function ConsultationLayout() {
       status: statusOf(c),
     }
   }, [c])
+  // Questions des entreprises : le nombre en attente s'affiche sur l'onglet
+  const qa = useQuestions(cid)
+  const qaPending = qa.items?.filter((q) => !q.answer).length ?? 0
+  const questionsLabel = qaPending ? `${qaPending} à répondre` : qa.items?.length ? `${qa.items.length} échange${qa.items.length > 1 ? 's' : ''}` : 'aucune'
 
   if (error) return <ErrorBox message={error} onRetry={() => nav(0)} />
   if (!c || !meta) return <Loading label="Chargement du lot" />
@@ -97,6 +102,7 @@ export default function ConsultationLayout() {
     { to: 'offres', n: 3, done: c.offers.length > 0, label: 'Offres', count: c.offers.length ? `${meta.companies} entreprise${meta.companies > 1 ? 's' : ''}` : 'aucune' },
     { to: 'comparatif', n: 4, done: meta.companies >= 2, label: 'Comparatif', count: meta.companies >= 2 ? 'prêt' : 'dès 2 offres' },
     { to: 'decision', n: 5, done: !!c.awardedOfferId, label: 'Décision', count: c.awardedOfferId ? 'offre retenue' : meta.companies >= 2 ? 'à arbitrer' : 'dès 2 offres' },
+    { to: 'questions', n: 0, done: false, label: 'Questions', count: questionsLabel },
   ]
 
   return (
@@ -230,10 +236,10 @@ export default function ConsultationLayout() {
                     <span
                       className={cx(
                         'num flex size-5 items-center justify-center rounded-full text-[0.75rem] font-semibold transition-colors',
-                        isActive ? 'bg-ink text-sheet' : t.done ? 'bg-good-soft text-good' : 'border border-ink-3 text-ink-2',
+                        isActive ? 'bg-ink text-sheet' : t.n === 0 && qaPending ? 'bg-warn text-white' : t.done ? 'bg-good-soft text-good' : 'border border-ink-3 text-ink-2',
                       )}
                     >
-                      {t.done && !isActive ? <Check key="ok" size={12} strokeWidth={3} className="anim-pop" /> : t.n}
+                      {t.n === 0 ? <MessageCircleQuestionMark size={12} /> : t.done && !isActive ? <Check key="ok" size={12} strokeWidth={3} className="anim-pop" /> : t.n}
                     </span>
                     <span className="flex flex-col leading-tight">
                       <span className="font-semibold">{t.label}</span>
