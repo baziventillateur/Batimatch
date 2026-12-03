@@ -1,6 +1,12 @@
 import type { InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 
+/** Contenu de la corbeille de l'acheteur */
+export interface TrashItems {
+  projects: ProjectRow[]
+  lots: (LotRow & { project_name: string })[]
+}
+
 export interface SignUpInput {
   email: string
   password: string
@@ -14,7 +20,9 @@ export interface SignUpInput {
 /** Offre vue depuis la page d'un projet (sans le détail des prix) */
 export type OfferLite = Pick<OfferRow, 'id' | 'lot_id' | 'company_id' | 'source' | 'status' | 'company_name' | 'logo_url' | 'submitted_at' | 'updated_at' | 'version'> & {
   prices: OfferRow['prices']
+  quantities?: OfferRow['quantities']
   discount_pct: number
+  discount_amount?: number
 }
 
 export interface ProjectBundle {
@@ -94,9 +102,17 @@ export interface Backend {
   uploadImage(userId: string, path: string, file: Blob): Promise<string>
   // Projets
   listProjects(): Promise<ProjectListItem[]>
-  createProject(input: Pick<ProjectRow, 'name' | 'reference' | 'description'>): Promise<ProjectRow>
-  updateProject(id: string, patch: Partial<Pick<ProjectRow, 'name' | 'reference' | 'description'>>): Promise<void>
+  createProject(input: Pick<ProjectRow, 'name' | 'reference' | 'description'> & Partial<Pick<ProjectRow, 'address' | 'lat' | 'lng'>>): Promise<ProjectRow>
+  updateProject(id: string, patch: Partial<Pick<ProjectRow, 'name' | 'reference' | 'description' | 'address' | 'lat' | 'lng'>>): Promise<void>
+  /** Met le projet à la corbeille (restauration possible). */
   deleteProject(id: string): Promise<void>
+  /** Liste les projets et lots à la corbeille de l'acheteur. */
+  listTrash(): Promise<TrashItems>
+  restoreProject(id: string): Promise<void>
+  restoreLot(id: string): Promise<void>
+  /** Suppression définitive (la corbeille ne la rattrape pas). */
+  purgeProject(id: string): Promise<void>
+  purgeLot(id: string): Promise<void>
   /** Acheteur : copie complète d'un projet (lots en brouillon, offres comprises). Renvoie l'identifiant de la copie. */
   copyProject(id: string): Promise<string>
   /** Verrouille le projet. Le code n'est demandé qu'au premier verrouillage (erreur « lock_code_required » sinon). */
@@ -119,6 +135,7 @@ export interface Backend {
   // Lots
   createLot(input: Pick<LotRow, 'project_id' | 'name' | 'code' | 'due_date' | 'description' | 'items' | 'position'> & { id?: string; status?: LotStatus }): Promise<LotRow>
   updateLot(id: string, patch: Partial<Pick<LotRow, 'name' | 'code' | 'description' | 'due_date' | 'items' | 'position' | 'status'>>): Promise<void>
+  /** Met le lot à la corbeille (restauration possible). */
   deleteLot(id: string): Promise<void>
   upsertLotPrivate(row: LotPrivateRow): Promise<void>
   getLot(id: string): Promise<LotBundle>
@@ -138,6 +155,8 @@ export interface Backend {
   remindCompany(lotId: string, userId: string): Promise<'sent' | 'example'>
   /** Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité]. */
   importDpgfFile(lotId: string, file: File): Promise<{ rows: string[][]; truncated: boolean; left: number }>
+  /** Après l'envoi d'une offre : PDF déposé, avis à l'acheteur et copie à l'entreprise (avec la notice technique) */
+  sendOfferCopy(lotId: string, offerId: string, version: number, pdf: Blob): Promise<{ buyer: boolean; company: boolean }>
   /** Acheteur : ouvre le paiement Stripe Checkout d'une formule (prix Batimatch Pro) ; renvoie l'URL */
   startCheckout(priceId: string): Promise<string>
   /** Acheteur : invite une adresse e-mail sur des lots du projet (e-mail avec le lien pour répondre) */

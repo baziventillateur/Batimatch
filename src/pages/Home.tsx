@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, KeyRound, Lock, Plus, Search, Sparkles } from 'lucide-react'
+import { ArrowRight, KeyRound, Lock, Map as MapIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { pendingCode, useAuth } from '../data/auth'
 import type { ProjectListItem } from '../data/backend'
 import { daysUntil, fmtDate } from '../lib/format'
 import { Button, CompanyLogo, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../components/ui'
+import AddressField, { type GeoAddress } from '../components/AddressField'
+
+export interface ProjectInitial {
+  id: string
+  name: string
+  reference: string
+  description: string
+  address?: string
+  lat?: number | null
+  lng?: number | null
+}
 
 export default function Home() {
   const { profile, mode } = useAuth()
@@ -61,6 +72,9 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
               Projet exemple
             </Button>
           )}
+          <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => nav('/corbeille')}>
+            Corbeille
+          </Button>
           <Button variant="primary" icon={<Plus size={18} />} onClick={() => setCreating(true)}>
             Nouveau projet
           </Button>
@@ -186,7 +200,7 @@ export function ProjectForm({
   open: boolean
   onClose: () => void
   onCreated?: (id: string) => void
-  initial?: { id: string; name: string; reference: string; description: string }
+  initial?: ProjectInitial
   onSaved?: () => void
 }) {
   return (
@@ -204,9 +218,10 @@ function ProjectFormBody({
 }: {
   onClose: () => void
   onCreated?: (id: string) => void
-  initial?: { id: string; name: string; reference: string; description: string }
+  initial?: ProjectInitial
   onSaved?: () => void
 }) {
+  const [geo, setGeo] = useState<GeoAddress>({ address: initial?.address ?? '', lat: initial?.lat ?? null, lng: initial?.lng ?? null })
   const [f, setF] = useState({ name: initial?.name ?? '', reference: initial?.reference ?? '', description: initial?.description ?? '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -219,10 +234,10 @@ function ProjectFormBody({
         setError(null)
         try {
           if (initial) {
-            await api.updateProject(initial.id, { name: f.name.trim(), reference: f.reference.trim(), description: f.description })
+            await api.updateProject(initial.id, { name: f.name.trim(), reference: f.reference.trim(), description: f.description, address: geo.address.trim(), lat: geo.lat, lng: geo.lng })
             onSaved?.()
           } else {
-            const p = await api.createProject({ name: f.name.trim(), reference: f.reference.trim(), description: f.description })
+            const p = await api.createProject({ name: f.name.trim(), reference: f.reference.trim(), description: f.description, address: geo.address.trim(), lat: geo.lat, lng: geo.lng })
             onCreated?.(p.id)
           }
         } catch (err) {
@@ -238,7 +253,10 @@ function ProjectFormBody({
       <Field label="Référence de l’affaire" htmlFor="pr-ref">
         <input id="pr-ref" className="field" placeholder="Ex. 24-017" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
       </Field>
-      <Field label="Présentation pour les entreprises" htmlFor="pr-desc" hint="Adresse du chantier, planning, contacts… visible des entreprises.">
+      <Field label="Adresse du chantier" htmlFor="pr-addr" hint="Choisissez une suggestion : le chantier apparaîtra sur la carte des entreprises.">
+        <AddressField id="pr-addr" value={geo} onChange={setGeo} placeholder="Ex. 8 avenue de Paris, 95300 Pontoise" />
+      </Field>
+      <Field label="Présentation pour les entreprises" htmlFor="pr-desc" hint="Planning, contacts, accès au chantier… visible des entreprises.">
         <textarea id="pr-desc" rows={3} className="field resize-y" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       </Field>
       {error && <p className="text-[0.875rem] text-bad">{error}</p>}
@@ -283,9 +301,15 @@ function CompanyHome({ items, error, reload }: { items: ProjectListItem[] | null
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="font-title text-[2.125rem] leading-none font-bold sm:text-[2.5rem]">Mes consultations</h1>
-        <p className="mt-2 text-ink-2">Les projets sur lesquels vous êtes invité à remettre une offre.</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-title text-[2.125rem] leading-none font-bold sm:text-[2.5rem]">Mes consultations</h1>
+          <p className="mt-2 text-ink-2">Les projets sur lesquels vous êtes invité à remettre une offre.</p>
+        </div>
+        <Link to="/carte" className="map-cta">
+          <span className="map-cta-radar" aria-hidden />
+          <MapIcon size={17} /> Carte des chantiers
+        </Link>
       </div>
       <JoinCodeBox onJoined={(pid) => nav(`/p/${pid}`)} />
       {error && <ErrorBox message={error} onRetry={reload} />}

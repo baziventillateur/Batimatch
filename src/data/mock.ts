@@ -1,6 +1,6 @@
 // Backend de démonstration en mémoire (stocké dans le navigateur), qui reproduit
 // les règles d'accès de la base Supabase. Sert au développement et aux tests visuels.
-import type { SignUpInput, Backend, OfferLite } from './backend'
+import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
@@ -208,10 +208,10 @@ export function createMockBackend(): Backend {
 
     async listProjects() {
       const uidMe = me()
-      const projects = db.projects.filter((p) => p.owner_id === uidMe || isMember(p.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))
+      const projects = db.projects.filter((p) => !p.deleted_at && (p.owner_id === uidMe || isMember(p.id))).sort((a, b) => b.created_at.localeCompare(a.created_at))
       return delay(
         projects.map((project) => {
-          const lots = db.lots.filter((l) => l.project_id === project.id).sort((a, b) => a.position - b.position)
+          const lots = db.lots.filter((l) => l.project_id === project.id && !l.deleted_at).sort((a, b) => a.position - b.position)
           const ids = new Set(lots.map((l) => l.id))
           const o = db.profiles.find((x) => x.id === project.owner_id)
           return {
@@ -294,6 +294,30 @@ export function createMockBackend(): Backend {
     async deleteProject(id) {
       if (!isOwner(id)) deny()
       guard(id)
+      db.projects = db.projects.map((p) => (p.id === id ? { ...p, deleted_at: new Date().toISOString() } : p))
+      save()
+    },
+    async listTrash(): Promise<TrashItems> {
+      const uidMe = me()
+      const projects = db.projects.filter((p) => p.owner_id === uidMe && p.deleted_at)
+      const lots = db.lots
+        .filter((l) => l.deleted_at && db.projects.some((p) => p.id === l.project_id && p.owner_id === uidMe))
+        .map((l) => ({ ...clone(l), project_name: db.projects.find((p) => p.id === l.project_id)?.name ?? '' }))
+      return delay({ projects: clone(projects), lots })
+    },
+    async restoreProject(id) {
+      if (!isOwner(id)) deny()
+      db.projects = db.projects.map((p) => (p.id === id ? { ...p, deleted_at: null } : p))
+      save()
+    },
+    async restoreLot(id) {
+      if (!isOwner(lotProject(id))) deny()
+      db.lots = db.lots.map((l) => (l.id === id ? { ...l, deleted_at: null } : l))
+      save()
+    },
+    async purgeProject(id) {
+      if (!isOwner(id)) deny()
+      guard(id)
       const lots = new Set(db.lots.filter((l) => l.project_id === id).map((l) => l.id))
       db.projects = db.projects.filter((p) => p.id !== id)
       db.members = db.members.filter((m) => m.project_id !== id)
@@ -309,7 +333,7 @@ export function createMockBackend(): Backend {
       const project = db.projects.find((p) => p.id === id)
       if (!project || !(isOwner(id) || isMember(id))) throw new Error('Projet introuvable.')
       const owner = isOwner(id)
-      const all = db.lots.filter((l) => l.project_id === id).sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at))
+      const all = db.lots.filter((l) => l.project_id === id && !l.deleted_at).sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at))
       const lots = owner ? all : all.filter((l) => hasAccess(l.id))
       const ids = new Set(all.map((l) => l.id))
       const catalog: LotCatalogItem[] = owner
@@ -334,7 +358,7 @@ export function createMockBackend(): Backend {
             .filter((o) => ids.has(o.lot_id) && canSeeOffer(o))
             .map((o): OfferLite => ({
               id: o.id, lot_id: o.lot_id, company_id: o.company_id, source: o.source, status: o.status, company_name: o.company_name,
-              logo_url: o.logo_url, submitted_at: o.submitted_at, updated_at: o.updated_at, version: o.version, prices: o.prices, discount_pct: o.discount_pct,
+              logo_url: o.logo_url, submitted_at: o.submitted_at, updated_at: o.updated_at, version: o.version, prices: o.prices, quantities: o.quantities, discount_pct: o.discount_pct, discount_amount: o.discount_amount,
             })),
           members: members.map((m) => ({ ...m, profile: db.profiles.find((p) => p.id === m.user_id) ?? null })),
         }),
@@ -410,6 +434,12 @@ export function createMockBackend(): Backend {
     async deleteLot(id) {
       if (!isOwner(lotProject(id))) deny()
       guard(lotProject(id))
+      db.lots = db.lots.map((l) => (l.id === id ? { ...l, deleted_at: new Date().toISOString() } : l))
+      save()
+    },
+    async purgeLot(id) {
+      if (!isOwner(lotProject(id))) deny()
+      guard(lotProject(id))
       db.lots = db.lots.filter((l) => l.id !== id)
       db.privates = db.privates.filter((p) => p.lot_id !== id)
       db.access = db.access.filter((a) => a.lot_id !== id)
@@ -478,6 +508,10 @@ export function createMockBackend(): Backend {
     async startCheckout() {
       // Démo : pas de paiement réel
       throw new Error('stripe_failed')
+    },
+    async sendOfferCopy() {
+      // Démonstration : rien n'est envoyé
+      return delay({ buyer: false, company: false })
     },
     async importDpgfFile(lotId, file) {
       guard(lotProject(lotId))

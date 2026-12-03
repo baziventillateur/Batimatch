@@ -1,4 +1,4 @@
-import type { Consultation } from './types'
+import type { Consultation, DpgfItem } from './types'
 import { analyze, linesOf, offerLabel } from './calc'
 
 const slug = (s: string) =>
@@ -39,11 +39,14 @@ export function exportBlankDpgf(c: Consultation) {
     ['N°', 'Désignation', 'Descriptif', 'Unité', 'Quantité', 'PU HT', 'Montant HT'],
   ]
   for (const it of c.items) {
-    if (it.kind === 'chapter') rows.push([it.ref, it.label.toUpperCase()])
+    if (it.kind === 'chapter') rows.push([it.ref, chapterLabel(it)])
     else rows.push([it.ref, it.scope === 'option' ? `${it.label} (PSE)` : it.label, it.description ?? '', it.unit, it.qty, null, null])
   }
   download(`dpgf-${slug(c.lot || c.name)}.csv`, toCsv(rows), 'text/csv;charset=utf-8')
 }
+
+/** Titre de chapitre exporté : en capitales au niveau 1, en retrait aux niveaux 2 et 3 */
+const chapterLabel = (it: DpgfItem) => ((it.level ?? 1) === 1 ? it.label.toUpperCase() : `${'  '.repeat((it.level ?? 1) - 1)}${it.label}`)
 
 /** Tableau comparatif ligne à ligne + synthèse */
 export function exportComparison(c: Consultation) {
@@ -55,7 +58,7 @@ export function exportComparison(c: Consultation) {
   const lineMap = new Map(a.lines.map((l) => [l.item.id, l]))
   for (const it of c.items) {
     if (it.kind === 'chapter') {
-      rows.push([it.ref, it.label.toUpperCase()])
+      rows.push([it.ref, chapterLabel(it)])
       continue
     }
     const l = lineMap.get(it.id)!

@@ -5,11 +5,12 @@ import { useC } from './ConsultationLayout'
 import { useStore } from '../store'
 import { useAuth } from '../data/auth'
 import { api, errorMessage } from '../data'
-import { activeOffers, ANOMALY_THRESHOLD, companyKey, linesOf, median, offerLabel, offerQtyOf } from '../lib/calc'
-import { fmtDate, fmtEur, fmtEur2, fmtNum } from '../lib/format'
-import { guessPriceColumn, parseNumber, parsePrice, splitClipboard } from '../lib/parse'
+import { activeOffers, ANOMALY_THRESHOLD, companyKey, discountOf, linesOf, median, offerLabel, offerQtyOf } from '../lib/calc'
+import { CHAPTER_STYLE, pruneChapters } from '../lib/chapters'
+import { fmtDate, fmtEur, fmtEur2, fmtEurSigned, fmtNum, fmtPct } from '../lib/format'
+import { UNITS, guessPriceColumn, parsePrice, splitClipboard } from '../lib/parse'
 import { resizeImage } from '../lib/image'
-import type { Consultation, DpgfItem, ExtraKind, Offer, PriceValue } from '../lib/types'
+import type { Consultation, DpgfItem, Extra, ExtraKind, Offer, PriceValue } from '../lib/types'
 import { uid } from '../lib/id'
 import { TechNoteField } from '../components/TechNote'
 import { Button, CompanyLogo, Descriptif, DeviationChip, Dialog, EmptyState, Field, IconButton, NumberInput, Progress, Segmented, Spinner, Toggle, cx, useAutoSelect } from '../components/ui'
@@ -249,13 +250,15 @@ export function useOfferTotals(c: Consultation, offer: Offer) {
         if (p !== undefined) filled++
       } else pse += amount
     }
-    const discount = base * ((offer.discountPct || 0) / 100)
+    const discount = discountOf(offer, base)
     return { base, pse, discount, net: base - discount, filled, total: baseLines.length }
   }, [c.items, offer])
 }
 
 export function Recap({ c, offer, totals, readOnly }: { c: Consultation; offer: Offer; totals: ReturnType<typeof useOfferTotals>; readOnly: boolean }) {
   const updateOffer = useStore((s) => s.updateOffer)
+  // Remise en % ou en montant : on garde le choix même tant que rien n'est saisi
+  const [discountMode, setDiscountMode] = useState<'pct' | 'eur'>(offer.discountAmount ? 'eur' : 'pct')
   return (
     <section className="panel p-4" aria-label="Récapitulatif">
       <dl className="grid gap-2 text-[0.9062rem]">
@@ -265,20 +268,48 @@ export function Recap({ c, offer, totals, readOnly }: { c: Consultation; offer: 
         </div>
         <div className="flex items-center justify-between gap-3">
           <dt className="text-ink-2">Remise commerciale</dt>
-          <dd className="w-24">
-            <NumberInput
-              aria-label="Remise commerciale en %"
-              className="h-8 py-1 text-right disabled:bg-paper"
-              suffix="%"
-              disabled={readOnly}
-              value={offer.discountPct || null}
-              onCommit={(v) => updateOffer(c.id, offer.id, { discountPct: Math.min(100, v ?? 0) })}
-            />
+          <dd className="flex items-center gap-1.5">
+            {!readOnly && (
+              <Segmented<'pct' | 'eur'>
+                size="sm"
+                label="Remise en pourcentage ou en montant"
+                value={discountMode}
+                onChange={(m) => {
+                  setDiscountMode(m)
+                  updateOffer(c.id, offer.id, m === 'eur' ? { discountPct: 0 } : { discountAmount: 0 })
+                }}
+                options={[
+                  { value: 'pct', label: '%' },
+                  { value: 'eur', label: '€' },
+                ]}
+              />
+            )}
+            {discountMode === 'pct' ? (
+              <NumberInput
+                key="pct"
+                aria-label="Remise commerciale en %"
+                className="h-8 w-20 py-1 text-right disabled:bg-paper"
+                suffix="%"
+                disabled={readOnly}
+                value={offer.discountPct || null}
+                onCommit={(v) => updateOffer(c.id, offer.id, { discountPct: Math.min(100, Math.max(0, v ?? 0)), discountAmount: 0 })}
+              />
+            ) : (
+              <NumberInput
+                key="eur"
+                aria-label="Remise commerciale en euros HT"
+                className="h-8 w-28 py-1 text-right disabled:bg-paper"
+                suffix="€"
+                disabled={readOnly}
+                value={offer.discountAmount || null}
+                onCommit={(v) => updateOffer(c.id, offer.id, { discountAmount: Math.max(0, v ?? 0), discountPct: 0 })}
+              />
+            )}
           </dd>
         </div>
         {totals.discount > 0 && (
           <div className="flex justify-between gap-3 text-ink-2">
-            <dt>Montant de la remise</dt>
+            <dt>{discountMode === 'eur' && totals.base > 0 ? `Soit ${fmtPct(totals.discount / totals.base)} de la base` : 'Montant de la remise'}</dt>
             <dd className="num">−{fmtEur2(totals.discount)}</dd>
           </div>
         )}
@@ -392,21 +423,23 @@ export function PriceGrid({
   const rows: Row[] = useMemo(() => {
     const q = norm(query.trim())
     const out: Row[] = []
-    let chapter: Extract<Row, { kind: 'chapter' }> | null = null
+    // Pile des chapitres ouverts : une ligne compte pour son chapitre et pour ses chapitres parents
+    let open: Extract<Row, { kind: 'chapter' }>[] = []
     let idx = 0
     for (const it of c.items) {
       if (it.kind === 'chapter') {
-        chapter = { kind: 'chapter', item: it, subtotal: 0 }
+        const chapter = { kind: 'chapter' as const, item: it, subtotal: 0 }
+        open = [...open.filter((o) => (o.item.level ?? 1) < (it.level ?? 1)), chapter]
         out.push(chapter)
         continue
       }
       const p = offer.prices[it.id]
-      if (chapter && typeof p === 'number') chapter.subtotal += p * offerQtyOf(offer, it)
+      if (typeof p === 'number') for (const o of open) o.subtotal += p * offerQtyOf(offer, it)
       if (filter === 'todo' && !todoSnapshot.has(it.id)) continue
       if (q && !norm(`${it.ref} ${it.label}`).includes(q)) continue
       out.push({ kind: 'line', item: it, idx: idx++ })
     }
-    return out.filter((r, i) => r.kind === 'line' || out[i + 1]?.kind === 'line')
+    return pruneChapters(out, (r) => (r.kind === 'chapter' ? (r.item.level ?? 1) : null))
   }, [c.items, offer.prices, filter, todoSnapshot, query])
   const visibleLines = useMemo(() => rows.filter((r): r is Extract<Row, { kind: 'line' }> => r.kind === 'line'), [rows])
 
@@ -509,8 +542,8 @@ export function PriceGrid({
         <ul>
           {rows.map((r) =>
             r.kind === 'chapter' ? (
-              <li key={r.item.id} className="flex items-baseline justify-between gap-3 border-b border-line-2 bg-paper/80 px-3 py-2">
-                <span className="font-title text-[1.0625rem] font-semibold">
+              <li key={r.item.id} className={cx('flex items-baseline justify-between gap-3 border-b border-line-2 px-3 py-2', CHAPTER_STYLE[r.item.level ?? 1].row)}>
+                <span className={cx(CHAPTER_STYLE[r.item.level ?? 1].title, CHAPTER_STYLE[r.item.level ?? 1].indent)}>
                   <span className="num mr-2 text-ink-2">{r.item.ref}</span>
                   {r.item.label}
                 </span>
@@ -795,7 +828,8 @@ const PriceRow = memo(function PriceRow({
 // ═════════════════════════ Variantes et options ═════════════════════════
 
 /**
- * Variantes et options proposées par l'entreprise.
+ * Variantes et options proposées par l'entreprise, saisies comme des lignes de DPGF :
+ * désignation, descriptif, unité, quantité, prix unitaire ; le montant se calcule.
  * L'entreprise les saisit ; l'acheteur décide de les intégrer ou non au comparatif.
  */
 export function ExtrasEditor({ c, offer, readOnly, buyer }: { c: Consultation; offer: Offer; readOnly: boolean; buyer: boolean }) {
@@ -803,117 +837,153 @@ export function ExtrasEditor({ c, offer, readOnly, buyer }: { c: Consultation; o
   const updateExtra = useStore((s) => s.updateExtra)
   const removeExtra = useStore((s) => s.removeExtra)
   const updateC = useStore((s) => s.updateConsultation)
-  const [kind, setKind] = useState<ExtraKind>('variante')
-  const [label, setLabel] = useState('')
-  const [amount, setAmount] = useState('')
+  const [focusId, setFocusId] = useState<string | null>(null)
   const retained = c.settings.extrasRetained ?? {}
 
-  const submit = () => {
-    const v = parseNumber(amount)
-    if (!label.trim() || v == null) return
-    addExtra(c.id, offer.id, { id: uid(), kind, label: label.trim(), amount: v, retained: false })
-    setLabel('')
-    setAmount('')
+  // Anciennes saisies (montant seul) : lues comme un forfait
+  const view = (e: Extra) => ({ unit: e.unit ?? 'ft', qty: e.qty === undefined ? 1 : e.qty, pu: e.pu === undefined ? e.amount : e.pu })
+  const patch = (e: Extra, p: Partial<Pick<Extra, 'unit' | 'qty' | 'pu'>>) => {
+    const next = { ...view(e), ...p }
+    updateExtra(c.id, offer.id, e.id, { ...next, amount: (next.qty ?? 0) * (next.pu ?? 0) })
   }
+  const add = (kind: ExtraKind) => {
+    const id = uid()
+    addExtra(c.id, offer.id, { id, kind, label: '', unit: 'ft', qty: 1, pu: null, amount: 0, retained: false })
+    setFocusId(id)
+  }
+  useEffect(() => {
+    if (!focusId) return
+    document.querySelector<HTMLInputElement>(`[data-extra="${focusId}"]`)?.focus()
+    setFocusId(null)
+  }, [focusId])
+
   if (readOnly && !offer.extras.length && !buyer) return null
+  const total = (k: ExtraKind) => offer.extras.filter((e) => e.kind === k).reduce((s, e) => s + e.amount, 0)
 
   return (
     <section className="panel" aria-labelledby={`extras-${offer.id}`}>
-      <header className="border-b border-line-2 px-4 py-3">
-        <h3 id={`extras-${offer.id}`} className="font-title text-[1.25rem] font-semibold">
-          Variantes et options proposées
-        </h3>
-        <p className="text-[0.8438rem] text-ink-2">Variante : écart par rapport à la base, négatif si c’est une économie. Option : plus-value hors DPGF.</p>
+      <header className="flex flex-wrap items-end justify-between gap-2 border-b border-line-2 px-4 py-3">
+        <div>
+          <h3 id={`extras-${offer.id}`} className="font-title text-[1.25rem] font-semibold">
+            Variantes et options proposées
+          </h3>
+          <p className="text-[0.8438rem] text-ink-2">Variante : écart par rapport à la base, prix négatif si c’est une économie. Option : plus-value hors DPGF.</p>
+        </div>
+        {offer.extras.length > 0 && (
+          <p className="num text-[0.8438rem] text-ink-2">
+            {offer.extras.some((e) => e.kind === 'variante') && <>Variantes {fmtEurSigned(total('variante'))}</>}
+            {offer.extras.some((e) => e.kind === 'variante') && offer.extras.some((e) => e.kind === 'option') && <span className="mx-2 text-ink-3">|</span>}
+            {offer.extras.some((e) => e.kind === 'option') && <>Options {fmtEurSigned(total('option'))}</>}
+          </p>
+        )}
       </header>
       {offer.extras.length === 0 && readOnly && <p className="px-4 py-3 text-[0.875rem] text-ink-3">Aucune variante ni option proposée.</p>}
       {offer.extras.length > 0 && (
-        <ul>
-          {offer.extras.map((e) => (
-            <li key={e.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-line-2 px-4 py-2.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_8rem_auto_auto]">
-              <span className={cx('w-fit rounded-[3px] px-1.5 py-0.5 text-[0.75rem] font-semibold', e.kind === 'variante' ? 'bg-plan-soft text-plan-dark' : 'bg-warn-soft text-warn')}>
-                {e.kind === 'variante' ? 'Variante' : 'Option'}
-              </span>
-              {readOnly ? (
-                <span className="col-span-2 col-start-1 row-start-2 min-w-0 text-[0.9062rem] sm:col-span-1 sm:col-start-auto sm:row-start-auto">{e.label}</span>
-              ) : (
-                <input
-                  aria-label="Libellé"
-                  className="field-bare col-span-2 col-start-1 row-start-2 -ml-2 min-w-0 sm:col-span-1 sm:col-start-auto sm:row-start-auto sm:ml-0"
-                  value={e.label}
-                  onChange={(ev) => updateExtra(c.id, offer.id, e.id, { label: ev.target.value })}
-                />
-              )}
-              <div className="col-start-1 row-start-3 sm:col-start-auto sm:row-start-auto">
-                {readOnly ? (
-                  <span className={cx('num block font-medium sm:text-right', e.amount < 0 && 'text-good')}>
-                    {e.amount > 0 ? '+' : ''}
-                    {fmtEur(e.amount)}
+        <>
+          <div className="hidden grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.5rem_7rem_7.5rem_auto] gap-x-2 border-b border-line-2 px-4 py-1.5 text-[0.75rem] text-ink-3 md:grid">
+            <span>Type</span>
+            <span>Désignation</span>
+            <span>Unité</span>
+            <span className="text-right">Quantité</span>
+            <span className="text-right">PU HT</span>
+            <span className="text-right">Montant HT</span>
+            <span className="w-8" />
+          </div>
+          <ul>
+            {offer.extras.map((e) => {
+              const v = view(e)
+              return (
+                <li
+                  key={e.id}
+                  className={cx(
+                    'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-l-[3px] border-b-line-2 px-4 py-2 md:grid-cols-[5.5rem_minmax(0,1fr)_4.5rem_5.5rem_7rem_7.5rem_auto]',
+                    e.kind === 'variante' ? 'border-l-plan' : 'border-l-warn',
+                  )}
+                >
+                  {readOnly ? (
+                    <span className={cx('w-fit rounded-[3px] px-1.5 py-0.5 text-[0.75rem] font-semibold', e.kind === 'variante' ? 'bg-plan-soft text-plan-dark' : 'bg-warn-soft text-warn')}>
+                      {e.kind === 'variante' ? 'Variante' : 'Option'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      title="Changer de type"
+                      className={cx('w-fit rounded-[3px] px-1.5 py-0.5 text-[0.75rem] font-semibold', e.kind === 'variante' ? 'bg-plan-soft text-plan-dark' : 'bg-warn-soft text-warn')}
+                      onClick={() => updateExtra(c.id, offer.id, e.id, { kind: e.kind === 'variante' ? 'option' : 'variante' })}
+                    >
+                      {e.kind === 'variante' ? 'Variante' : 'Option'}
+                    </button>
+                  )}
+                  {readOnly ? (
+                    <span className="col-span-2 row-start-2 min-w-0 text-[0.9062rem] font-medium md:col-span-1 md:row-start-auto">{e.label}</span>
+                  ) : (
+                    <input
+                      aria-label="Désignation"
+                      data-extra={e.id}
+                      className="field-bare col-span-2 row-start-2 -ml-2 min-w-0 md:col-span-1 md:row-start-auto md:ml-0"
+                      placeholder={e.kind === 'variante' ? 'Ex. Pieux vissés au lieu de forés' : 'Ex. Inspection vidéo complémentaire'}
+                      value={e.label}
+                      onChange={(ev) => updateExtra(c.id, offer.id, e.id, { label: ev.target.value })}
+                    />
+                  )}
+                  {(e.description || !readOnly) && (
+                    <Descriptif
+                      className="col-span-2 row-start-3 md:col-span-5 md:col-start-2 md:row-start-2"
+                      label={`Descriptif, ${e.label}`}
+                      value={e.description ?? ''}
+                      onChange={readOnly ? undefined : (description) => updateExtra(c.id, offer.id, e.id, { description })}
+                    />
+                  )}
+                  <div className="col-span-2 row-start-4 flex items-center gap-1.5 md:contents">
+                    {readOnly ? (
+                      <>
+                        <span className="w-12 text-ink-2 md:w-auto">{v.unit}</span>
+                        <span className="num w-16 text-right md:w-auto">{v.qty ?? '—'}</span>
+                        <span className="num w-24 text-right md:w-auto">{v.pu == null ? '—' : fmtEur(v.pu)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <input aria-label="Unité" list="units-extras" className="field-bare w-12 min-w-0 text-ink-2 md:w-full" value={v.unit} onChange={(ev) => patch(e, { unit: ev.target.value })} />
+                        <NumberInput bare aria-label="Quantité" className="w-16 shrink-0 text-right md:w-full" placeholder="Qté" value={v.qty} onCommit={(q) => patch(e, { qty: q })} />
+                        <NumberInput bare allowNegative aria-label="Prix unitaire HT" className="w-24 shrink-0 text-right md:w-full" placeholder="PU" value={v.pu} onCommit={(pu) => patch(e, { pu })} />
+                      </>
+                    )}
+                    <span className={cx('num ml-auto font-medium md:ml-0 md:text-right', e.amount < 0 && 'text-good')}>{v.pu == null ? '—' : fmtEurSigned(e.amount)}</span>
+                  </div>
+                  <span className="col-start-2 row-start-1 flex items-center justify-end gap-1 md:col-start-auto md:row-start-auto">
+                    {buyer && (
+                      <Toggle
+                        checked={retained[e.id] ?? e.retained}
+                        onChange={(on) => updateC(c.id, { settings: { ...c.settings, extrasRetained: { ...retained, [e.id]: on } } })}
+                        label="Au comparatif"
+                      />
+                    )}
+                    {!readOnly && (
+                      <IconButton label="Supprimer" onClick={() => removeExtra(c.id, offer.id, e.id)}>
+                        <Trash2 size={16} />
+                      </IconButton>
+                    )}
                   </span>
-                ) : (
-                  <NumberInput
-                    bare
-                    allowNegative
-                    aria-label="Montant HT"
-                    className={cx('-ml-2 w-36 sm:ml-0 sm:w-full sm:text-right', e.amount < 0 && 'text-good')}
-                    value={e.amount}
-                    format={(v) => (v == null ? '' : `${v > 0 ? '+' : ''}${fmtEur(v)}`)}
-                    onCommit={(v) => updateExtra(c.id, offer.id, e.id, { amount: v ?? 0 })}
-                  />
-                )}
-              </div>
-              <span className="col-start-2 row-start-3 justify-self-end sm:col-start-auto sm:row-start-auto">
-                {buyer && (
-                  <Toggle
-                    checked={retained[e.id] ?? e.retained}
-                    onChange={(v) => updateC(c.id, { settings: { ...c.settings, extrasRetained: { ...retained, [e.id]: v } } })}
-                    label="Au comparatif"
-                  />
-                )}
-              </span>
-              {!readOnly ? (
-                <IconButton label="Supprimer" className="col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto" onClick={() => removeExtra(c.id, offer.id, e.id)}>
-                  <Trash2 size={16} />
-                </IconButton>
-              ) : (
-                <span className="hidden sm:block" />
-              )}
-            </li>
-          ))}
-        </ul>
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
       {!readOnly && (
-        <form
-          className="grid grid-cols-[minmax(0,1fr)_7.5rem] items-end gap-2 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8rem_auto]"
-          onSubmit={(e) => {
-            e.preventDefault()
-            submit()
-          }}
-        >
-          <div className="col-span-2 sm:col-span-1">
-            <Segmented
-              size="sm"
-              label="Type"
-              value={kind}
-              onChange={setKind}
-              options={[
-                { value: 'variante', label: 'Variante' },
-                { value: 'option', label: 'Option' },
-              ]}
-            />
-          </div>
-          <input aria-label="Libellé de la variante ou de l'option" className="field h-9 py-1 text-[0.875rem]" placeholder="Libellé" value={label} onChange={(e) => setLabel(e.target.value)} />
-          <input
-            aria-label="Montant HT"
-            inputMode="decimal"
-            className="field num h-9 py-1 text-right text-[0.875rem]"
-            placeholder={kind === 'variante' ? '−5 000' : '+3 000'}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <Button type="submit" size="sm" icon={<Plus size={15} />} disabled={!label.trim() || parseNumber(amount) == null} className="col-span-2 h-9 sm:col-span-1">
-            Ajouter
+        <div className="flex flex-wrap gap-2 px-4 py-2.5">
+          <datalist id="units-extras">
+            {UNITS.map((u) => (
+              <option key={u} value={u} />
+            ))}
+          </datalist>
+          <Button size="sm" variant="ghost" icon={<Plus size={15} />} onClick={() => add('variante')}>
+            Ajouter une variante
           </Button>
-        </form>
+          <Button size="sm" variant="ghost" icon={<Plus size={15} />} onClick={() => add('option')}>
+            Ajouter une option
+          </Button>
+        </div>
       )}
     </section>
   )

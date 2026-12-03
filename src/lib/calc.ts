@@ -1,5 +1,12 @@
 import type { Consultation, DpgfItem, Offer, PriceValue } from './types'
 
+
+/** Remise commerciale sur la base déclarée : en montant si l'entreprise en a saisi un, sinon en pourcentage */
+export function discountOf(o: { discountPct?: number; discountAmount?: number }, declared: number): number {
+  if (o.discountAmount && o.discountAmount > 0) return Math.min(o.discountAmount, Math.max(0, declared))
+  return declared * ((o.discountPct || 0) / 100)
+}
+
 // ————————————————————————————————————————————————————————————
 // Outils statistiques
 // ————————————————————————————————————————————————————————————
@@ -296,7 +303,7 @@ export function analyze(c: Consultation): Analysis {
       const key = l.chapterId ?? '_'
       chapterTotals[key] = (chapterTotals[key] ?? 0) + (cell.amount ?? 0) + cell.filled
     }
-    const discount = declared * ((o.discountPct || 0) / 100)
+    const discount = discountOf(o, declared)
     const baseComparable = declared - discount + fill
     const pse = sum(retainedPse.map((l) => (l.cells[idx].amount ?? 0) + l.cells[idx].filled))
     const extras = sum(o.extras.filter((e) => extrasRetained[e.id] ?? e.retained).map((e) => e.amount))
@@ -387,7 +394,7 @@ export function analyze(c: Consultation): Analysis {
       .sort((a, b) => a.version - b.version)
       .map((o) => {
         const declared = declaredBase(o, c.items)
-        return { offerId: o.id, version: o.version, receivedAt: o.receivedAt, total: declared * (1 - (o.discountPct || 0) / 100) }
+        return { offerId: o.id, version: o.version, receivedAt: o.receivedAt, total: declared - discountOf(o, declared) }
       })
     const first = points[0].total
     const last = points[points.length - 1].total

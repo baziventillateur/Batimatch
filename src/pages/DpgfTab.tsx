@@ -20,40 +20,16 @@ import { UNITS, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole }
 import { exportBlankDpgf } from '../lib/io'
 import { ProPaywall } from '../components/ProPaywall'
 import { fmtEur } from '../lib/format'
-import type { DpgfItem } from '../lib/types'
+import type { ChapterLevel, DpgfItem } from '../lib/types'
+import { CHAPTER_STYLE, levelBefore, renumber } from '../lib/chapters'
 import { AnimatedNumber, Button, Descriptif, Dialog, EmptyState, Menu, MenuItem, NumberInput, Progress, Segmented, Toggle, cx } from '../components/ui'
 
 /** Propose le numéro suivant : « 2.3 » → « 2.4 », « PSE 1 » → « PSE 2 » */
-function nextRef(prev: string | undefined, kind: DpgfItem['kind'], items: DpgfItem[]): string {
-  if (kind === 'chapter') {
-    const n = items.filter((i) => i.kind === 'chapter').length + 1
-    return String(n)
-  }
+function nextRef(prev: string | undefined): string {
   if (!prev) return ''
   const m = prev.match(/^(.*?)(\d+)$/)
   if (!m) return ''
   return m[1] + (Number(m[2]) + 1)
-}
-
-/** Renumérote : chapitres 1, 2, 3 ; lignes 1.1, 1.2 ; PSE 1, PSE 2 */
-function renumber(items: DpgfItem[]): DpgfItem[] {
-  let ch = 0
-  let line = 0
-  let pse = 0
-  return items.map((it) => {
-    if (it.kind === 'chapter') {
-      if (/^pse/i.test(it.ref) || /prestations? suppl/i.test(it.label)) return it
-      ch++
-      line = 0
-      return { ...it, ref: String(ch) }
-    }
-    if (it.scope === 'option') {
-      pse++
-      return { ...it, ref: `PSE ${pse}` }
-    }
-    line++
-    return { ...it, ref: ch ? `${ch}.${line}` : String(line) }
-  })
 }
 
 export default function DpgfTab() {
@@ -117,15 +93,23 @@ export default function DpgfTab() {
     setFocusId(null)
   }, [focusId, c.items])
 
-  const add = (kind: DpgfItem['kind'], afterId?: string) => {
+  const add = (kind: DpgfItem['kind'], afterId?: string, levelOverride?: ChapterLevel) => {
     const after = afterId ? c.items.find((i) => i.id === afterId) : c.items[c.items.length - 1]
     const lastLine = [...c.items.slice(0, after ? c.items.indexOf(after) + 1 : c.items.length)].reverse().find((i) => i.kind === 'line')
+    const at = after ? c.items.indexOf(after) : c.items.length - 1
+    const level = kind === 'chapter' ? (levelOverride ?? levelBefore(c.items, at)) : undefined
     const it = newItem({
       kind,
       unit: kind === 'chapter' ? '' : (lastLine?.unit ?? 'u'),
       scope: after?.kind === 'line' ? after.scope : 'base',
-      ref: kind === 'chapter' ? nextRef(undefined, 'chapter', c.items) : after?.kind === 'chapter' ? (after.ref ? `${after.ref}.1` : '') : nextRef(lastLine?.ref, 'line', c.items),
+      ref: kind === 'chapter' ? '' : after?.kind === 'chapter' ? (after.ref ? `${after.ref}.1` : '') : nextRef(lastLine?.ref),
+      ...(level && level > 1 ? { level } : {}),
     })
+    // Numéro d'un nouveau chapitre : celui qu'il aurait après renumérotation, selon son niveau
+    if (kind === 'chapter') {
+      const next = [...c.items.slice(0, at + 1), it, ...c.items.slice(at + 1)]
+      it.ref = renumber(next)[at + 1].ref
+    }
     insertItems(c.id, [it], after?.id ?? null)
     setFocusId(it.id)
     setAddedId(it.id)
@@ -224,8 +208,8 @@ export default function DpgfTab() {
             <li
               key={it.id}
               className={cx(
-                'grid grid-cols-[3rem_minmax(0,1fr)_2rem] items-center gap-x-1.5 gap-y-0 border-b border-line-2 px-1.5 py-1 last:border-0 md:gap-x-2 md:grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] md:px-3',
-                it.kind === 'chapter' && 'bg-paper/80',
+                'grid grid-cols-[3.5rem_minmax(0,1fr)_2rem] items-center gap-x-1.5 gap-y-0 border-b border-line-2 px-1.5 py-1 last:border-0 md:gap-x-2 md:grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] md:px-3',
+                it.kind === 'chapter' && CHAPTER_STYLE[it.level ?? 1].row,
                 it.id === addedId && 'anim-pop',
               )}
             >
@@ -239,12 +223,28 @@ export default function DpgfTab() {
                 aria-label={it.kind === 'chapter' ? 'Titre du chapitre' : 'Désignation'}
                 data-label={it.id}
                 data-cell={`${idx}-label`}
-                className={cx('field-bare min-w-0', it.kind === 'chapter' && 'font-title text-[1.0625rem] font-semibold', it.kind === 'chapter' && 'md:col-span-5')}
-                placeholder={it.kind === 'chapter' ? 'Titre du chapitre' : 'Désignation de l’ouvrage'}
+                className={cx('field-bare min-w-0', it.kind === 'chapter' && `${CHAPTER_STYLE[it.level ?? 1].title} ${CHAPTER_STYLE[it.level ?? 1].indent} md:col-span-4`)}
+                placeholder={it.kind === 'chapter' ? ((it.level ?? 1) === 1 ? 'Titre du chapitre' : 'Titre du sous-chapitre') : 'Désignation de l’ouvrage'}
                 value={it.label}
                 onChange={(e) => updateItem(c.id, it.id, { label: e.target.value })}
                 onKeyDown={(e) => onEnter(e, idx, 'label')}
               />
+              {it.kind === 'chapter' && (
+                <div className="col-span-2 col-start-2 row-start-2 flex items-center gap-1.5 pb-1 md:col-span-1 md:col-start-auto md:row-start-auto md:pb-0" title="Niveau du chapitre">
+                  <span className="text-[0.75rem] text-ink-3">Niveau</span>
+                  <Segmented<'1' | '2' | '3'>
+                    size="sm"
+                    label="Niveau du chapitre"
+                    value={String(it.level ?? 1) as '1' | '2' | '3'}
+                    onChange={(v) => updateItem(c.id, it.id, { level: Number(v) as ChapterLevel })}
+                    options={[
+                      { value: '1', label: '1' },
+                      { value: '2', label: '2' },
+                      { value: '3', label: '3' },
+                    ]}
+                  />
+                </div>
+              )}
               {it.kind === 'line' && (
                 <Descriptif
                   className="col-span-2 col-start-2 row-start-2 md:col-start-2 md:col-end-7 md:row-start-2"
@@ -311,6 +311,11 @@ export default function DpgfTab() {
                       <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id))}>
                         Insérer un chapitre dessous
                       </MenuItem>
+                      {it.kind === 'chapter' && (it.level ?? 1) < 3 && (
+                        <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id, ((it.level ?? 1) + 1) as ChapterLevel))}>
+                          Insérer un sous-chapitre dessous
+                        </MenuItem>
+                      )}
                       <MenuItem icon={<ArrowUp />} onClick={() => (close(), moveItem(c.id, it.id, -1))}>
                         Monter
                       </MenuItem>
@@ -321,7 +326,7 @@ export default function DpgfTab() {
                         icon={<Repeat />}
                         onClick={() => {
                           close()
-                          updateItem(c.id, it.id, it.kind === 'chapter' ? { kind: 'line', unit: 'u' } : { kind: 'chapter', unit: '', qty: null, scope: 'base' })
+                          updateItem(c.id, it.id, it.kind === 'chapter' ? { kind: 'line', unit: 'u', level: undefined } : { kind: 'chapter', unit: '', qty: null, scope: 'base' })
                         }}
                       >
                         {it.kind === 'chapter' ? 'Transformer en ligne' : 'Transformer en chapitre'}

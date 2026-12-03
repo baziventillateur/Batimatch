@@ -13,6 +13,9 @@ export interface Profile {
   companyName: string
   phone: string
   logoUrl: string | null
+  address: string
+  lat: number | null
+  lng: number | null
 }
 
 export interface Project {
@@ -43,7 +46,11 @@ export interface DpgfItem {
   unit: string
   qty: number | null
   scope: LineScope
+  /** Niveau d'un chapitre : 1 chapitre, 2 sous-chapitre, 3 sous-sous-chapitre (absent = 1) */
+  level?: ChapterLevel
 }
+
+export type ChapterLevel = 1 | 2 | 3
 
 /** Prix unitaire saisi : un nombre, ou « inclus » (prestation couverte sans prix propre). Absent = non chiffré. */
 export type PriceValue = number | 'inclus'
@@ -55,7 +62,13 @@ export interface Extra {
   id: string
   kind: ExtraKind
   label: string
-  /** Montant HT. Variante : écart par rapport à la base (négatif = économie). Option : plus-value. */
+  /** Descriptif détaillé, comme une ligne de DPGF */
+  description?: string
+  unit?: string
+  qty?: number | null
+  /** Prix unitaire HT ; négatif possible pour une variante d'économie */
+  pu?: number | null
+  /** Montant HT (quantité × PU). Variante : écart par rapport à la base (négatif = économie). Option : plus-value. */
   amount: number
   /** Intégrée au scénario de comparaison */
   retained: boolean
@@ -98,6 +111,8 @@ export interface Offer {
   quantities?: Record<string, number>
   /** Remise commerciale en % appliquée au montant de base déclaré */
   discountPct: number
+  /** Remise commerciale en montant HT ; si renseignée, elle remplace le pourcentage */
+  discountAmount?: number
   extras: Extra[]
   durationWeeks: number | null
   validUntil: string | null

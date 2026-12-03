@@ -1138,3 +1138,340 @@ body {
   .mode-curtain { animation-duration: 1.9s; clip-path: none; }
   .mode-curtain-icon, .mode-curtain-in { animation: none; }
 }
+
+/* ————————————————————————— Carte des chantiers (mode immersif entreprise) ————————————————————————— */
+.mm-root {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: #071220;
+  color: #e7edf3;
+  overflow: hidden;
+  animation: mm-enter 0.5s ease-out both;
+}
+@keyframes mm-enter { from { opacity: 0; } }
+.mm-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 45%, transparent 55%, rgb(4 10 20 / 0.55) 100%),
+    linear-gradient(to bottom, rgb(7 18 32 / 0.7), transparent 18%, transparent 70%, rgb(7 18 32 / 0.85));
+}
+.mm-hud { position: absolute; z-index: 2; }
+.mm-hud-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: max(0.75rem, env(safe-area-inset-top)) 1rem 0.5rem;
+  padding-right: 3.75rem;
+}
+.mm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: 6px;
+  border: 1px solid rgb(116 171 228 / 0.28);
+  background: rgb(11 24 38 / 0.72);
+  backdrop-filter: blur(8px);
+  font-size: 0.8125rem;
+  color: #dbe6f1;
+}
+.mm-chip-btn { cursor: pointer; transition: border-color 0.15s, background-color 0.15s; }
+.mm-chip-btn:hover { border-color: rgb(248 224 78 / 0.7); background: rgb(22 48 77 / 0.85); }
+.mm-chip-btn:focus-visible, .mm-card:focus-visible, .mm-base:focus-visible { outline: 2px solid #f8e04e; outline-offset: 2px; }
+.mm-base {
+  margin-top: 0.25rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8125rem;
+  color: #f8e04e;
+}
+.mm-base:hover { text-decoration: underline; }
+.mm-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  background: rgb(11 24 38 / 0.72);
+  border: 1px solid rgb(116 171 228 / 0.22);
+  backdrop-filter: blur(8px);
+  font-size: 0.8125rem;
+  color: #b1c3d6;
+}
+.mm-stat b { font-family: var(--font-title); font-size: 1.125rem; color: #fff; font-weight: 700; }
+.mm-stat.is-urgent { border-color: rgb(255 138 61 / 0.5); }
+.mm-stat.is-urgent b { color: #ff8a3d; }
+
+/* Bandeau des consultations, façon sélection de missions */
+.mm-strip {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 0.75rem max(0.75rem, env(safe-area-inset-bottom));
+}
+.mm-cards {
+  display: flex;
+  gap: 0.625rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 0.25rem 0.25rem 0.25rem;
+  scrollbar-width: none;
+}
+.mm-cards::-webkit-scrollbar { display: none; }
+.mm-card {
+  position: relative;
+  flex: 0 0 15.5rem;
+  scroll-snap-align: center;
+  padding: 0.625rem 0.75rem 0.625rem 0.875rem;
+  border-radius: 8px;
+  border: 1px solid rgb(116 171 228 / 0.25);
+  background: linear-gradient(160deg, rgb(22 48 77 / 0.92), rgb(10 22 36 / 0.94));
+  box-shadow: 0 18px 30px -18px rgb(0 0 0 / 0.8);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.2s;
+}
+.mm-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--mm-tone, #f8e04e);
+}
+.mm-card[data-tone='urgent'] { --mm-tone: #ff8a3d; }
+.mm-card[data-tone='sent'] { --mm-tone: #4fc48c; }
+.mm-card[data-tone='closed'] { --mm-tone: #6f8193; opacity: 0.75; }
+.mm-card:hover { border-color: rgb(116 171 228 / 0.55); }
+.mm-card.is-on {
+  border-color: var(--mm-tone, #f8e04e);
+  transform: translateY(-4px);
+  box-shadow: 0 0 0 1px var(--mm-tone, #f8e04e), 0 22px 36px -16px rgb(0 0 0 / 0.9), 0 0 28px -6px color-mix(in srgb, var(--mm-tone, #f8e04e) 45%, transparent);
+}
+.mm-card[data-tone='urgent'].is-on::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 4px;
+  border-radius: 0 0 8px 8px;
+  background: repeating-linear-gradient(-45deg, #ff8a3d 0 6px, #1b2a3a 6px 12px);
+}
+.mm-empty { flex: none; max-width: 28rem; cursor: default; color: #c9d7e6; font-size: 0.875rem; }
+.mm-countdown {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 1.625rem;
+  line-height: 1;
+  color: var(--mm-tone, #f8e04e);
+  font-variant-numeric: tabular-nums;
+}
+.mm-toast {
+  position: absolute;
+  z-index: 3;
+  top: 5.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: 6px;
+  background: rgb(11 24 38 / 0.85);
+  border: 1px solid rgb(116 171 228 / 0.3);
+  font-size: 0.875rem;
+}
+
+/* Panneau « Placez votre base » */
+.mm-base-panel {
+  top: 5rem;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(26rem, calc(100% - 1.5rem));
+  padding: 0.875rem;
+  border-radius: 10px;
+  border: 1px solid rgb(248 224 78 / 0.45);
+  background: rgb(11 24 38 / 0.94);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 30px 60px -20px rgb(0 0 0 / 0.9), 0 0 40px -12px rgb(248 224 78 / 0.35);
+  animation: pw-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.mm-house-static {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  border-radius: 8px;
+  background: #f8e04e;
+  color: #1b2a3a;
+}
+.mm-light { color: #1b2a3a; }
+.mm-light .field { background: #fff; color: #1b2a3a; }
+
+/* Marqueur de la base : maison et balayage radar */
+.mm-home { position: relative; width: 3rem; height: 3rem; display: grid; place-items: center; pointer-events: none; }
+.mm-radar {
+  position: absolute;
+  width: 11rem;
+  height: 11rem;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 0deg, rgb(248 224 78 / 0.38), rgb(248 224 78 / 0) 70deg, transparent 360deg),
+    repeating-radial-gradient(circle, transparent 0 1.6rem, rgb(248 224 78 / 0.16) 1.6rem calc(1.6rem + 1px));
+  -webkit-mask: radial-gradient(circle, #000 60%, transparent 71%);
+  mask: radial-gradient(circle, #000 60%, transparent 71%);
+  animation: mm-sweep 4s linear infinite;
+}
+@keyframes mm-sweep { to { transform: rotate(360deg); } }
+.mm-house {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 10px;
+  background: linear-gradient(160deg, #fff3a0, #f8e04e 55%, #d9b92a);
+  color: #1b2a3a;
+  box-shadow: 0 0 0 3px rgb(11 24 38 / 0.9), 0 0 24px 4px rgb(248 224 78 / 0.55), 0 10px 18px -6px rgb(0 0 0 / 0.8);
+}
+.mm-home-tag {
+  position: absolute;
+  top: 100%;
+  margin-top: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: #f8e04e;
+  color: #1b2a3a;
+  font: 700 0.6875rem/1.3 var(--font-cond);
+  white-space: nowrap;
+}
+
+/* Balises de chantier : elles tombent du ciel puis pulsent au sol */
+.mm-beacon {
+  --mm-c: #f8e04e;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 2.5rem;
+  height: 4.25rem;
+  cursor: pointer;
+  animation: mm-drop 0.7s var(--mm-delay, 0s) cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+.mm-beacon[data-tone='urgent'] { --mm-c: #ff8a3d; }
+.mm-beacon[data-tone='sent'] { --mm-c: #4fc48c; }
+.mm-beacon[data-tone='closed'] { --mm-c: #6f8193; }
+@keyframes mm-drop { from { opacity: 0; transform: translateY(-3.5rem) scale(0.6); } }
+.mm-pin {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 50% 50% 50% 6px;
+  transform: rotate(-45deg);
+  background: var(--mm-c);
+  color: #1b2a3a;
+  font: 700 0.875rem/1 var(--font-title);
+  box-shadow: 0 0 0 2px rgb(11 24 38 / 0.9), 0 0 18px 2px color-mix(in srgb, var(--mm-c) 60%, transparent);
+  transition: transform 0.2s;
+}
+.mm-pin i { font-style: normal; transform: rotate(45deg); }
+.mm-stem {
+  position: absolute;
+  bottom: 0.35rem;
+  width: 2px;
+  height: 2.5rem;
+  background: linear-gradient(to top, transparent, var(--mm-c));
+  opacity: 0.85;
+}
+.mm-ring {
+  position: absolute;
+  bottom: -0.45rem;
+  width: 1.75rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  border: 2px solid var(--mm-c);
+  animation: mm-ping 2.2s ease-out infinite;
+}
+@keyframes mm-ping {
+  0% { transform: scale(0.4); opacity: 0.9; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+.mm-tag {
+  position: absolute;
+  bottom: calc(100% + 0.25rem);
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  background: rgb(11 24 38 / 0.9);
+  border: 1px solid color-mix(in srgb, var(--mm-c) 60%, transparent);
+  color: #fff;
+  font: 600 0.75rem/1.3 var(--font-cond);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.15s, transform 0.15s;
+  pointer-events: none;
+}
+.mm-beacon:hover .mm-tag, .mm-beacon:focus-visible .mm-tag, .mm-beacon.is-on .mm-tag { opacity: 1; transform: none; }
+.mm-beacon.is-on { z-index: 5; }
+.mm-beacon.is-on .mm-pin { transform: rotate(-45deg) scale(1.25); }
+.mm-beacon:focus-visible { outline: none; }
+.mm-beacon:focus-visible .mm-pin { box-shadow: 0 0 0 2px #fff, 0 0 18px 2px var(--mm-c); }
+
+.mm-root .maplibregl-ctrl-group { background: rgb(11 24 38 / 0.8); border: 1px solid rgb(116 171 228 / 0.28); box-shadow: none; }
+.mm-root .maplibregl-ctrl-group button + button { border-top-color: rgb(116 171 228 / 0.2); }
+.mm-root .maplibregl-ctrl-icon { filter: invert(0.9); }
+.mm-root .maplibregl-ctrl-top-right { top: max(0.5rem, env(safe-area-inset-top)); }
+.mm-root .maplibregl-ctrl-attrib,
+.mm-root .maplibregl-ctrl-attrib.maplibregl-compact-show { background: rgb(11 24 38 / 0.75); color: #9fb9d4; font-size: 0.6875rem; }
+.mm-root .maplibregl-ctrl-attrib a { color: #c9d7e6; }
+.mm-root .maplibregl-ctrl-attrib-button { filter: invert(0.85); background-color: transparent; }
+.mm-root .maplibregl-ctrl-bottom-right { bottom: var(--mm-strip, 10.5rem); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-root, .mm-beacon, .mm-base-panel { animation: none; }
+  .mm-radar, .mm-ring { animation: none; }
+}
+
+/* Bouton d'entrée dans la carte : un petit radar qui tourne */
+.map-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  padding: 0 0.875rem 0 0.75rem;
+  overflow: hidden;
+  border-radius: 6px;
+  background: linear-gradient(160deg, #16304d, #0b1826);
+  color: #f8e04e;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  box-shadow: var(--shadow-2);
+  isolation: isolate;
+  transition: transform 0.15s;
+}
+.map-cta:hover { transform: translateY(-1px); }
+.map-cta:active { transform: scale(0.97); }
+.map-cta:focus-visible { outline: 2px solid var(--color-plan); outline-offset: 2px; }
+.map-cta-radar {
+  position: absolute;
+  inset: -150% -20%;
+  z-index: -1;
+  background: conic-gradient(from 0deg, rgb(248 224 78 / 0.28), transparent 60deg);
+  animation: mm-sweep 3.5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .map-cta-radar { animation: none; } }

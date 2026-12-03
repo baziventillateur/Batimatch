@@ -1681,3 +1681,46 @@ drop trigger if exists on_auth_user_email_changed on auth.users;
 create trigger on_auth_user_email_changed
   after update of email on auth.users
   for each row execute function public.sync_profile_email();
+
+-- Corbeille : projets et lots supprimés gardés 30 jours, restaurables par l'acheteur
+alter table public.projects add column if not exists deleted_at timestamptz;
+alter table public.lots add column if not exists deleted_at timestamptz;
+drop policy if exists projects_select on public.projects;
+create policy projects_select on public.projects for select to authenticated
+  using (owner_id = auth.uid() or (deleted_at is null and public.is_project_member(id)));
+drop policy if exists lots_select on public.lots;
+create policy lots_select on public.lots for select to authenticated
+  using (
+    public.is_project_owner(project_id)
+    or (deleted_at is null and public.is_lot_member(id)
+        and exists (select 1 from public.projects p where p.id = project_id and p.deleted_at is null))
+  );
+
+-- Vidage de la corbeille après 30 jours, à l'ouverture de la corbeille
+create or replace function public.purge_my_trash()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.lots l using public.projects p
+   where l.project_id = p.id and p.owner_id = auth.uid()
+     and l.deleted_at is not null and l.deleted_at < now() - interval '30 days';
+  delete from public.projects
+   where owner_id = auth.uid() and deleted_at is not null and deleted_at < now() - interval '30 days';
+$$;
+revoke all on function public.purge_my_trash() from public, anon;
+grant execute on function public.purge_my_trash() to authenticated;
+
+-- Adresses géolocalisées : chantier (projet) et base de l'entreprise (profil)
+alter table public.projects
+  add column if not exists address text not null default '',
+  add column if not exists lat double precision,
+  add column if not exists lng double precision;
+alter table public.profiles
+  add column if not exists address text not null default '',
+  add column if not exists lat double precision,
+  add column if not exists lng double precision;
+
+-- Remise commerciale en montant (remplace le pourcentage quand elle est renseignée)
+alter table public.offers add column if not exists discount_amount numeric not null default 0;

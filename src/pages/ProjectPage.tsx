@@ -4,13 +4,13 @@ import type { InvitationRow } from '../data/rows'
 import { ProjectLockDialog, type LockMode } from '../components/ProjectLock'
 import { REFRESH_EVENT } from '../components/Bell'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { MailPlus, Check, ChevronLeft, ChevronRight, Clock, Copy, CopyPlus, LockOpen, EyeOff, Lock, Mail, MoreHorizontal, PauseCircle, Pencil, Phone, Plus, RotateCcw, Send, Share2, Sparkles, Trash2, UserMinus, X } from 'lucide-react'
+import { MailPlus, MapPin, Check, ChevronLeft, ChevronRight, Clock, Copy, CopyPlus, LockOpen, EyeOff, Lock, Mail, MoreHorizontal, PauseCircle, Pencil, Phone, Plus, RotateCcw, Send, Share2, Sparkles, Trash2, UserMinus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import type { ProjectBundle } from '../data/backend'
 import type { AccessStatus, LotStatus } from '../data/rows'
 import { DEFAULT_SETTINGS, type Offer } from '../lib/types'
-import { declaredBase, linesOf } from '../lib/calc'
+import { declaredBase, discountOf, linesOf } from '../lib/calc'
 import { daysUntil, fmtDate, fmtEur, fmtPctSigned, todayIso } from '../lib/format'
 import { Button, CompanyLogo, Dialog, Segmented, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx, dueLabel } from '../components/ui'
 import { ProjectForm } from './Home'
@@ -118,7 +118,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
                   onClick={async () => {
                     close()
                     if (locked) return alert('Ce projet est verrouillé : déverrouillez-le avant de le supprimer.')
-                    if (!confirm(`Supprimer « ${b.project.name} », ses lots et toutes les offres reçues ? Cette action est définitive.`)) return
+                    if (!confirm(`Mettre « ${b.project.name} » à la corbeille ? Ses lots et offres seront restaurés avec lui.`)) return
                     try {
                       await api.deleteProject(b.project.id)
                       nav('/')
@@ -127,7 +127,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
                     }
                   }}
                 >
-                  Supprimer le projet
+                  Mettre à la corbeille
                 </MenuItem>
               </>
             )}
@@ -217,7 +217,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
       <ProjectForm
         open={editing}
         onClose={() => setEditing(false)}
-        initial={{ id: b.project.id, name: b.project.name, reference: b.project.reference, description: b.project.description }}
+        initial={{ id: b.project.id, name: b.project.name, reference: b.project.reference, description: b.project.description, address: b.project.address, lat: b.project.lat, lng: b.project.lng }}
         onSaved={() => {
           setEditing(false)
           reload()
@@ -337,7 +337,10 @@ function LotRow({ b, lotId, reload }: { b: ProjectBundle; lotId: string; reload:
   const due = dueLabel(days)
   const best = useMemo(() => {
     const totals = offers
-      .map((o) => declaredBase({ prices: o.prices } as Offer, lot.items ?? []) * (1 - (Number(o.discount_pct) || 0) / 100))
+      .map((o) => {
+        const gross = declaredBase({ prices: o.prices, quantities: o.quantities } as Offer, lot.items ?? [])
+        return gross - discountOf({ discountPct: Number(o.discount_pct) || 0, discountAmount: Number(o.discount_amount) || 0 }, gross)
+      })
       .filter((v) => v > 0)
     return totals.length ? Math.min(...totals) : null
   }, [offers, lot.items])
@@ -903,9 +906,21 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
             </p>
           </div>
         </div>
-        {(b.project.description || owner) && (
+        {(b.project.description || b.project.address || owner) && (
           <div className="grid gap-3 px-4 py-3 text-[0.9062rem] sm:grid-cols-[1fr_auto] sm:px-5">
-            <p className="whitespace-pre-line text-ink-2">{b.project.description || 'Pas de présentation.'}</p>
+            <div className="flex flex-col gap-1.5">
+              {b.project.address && (
+                <a
+                  className="inline-flex items-center gap-1.5 font-medium text-plan hover:underline"
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.project.address)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <MapPin size={15} /> {b.project.address}
+                </a>
+              )}
+              <p className="whitespace-pre-line text-ink-2">{b.project.description || 'Pas de présentation.'}</p>
+            </div>
             {owner && (
               <p className="flex flex-col gap-0.5 text-[0.8438rem] sm:text-right">
                 <span>{[owner.first_name, owner.last_name].filter(Boolean).join(' ')}</span>

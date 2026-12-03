@@ -142,7 +142,7 @@ export default function ConsultationLayout() {
                     danger
                     onClick={async () => {
                       close()
-                      if (!confirm(`Supprimer le lot « ${c.name} » et ses ${c.offers.length} offre(s) ? Cette action est définitive.`)) return
+                      if (!confirm(`Mettre le lot « ${c.name} » à la corbeille ? Vous pourrez le restaurer depuis la corbeille.`)) return
                       try {
                         syncRef.current?.stop()
                         syncRef.current = null
@@ -154,7 +154,7 @@ export default function ConsultationLayout() {
                       }
                     }}
                   >
-                    Supprimer le lot
+                    Mettre à la corbeille
                   </MenuItem>
                 </>
               )}

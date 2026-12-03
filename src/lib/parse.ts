@@ -1,4 +1,5 @@
 import type { DpgfItem, PriceValue } from './types'
+import { levelFromRef } from './chapters'
 import { uid } from './id'
 
 const INCLUDED_WORDS = /^(inclus|incl\.?|compris|pm|p\.m\.?|i)$/i
@@ -145,6 +146,7 @@ export function rowsToItems(
       unit: isChapter ? '' : unit,
       qty: isChapter ? null : qty,
       scope: /^(pse|option|opt\.?)\b/i.test(ref) || /^(pse|option)\b/i.test(label) ? 'option' : 'base',
+      ...(isChapter && levelFromRef(ref) > 1 ? { level: levelFromRef(ref) } : {}),
     })
   }
   return out

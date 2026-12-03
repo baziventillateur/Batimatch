@@ -5,7 +5,7 @@ import { useC } from './ConsultationLayout'
 import { newOffer, useStore } from '../store'
 import { api } from '../data'
 import type { ProjectBundle } from '../data/backend'
-import { companyKey, declaredBase, filledCount, linesOf } from '../lib/calc'
+import { companyKey, declaredBase, discountOf, filledCount, linesOf } from '../lib/calc'
 import { fmtDate, fmtEur, todayIso } from '../lib/format'
 import type { Offer } from '../lib/types'
 import { CompanyCard } from '../components/CompanyCard'
@@ -112,7 +112,8 @@ export default function OffersTab() {
                 <ul className="flex flex-col">
                   {list.map((o) => {
                     const { filled, total } = filledCount(o, c.items)
-                    const declared = declaredBase(o, c.items) * (1 - (o.discountPct || 0) / 100)
+                    const gross = declaredBase(o, c.items)
+                    const declared = gross - discountOf(o, gross)
                     return (
                       <li key={o.id} className="flex items-center gap-2 border-t border-line-2 pr-2 pl-4 sm:pl-5">
                         <Link to={o.id} className="grid min-w-0 flex-1 grid-cols-[2.75rem_1fr_auto] items-center gap-3 py-3">

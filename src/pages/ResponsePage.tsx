@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { CheckCircle2, ChevronLeft, Clock, Lock, Send } from 'lucide-react'
+import { CheckCircle2, ChevronLeft, Clock, FileText, Lock, Send } from 'lucide-react'
 import { useConsultation, useStore, newOffer } from '../store'
-import { errorMessage } from '../data'
+import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import { loadLot, startLotSync, useSync } from '../data/sync'
 import { confetti } from '../lib/confetti'
@@ -73,6 +73,14 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [justSent, setJustSent] = useState(false)
+  const [approved, setApproved] = useState(false)
+  const [buyer, setBuyer] = useState('')
+  const [copy, setCopy] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle')
+  // Nom de l'acheteur, pour la fenêtre d'envoi et le PDF
+  useEffect(() => {
+    if (!confirming || buyer) return
+    api.getProject(c.projectId).then((b) => setBuyer(b.owner?.company_name?.trim() || [b.owner?.first_name, b.owner?.last_name].filter(Boolean).join(' ')), () => {})
+  }, [confirming, buyer, c.projectId])
   const sent = offer.status === 'submitted'
   const missing = totals.total - totals.filled
   const contact = offer.contact
@@ -92,9 +100,21 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
       })
       await flush()
       setConfirming(false)
+      setApproved(false)
       setJustSent(true)
       confetti()
       window.scrollTo({ top: 0, behavior: 'smooth' })
+      // Copie PDF à l'entreprise et avis à l'acheteur : l'offre est envoyée même si l'e-mail échoue
+      setCopy('sending')
+      try {
+        const sentOffer = useStore.getState().consultations.find((x) => x.id === c.id)?.offers.find((o) => o.id === offer.id) ?? offer
+        const { buildOfferPdf } = await import('../lib/offerPdf')
+        const pdf = await buildOfferPdf({ c, offer: sentOffer, buyer: buyer || 'Acheteur', email: profile?.email ?? '' })
+        await api.sendOfferCopy(c.id, offer.id, sentOffer.version, pdf)
+        setCopy('sent')
+      } catch {
+        setCopy('failed')
+      }
     } catch (e) {
       setSendError(errorMessage(e))
       updateOffer(c.id, offer.id, { status: offer.status, submittedAt: offer.submittedAt })
@@ -156,6 +176,13 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
           <div className="text-[0.9062rem]">
             <p className="font-semibold">Offre transmise{offer.submittedAt ? ` le ${fmtDate(offer.submittedAt.slice(0, 10))}` : ''}.</p>
             <p className="text-ink-2">Vous pouvez encore la modifier jusqu’au {fmtDate(c.dueDate)} : chaque modification est transmise automatiquement à l’acheteur.</p>
+            {copy === 'sending' && (
+              <p className="mt-1 inline-flex items-center gap-1.5 text-ink-2">
+                <Spinner /> Envoi de la copie PDF par e-mail…
+              </p>
+            )}
+            {copy === 'sent' && <p className="mt-1 text-good">Copie PDF envoyée à {profile?.email}, avis envoyé à l’acheteur.</p>}
+            {copy === 'failed' && <p className="mt-1 text-warn">L’offre est bien transmise, mais la copie PDF par e-mail n’a pas pu partir.</p>}
           </div>
         </div>
       ) : (
@@ -219,7 +246,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
           <Recap c={c} offer={offer} totals={totals} readOnly={closed} />
           {!closed && !sent && (
             <Button variant="primary" className="hidden h-12 text-[1rem] lg:inline-flex" icon={<Send size={18} />} onClick={() => setConfirming(true)} disabled={nothingYet}>
-              Envoyer mon offre
+              Envoyer mon offre à l’acheteur
             </Button>
           )}
         </aside>
@@ -228,7 +255,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
       <MobileTotalBar net={totals.net} filled={totals.filled} total={totals.total}>
         {!closed && !sent ? (
           <Button variant="primary" icon={<Send size={16} />} onClick={() => setConfirming(true)} disabled={nothingYet}>
-            Envoyer
+            Envoyer à l’acheteur
           </Button>
         ) : sent ? (
           <span className="inline-flex items-center gap-1 text-[0.875rem] font-medium text-good">
@@ -240,14 +267,14 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
       <Dialog
         open={confirming}
         onClose={() => setConfirming(false)}
-        title="Envoyer votre offre"
+        title={buyer ? `Envoyer votre offre à ${buyer}` : 'Envoyer votre offre à l’acheteur'}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Continuer la saisie
             </Button>
-            <Button variant="primary" icon={sending ? <Spinner /> : <Send size={16} />} disabled={sending} onClick={submit}>
-              Envoyer à l’acheteur
+            <Button variant="primary" icon={sending ? <Spinner /> : <Send size={16} />} disabled={sending || !approved} onClick={submit}>
+              Envoyer mon offre à l’acheteur
             </Button>
           </>
         }
@@ -264,7 +291,23 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
           ) : (
             <p className="text-good">Toutes les lignes de base sont renseignées.</p>
           )}
-          <p className="text-ink-2">Vous pourrez encore la modifier jusqu’au {fmtDate(c.dueDate)}.</p>
+          {offer.extras.length > 0 && (
+            <p className="text-ink-2">
+              Avec {offer.extras.length} variante{offer.extras.length > 1 ? 's ou options' : ' ou option'} proposée{offer.extras.length > 1 ? 's' : ''}.
+            </p>
+          )}
+          <p className="flex items-start gap-2 rounded-md bg-plan-soft px-3 py-2 text-[0.875rem] text-plan-dark">
+            <FileText size={16} className="mt-0.5 shrink-0" />
+            <span>
+              Vous recevrez une copie en PDF à {profile?.email || 'votre adresse'}, avec vos conditions{offer.techNote ? ' et votre notice technique' : ''}. Vous pourrez encore modifier l’offre jusqu’au {fmtDate(c.dueDate)}.
+            </span>
+          </p>
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-3 py-2.5">
+            <input type="checkbox" className="mt-1 size-4 accent-[var(--color-plan)]" checked={approved} onChange={(e) => setApproved(e.target.checked)} />
+            <span>
+              J’approuve l’envoi de cette offre{offer.company || profile?.companyName ? ` au nom de ${offer.company || profile?.companyName}` : ''}.
+            </span>
+          </label>
           {sendError && <p className="text-bad">{sendError}</p>}
         </div>
       </Dialog>

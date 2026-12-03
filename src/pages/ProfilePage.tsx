@@ -6,6 +6,7 @@ import { useAuth } from '../data/auth'
 import { toProfile } from '../data/rows'
 import { resizeImage } from '../lib/image'
 import { Button, CompanyLogo, Field, Spinner } from '../components/ui'
+import AddressField, { type GeoAddress } from '../components/AddressField'
 
 export default function ProfilePage() {
   const { profile, setProfile } = useAuth()
@@ -15,6 +16,7 @@ export default function ProfilePage() {
     companyName: profile?.companyName ?? '',
     phone: profile?.phone ?? '',
   }))
+  const [geo, setGeo] = useState<GeoAddress>(() => ({ address: profile?.address ?? '', lat: profile?.lat ?? null, lng: profile?.lng ?? null }))
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -91,7 +93,7 @@ export default function ProfilePage() {
           setBusy(true)
           setError(null)
           try {
-            await save({ first_name: form.firstName, last_name: form.lastName, company_name: form.companyName, phone: form.phone })
+            await save({ first_name: form.firstName, last_name: form.lastName, company_name: form.companyName, phone: form.phone, address: geo.address.trim(), lat: geo.lat, lng: geo.lng })
             setSaved(true)
             setTimeout(() => setSaved(false), 2000)
           } catch (err) {
@@ -115,6 +117,9 @@ export default function ProfilePage() {
             <input id="p-phone" type="tel" className="field" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
           </Field>
         </div>
+        <Field label="Adresse de l’entreprise" htmlFor="p-addr" hint="Votre base sur la carte des consultations : les chantiers s’affichent autour, avec leur distance.">
+          <AddressField id="p-addr" value={geo} onChange={setGeo} />
+        </Field>
         <Field label="Email" htmlFor="p-email" hint="L’email sert à vous connecter ; il ne se modifie pas ici.">
           <input id="p-email" className="field bg-paper" value={profile.email} readOnly />
         </Field>

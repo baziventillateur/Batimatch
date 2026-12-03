@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview } from './backend'
+import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -10,7 +10,7 @@ let claimedFor: string | null = null
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://uhdanxctslncwwmcziba.supabase.co'
 const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) ?? 'sb_publishable_JgAIiSsQzux9khoze9Pi1A_tHxfrPMY'
 
-const OFFER_LITE = 'id, lot_id, company_id, source, status, company_name, logo_url, submitted_at, updated_at, version, prices, quantities, discount_pct'
+const OFFER_LITE = 'id, lot_id, company_id, source, status, company_name, logo_url, submitted_at, updated_at, version, prices, quantities, discount_pct, discount_amount'
 
 function check<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message)
@@ -103,10 +103,10 @@ export function createSupabaseBackend(): Backend {
         claimedFor = me.user.id
         await sb.rpc('claim_invitations').then(() => {}, () => {})
       }
-      const projects = check(await sb.from('projects').select('*').order('created_at', { ascending: false })) as ProjectRow[]
+      const projects = check(await sb.from('projects').select('*').is('deleted_at', null).order('created_at', { ascending: false })) as ProjectRow[]
       if (!projects.length) return []
       const ids = projects.map((p) => p.id)
-      const lots = check(await sb.from('lots').select('id, project_id, name, code, due_date').in('project_id', ids).order('position')) as (Pick<LotRow, 'id' | 'name' | 'code' | 'due_date'> & { project_id: string })[]
+      const lots = check(await sb.from('lots').select('id, project_id, name, code, due_date').in('project_id', ids).is('deleted_at', null).order('position')) as (Pick<LotRow, 'id' | 'name' | 'code' | 'due_date'> & { project_id: string })[]
       const lotIds = lots.map((l) => l.id)
       const offers = lotIds.length
         ? (check(await sb.from('offers').select('id, lot_id, status, company_id').in('lot_id', lotIds)) as ProjectListItem['offers'])
@@ -129,12 +129,35 @@ export function createSupabaseBackend(): Backend {
       check(await sb.from('projects').update(patch).eq('id', id))
     },
     async deleteProject(id) {
+      check(await sb.from('projects').update({ deleted_at: new Date().toISOString() }).eq('id', id))
+    },
+    async listTrash(): Promise<TrashItems> {
+      const [projects, lots] = await Promise.all([
+        sb.from('projects').select('*').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }),
+        sb.from('lots').select('*, projects!inner(name)').not('deleted_at', 'is', null).order('deleted_at', { ascending: false }),
+      ])
+      const rows = check(lots) as (LotRow & { projects: { name: string } })[]
+      return {
+        projects: check(projects) as ProjectRow[],
+        lots: rows.map(({ projects: p, ...l }) => ({ ...l, project_name: p.name })),
+      }
+    },
+    async restoreProject(id) {
+      check(await sb.from('projects').update({ deleted_at: null }).eq('id', id))
+    },
+    async restoreLot(id) {
+      check(await sb.from('lots').update({ deleted_at: null }).eq('id', id))
+    },
+    async purgeProject(id) {
       check(await sb.from('projects').delete().eq('id', id))
+    },
+    async purgeLot(id) {
+      check(await sb.from('lots').delete().eq('id', id))
     },
     async getProject(id): Promise<ProjectBundle> {
       const project = check(await sb.from('projects').select('*').eq('id', id).single()) as ProjectRow
       const [lots, owner, members] = await Promise.all([
-        sb.from('lots').select('*').eq('project_id', id).order('position').order('created_at'),
+        sb.from('lots').select('*').eq('project_id', id).is('deleted_at', null).order('position').order('created_at'),
         sb.from('profiles').select('*').eq('id', project.owner_id).maybeSingle(),
         sb.from('project_members').select('*').eq('project_id', id).order('joined_at'),
       ])
@@ -208,7 +231,7 @@ export function createSupabaseBackend(): Backend {
       check(await sb.from('lots').update(patch).eq('id', id))
     },
     async deleteLot(id) {
-      check(await sb.from('lots').delete().eq('id', id))
+      check(await sb.from('lots').update({ deleted_at: new Date().toISOString() }).eq('id', id))
     },
     async upsertLotPrivate(row) {
       check(await sb.from('lot_private').upsert(row, { onConflict: 'lot_id' }))
@@ -235,6 +258,15 @@ export function createSupabaseBackend(): Backend {
     async undeclineLot(lotId) {
       const { data } = await sb.auth.getUser()
       check(await sb.from('lot_access').update({ status: 'approved', comment: null, decided_at: new Date().toISOString() }).eq('lot_id', lotId).eq('user_id', data.user?.id ?? ''))
+    },
+    async sendOfferCopy(lotId, offerId, version, pdf) {
+      const uid = (await sb.auth.getUser()).data.user?.id
+      if (!uid) throw new Error('Session expirée : reconnectez-vous.')
+      const path = `${lotId}/${uid}/offre-envoyee-v${version}.pdf`
+      check(await sb.storage.from('offer-files').upload(path, pdf, { upsert: true, contentType: 'application/pdf' }))
+      const { data, error } = await sb.functions.invoke('offer-copy', { body: { offer_id: offerId, pdf_path: path } })
+      if (error) throw new Error('La copie par e-mail n’a pas pu partir.')
+      return data as { buyer: boolean; company: boolean }
     },
     async importDpgfFile(lotId, file) {
       const data = await new Promise<string>((resolve, reject) => {

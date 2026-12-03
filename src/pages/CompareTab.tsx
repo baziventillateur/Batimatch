@@ -7,7 +7,8 @@ import { analyze, companyKey, qtyOf, type Analysis, type Insight, type LineStat,
 import { companyColor, DIVERGING, divergingColor } from '../lib/colors'
 import { fmtDate, fmtEur, fmtEurCompact, fmtEurSigned, fmtNum, fmtPct, fmtPctSigned, todayIso } from '../lib/format'
 import { exportComparison } from '../lib/io'
-import type { Consultation, FillMode } from '../lib/types'
+import type { ChapterLevel, Consultation, FillMode } from '../lib/types'
+import { CHAPTER_STYLE, pruneChapters } from '../lib/chapters'
 import { Button, CompanyLogo, EmptyState, Segmented, Toggle, cx, useTip } from '../components/ui'
 import { ParetoList, RankingChart, VersionChart } from '../components/charts'
 import { TechNoteBadge } from '../components/TechNote'
@@ -523,15 +524,15 @@ function LineTable({ a, c, colorOf }: { a: Analysis; c: Consultation; colorOf: (
   }
 
   // Lignes + chapitres (on masque les chapitres vides après filtrage)
-  const rows: ({ kind: 'chapter'; label: string; id: string } | { kind: 'line'; l: LineStat })[] = []
+  const rows: ({ kind: 'chapter'; label: string; id: string; level: ChapterLevel } | { kind: 'line'; l: LineStat })[] = []
   for (const it of c.items) {
-    if (it.kind === 'chapter') rows.push({ kind: 'chapter', label: [it.ref, it.label].filter(Boolean).join(' '), id: it.id })
+    if (it.kind === 'chapter') rows.push({ kind: 'chapter', label: [it.ref, it.label].filter(Boolean).join(' '), id: it.id, level: it.level ?? 1 })
     else {
       const l = byId.get(it.id)
       if (l && keep(l)) rows.push({ kind: 'line', l })
     }
   }
-  const visible = rows.filter((r, i) => r.kind === 'line' || rows[i + 1]?.kind === 'line')
+  const visible = pruneChapters(rows, (r) => (r.kind === 'chapter' ? r.level : null))
 
   return (
     <div className="border-t border-line">
@@ -573,8 +574,8 @@ function LineTable({ a, c, colorOf }: { a: Analysis; c: Consultation; colorOf: (
             )}
             {visible.map((row) =>
               row.kind === 'chapter' ? (
-                <tr key={row.id} className="bg-paper/70">
-                  <th colSpan={3 + cols.length} scope="rowgroup" className="sticky left-0 px-4 py-1.5 text-left font-title text-[1rem] font-semibold sm:px-5">
+                <tr key={row.id} className={CHAPTER_STYLE[row.level].row}>
+                  <th colSpan={3 + cols.length} scope="rowgroup" className={cx('sticky left-0 px-4 py-1.5 text-left sm:px-5', CHAPTER_STYLE[row.level].title, CHAPTER_STYLE[row.level].indent)}>
                     {row.label}
                   </th>
                 </tr>

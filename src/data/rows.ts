@@ -25,11 +25,16 @@ export interface ProfileRow {
   company_name: string
   phone: string
   logo_url: string | null
+  /** Adresse de l'entreprise : sa base sur la carte */
+  address?: string
+  lat?: number | null
+  lng?: number | null
 }
 
 export interface ProjectRow {
   id: string
   owner_id: string
+  deleted_at?: string | null
   name: string
   reference: string
   description: string
@@ -39,6 +44,10 @@ export interface ProjectRow {
   is_example?: boolean
   /** Date de verrouillage : le projet se consulte mais ne se modifie plus */
   locked_at?: string | null
+  /** Adresse du chantier, géolocalisée pour la carte des entreprises */
+  address?: string
+  lat?: number | null
+  lng?: number | null
 }
 
 /** draft = invisible des entreprises ; published = ouvert ; suspended = visible mais gelé */
@@ -143,6 +152,7 @@ export interface LotCatalogItem {
 export interface LotRow {
   id: string
   project_id: string
+  deleted_at?: string | null
   name: string
   code: string
   description: string
@@ -180,6 +190,7 @@ export interface OfferRow {
   prices: Record<string, PriceValue>
   quantities?: Record<string, number>
   discount_pct: number
+  discount_amount?: number
   extras: Extra[]
   duration_weeks: number | null
   valid_until: string | null
@@ -229,6 +240,9 @@ export const toProfile = (r: ProfileRow): Profile => ({
   companyName: r.company_name ?? '',
   phone: r.phone ?? '',
   logoUrl: r.logo_url ?? null,
+  address: r.address ?? '',
+  lat: r.lat ?? null,
+  lng: r.lng ?? null,
 })
 
 export const fromProfile = (p: Partial<Profile>): Partial<ProfileRow> => {
@@ -271,6 +285,7 @@ export const toOffer = (r: OfferRow): Offer => ({
   submittedAt: r.submitted_at ?? null,
   prices: r.prices ?? {},
   discountPct: num(r.discount_pct) ?? 0,
+  discountAmount: num(r.discount_amount) ?? 0,
   extras: r.extras ?? [],
   durationWeeks: num(r.duration_weeks),
   validUntil: r.valid_until ?? null,
@@ -296,6 +311,7 @@ export const fromOffer = (o: Offer, lotId: string): OfferRow => ({
   received_at: o.receivedAt,
   prices: o.prices,
   discount_pct: o.discountPct || 0,
+  discount_amount: o.discountAmount || 0,
   extras: o.extras,
   duration_weeks: o.durationWeeks,
   valid_until: o.validUntil,

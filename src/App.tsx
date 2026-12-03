@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeftRight, LogOut, Moon, Shield, Sun, UserRound } from 'lucide-react'
 import { AuthProvider, useAuth } from './data/auth'
@@ -13,6 +13,10 @@ import { MODES, ModeBadge, useModeSwitch } from './components/ModeSwitch'
 import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'
 import ProfilePage from './pages/ProfilePage'
+import TrashPage from './pages/TrashPage'
+
+// La carte charge MapLibre (environ 250 ko) : seulement à l'ouverture
+const MissionMapPage = lazy(() => import('./pages/MissionMapPage'))
 import ProjectPage from './pages/ProjectPage'
 import JoinPage from './pages/JoinPage'
 import ConsultationLayout from './pages/ConsultationLayout'
@@ -170,6 +174,15 @@ function Shell() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/profil" element={<ProfilePage />} />
+          <Route path="/corbeille" element={<TrashPage />} />
+          <Route
+            path="/carte"
+            element={
+              <Suspense fallback={<Loading label="Ouverture de la carte" />}>
+                <MissionMapPage />
+              </Suspense>
+            }
+          />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/rejoindre/:code" element={<JoinPage />} />
           <Route path="/p/:pid" element={<ProjectPage />} />
