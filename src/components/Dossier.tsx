@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileType, FolderOpen, FolderUp, Info, Trash2, Upload, X } from 'lucide-react'
+import { Archive, ChevronRight, CornerLeftUp, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileType, Folder, FolderSymlink, FolderUp, Info, Search, Trash2, Upload, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { fmtSize, kindOf, viewable, type FileRow } from '../lib/files'
 import { FILES_EVENT, filesFromDrop, filesFromInput, useUploads } from '../lib/uploads'
 import { downloadOne, downloadZip } from '../lib/zip'
 import { Button, IconButton, Progress, Spinner, cx } from './ui'
 
-// La visionneuse charge pdf.js, docx-preview et ExcelJS : seulement à l'ouverture d'une pièce
+// La visionneuse charge EmbedPDF, docx-preview et ExcelJS : seulement à l'ouverture d'une pièce
 const FileViewer = lazy(() => import('./FileViewer'))
 
 const ICONS = { pdf: FileText, word: FileType, excel: FileSpreadsheet, image: FileImage, text: FileText, other: FileIcon }
@@ -23,6 +23,11 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<FileRow | null>(null)
   const [zipping, setZipping] = useState<{ done: number; total: number } | null>(null)
+  // Pièces du dossier ouvert : la visionneuse passe de l'une à l'autre
+  const [siblings, setSiblings] = useState<FileRow[]>([])
+  // Emplacement ouvert dans l'explorateur : les fichiers ajoutés y sont rangés
+  const [space, setSpace] = useState<'main' | 'common'>('main')
+  const [path, setPath] = useState('')
 
   const load = useCallback(() => {
     api.listFiles(projectId, lotId).then(
@@ -43,7 +48,6 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
 
   const lotFiles = useMemo(() => (lotId ? (files ?? []).filter((f) => f.lot_id === lotId) : []), [files, lotId])
   const common = useMemo(() => (files ?? []).filter((f) => f.lot_id === null), [files])
-  const ordered = useMemo(() => [...lotFiles, ...common].filter(viewable), [lotFiles, common])
   const total = (files ?? []).reduce((s, f) => s + f.size, 0)
 
   const zipAll = async () => {
@@ -57,6 +61,19 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
     try {
       const base = [projectName, lotName].filter(Boolean).join(' - ') || 'dossier-consultation'
       await downloadZip(`DCE ${base}.zip`.replace(/[\\/:*?"<>|]+/g, '-'), groups, (done, t) => setZipping({ done, total: t }))
+    } catch (e) {
+      alert(errorMessage(e))
+    } finally {
+      setZipping(null)
+    }
+  }
+
+  /** Archive d'un sous-dossier : ses pièces, chemins relatifs à ce dossier */
+  const zipFolder = async (name: string, list: FileRow[], base: string) => {
+    setZipping({ done: 0, total: list.length })
+    try {
+      const rel = list.map((f) => ({ ...f, folder: f.folder.slice(base.length).replace(/^\//, '') }))
+      await downloadZip(`${name}.zip`.replace(/[\\/:*?"<>|]+/g, '-'), [{ prefix: name, files: rel }], (done, t) => setZipping({ done, total: t }))
     } catch (e) {
       alert(errorMessage(e))
     } finally {
@@ -102,6 +119,8 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
         <Dropzone
           projectId={projectId}
           lotId={lotId}
+          base={space === 'main' ? path : ''}
+          compact={count > 0}
           note={
             lotId
               ? 'Visibles seulement par les entreprises acceptées sur ce lot.'
@@ -111,17 +130,25 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
         />
       )}
 
-      {lotId && (lotFiles.length > 0 || !editable) && (
-        <FileList title={lotId && common.length ? 'Pièces du lot' : undefined} files={lotFiles} canDelete={editable} onOpen={setOpen} onDelete={remove} empty={!editable ? 'L’acheteur n’a pas encore déposé de pièce pour ce lot.' : undefined} />
-      )}
-      {common.length > 0 && (
-        <FileList
-          title={lotId ? 'Pièces communes au projet' : undefined}
-          hint={lotId && editable ? 'Elles se gèrent depuis la page du projet.' : undefined}
-          files={common}
-          canDelete={editable && !lotId}
-          onOpen={setOpen}
+      {files && (
+        <Browser
+          space={space}
+          setSpace={setSpace}
+          path={path}
+          setPath={setPath}
+          lotFiles={lotFiles}
+          common={common}
+          lot={!!lotId}
+          canDelete={(f) => editable && (lotId ? f.lot_id === lotId : f.lot_id === null)}
+          editableHint={lotId && editable ? 'Elles se gèrent depuis la page du projet.' : undefined}
+          empty={!editable ? 'L’acheteur n’a pas encore déposé de pièce pour ce lot.' : null}
+          onOpen={(f, siblings) => {
+            setSiblings(siblings)
+            setOpen(f)
+          }}
           onDelete={remove}
+          onZip={zipFolder}
+          zipping={!!zipping}
         />
       )}
 
@@ -133,99 +160,232 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
             </div>
           }
         >
-          <FileViewer file={open} files={ordered} onClose={() => setOpen(null)} onOpen={setOpen} />
+          <FileViewer file={open} files={siblings.filter(viewable)} onClose={() => setOpen(null)} onOpen={setOpen} />
         </Suspense>
       )}
     </section>
   )
 }
 
-function FileList({
-  title,
-  hint,
-  files,
+const COMMON = 'Pièces communes au projet'
+
+interface Folder {
+  name: string
+  /** Chemin du dossier dans son espace (« Plans/RDC ») */
+  path: string
+  files: FileRow[]
+  size: number
+}
+
+/** Sous-dossiers directs et pièces d'un dossier */
+function listing(files: FileRow[], path: string) {
+  const here: FileRow[] = []
+  const subs = new Map<string, Folder>()
+  for (const f of files) {
+    if (f.folder === path) {
+      here.push(f)
+      continue
+    }
+    if (path && !f.folder.startsWith(`${path}/`)) continue
+    const rest = path ? f.folder.slice(path.length + 1) : f.folder
+    const name = rest.split('/')[0]
+    const full = path ? `${path}/${name}` : name
+    const d = subs.get(name) ?? { name, path: full, files: [], size: 0 }
+    d.files.push(f)
+    d.size += f.size
+    subs.set(name, d)
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' })
+  return { folders: [...subs.values()].sort((a, b) => byName(a.name, b.name)), files: here.sort((a, b) => byName(a.name, b.name)) }
+}
+
+/**
+ * Explorateur du dossier : on entre dans les sous-dossiers, on remonte par le fil d'Ariane,
+ * on ouvre une pièce dans la visionneuse ou on télécharge un dossier entier en .zip.
+ * Dans un lot, les pièces communes au projet forment un dossier à part.
+ */
+function Browser({
+  space,
+  setSpace,
+  path,
+  setPath,
+  lotFiles,
+  common,
+  lot,
   canDelete,
+  editableHint,
+  empty,
   onOpen,
   onDelete,
-  empty,
+  onZip,
+  zipping,
 }: {
-  title?: string
-  hint?: string
-  files: FileRow[]
-  canDelete: boolean
-  onOpen: (f: FileRow) => void
+  space: 'main' | 'common'
+  setSpace: (s: 'main' | 'common') => void
+  path: string
+  setPath: (p: string) => void
+  lotFiles: FileRow[]
+  common: FileRow[]
+  lot: boolean
+  canDelete: (f: FileRow) => boolean
+  editableHint?: string
+  empty: string | null
+  onOpen: (f: FileRow, siblings: FileRow[]) => void
   onDelete: (f: FileRow) => void
-  empty?: string
+  onZip: (name: string, files: FileRow[], base: string) => void
+  zipping: boolean
 }) {
-  // Regroupement par sous-dossier, dans l'ordre alphabétique
-  const groups = useMemo(() => {
-    const m = new Map<string, FileRow[]>()
-    for (const f of [...files].sort((a, b) => a.folder.localeCompare(b.folder, 'fr') || a.name.localeCompare(b.name, 'fr', { numeric: true }))) {
-      m.set(f.folder, [...(m.get(f.folder) ?? []), f])
-    }
-    return [...m]
-  }, [files])
+  const [query, setQuery] = useState('')
+  const all = lot ? [...lotFiles, ...common] : common
+  const pool = space === 'common' || !lot ? common : lotFiles
+  const { folders, files } = useMemo(() => listing(pool, path), [pool, path])
+  const showCommonFolder = lot && space === 'main' && !path && common.length > 0
+
+  const q = query.trim().toLocaleLowerCase('fr')
+  const found = q ? all.filter((f) => `${f.folder}/${f.name}`.toLocaleLowerCase('fr').includes(q)) : null
+
+  if (!all.length) return empty ? <p className="px-4 py-3 text-[0.875rem] text-ink-3">{empty}</p> : null
+
+  const crumbs = [
+    { label: lot ? 'Dossier du lot' : 'Pièces communes', go: () => (setSpace('main'), setPath('')) },
+    ...(space === 'common' ? [{ label: COMMON, go: () => setPath('') }] : []),
+    ...(path ? path.split('/') : []).map((seg, i, arr) => ({ label: seg, go: () => setPath(arr.slice(0, i + 1).join('/')) })),
+  ]
 
   return (
-    <div className="border-b border-line-2 last:border-0">
-      {title && (
-        <p className="flex flex-wrap items-baseline gap-x-2 bg-paper/60 px-4 py-1.5 text-[0.8125rem] font-semibold text-ink-2">
-          {title}
-          {hint && <span className="font-normal text-ink-3">{hint}</span>}
-        </p>
-      )}
-      {files.length === 0 && empty && <p className="px-4 py-3 text-[0.875rem] text-ink-3">{empty}</p>}
-      <ul>
-        {groups.map(([folder, list]) => (
-          <li key={folder || '_'}>
-            {folder && (
-              <p className="flex items-center gap-1.5 px-4 pt-2 pb-0.5 text-[0.8125rem] font-medium text-ink-2">
-                <FolderOpen size={14} className="text-ink-3" /> {folder}
-              </p>
+    <div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line-2 px-4 py-2">
+        <nav aria-label="Emplacement dans le dossier" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-[0.875rem]">
+          {crumbs.map((c, i) => (
+            <span key={i} className="flex min-w-0 items-center gap-1">
+              {i > 0 && <ChevronRight size={14} className="shrink-0 text-ink-3" />}
+              {i < crumbs.length - 1 ? (
+                <button type="button" className="truncate text-plan hover:underline" onClick={c.go}>
+                  {c.label}
+                </button>
+              ) : (
+                <span className="truncate font-semibold">{c.label}</span>
+              )}
+            </span>
+          ))}
+        </nav>
+        {all.length > 6 && (
+          <label className="relative w-full sm:w-52">
+            <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
+            <input className="field h-8 w-full pl-8 text-[0.875rem]" placeholder="Chercher une pièce" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Chercher une pièce" />
+          </label>
+        )}
+      </div>
+
+      {space === 'common' && editableHint && <p className="bg-paper/60 px-4 py-1.5 text-[0.8125rem] text-ink-3">{editableHint}</p>}
+
+      <ul className="py-1">
+        {found ? (
+          found.length ? (
+            found.map((f) => <FileItem key={f.id} f={f} where={(f.lot_id === null && lot ? `${COMMON}/` : '') + f.folder} canDelete={canDelete(f)} onOpen={() => onOpen(f, found)} onDelete={() => onDelete(f)} />)
+          ) : (
+            <li className="px-4 py-3 text-[0.875rem] text-ink-3">Aucune pièce ne correspond.</li>
+          )
+        ) : (
+          <>
+            {(path || space === 'common') && (
+              <li>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-4 py-1.5 text-left text-[0.875rem] text-ink-2 hover:bg-paper"
+                  onClick={() => (path ? setPath(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '') : setSpace('main'))}
+                >
+                  <CornerLeftUp size={16} className="text-ink-3" /> Dossier parent
+                </button>
+              </li>
             )}
-            <ul>
-              {list.map((f) => {
-                const k = kindOf(f)
-                const Icon = ICONS[k]
-                return (
-                  <li key={f.id} className={cx('group flex items-center gap-2 py-1 pr-2', folder ? 'pl-8' : 'pl-4')}>
-                    <Icon size={18} className={cx('shrink-0', TINT[k])} />
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 truncate text-left text-[0.9062rem] hover:text-plan hover:underline"
-                      title={viewable(f) ? `Ouvrir ${f.name}` : `Télécharger ${f.name}`}
-                      onClick={() => (viewable(f) ? onOpen(f) : downloadOne(f).catch((e) => alert(errorMessage(e))))}
-                    >
-                      {f.name}
-                    </button>
-                    <span className="num hidden shrink-0 text-[0.75rem] text-ink-3 sm:inline">{fmtSize(f.size)}</span>
-                    {viewable(f) && (
-                      <IconButton label={`Voir ${f.name}`} className="size-8" onClick={() => onOpen(f)}>
-                        <Eye size={16} />
-                      </IconButton>
-                    )}
-                    <IconButton label={`Télécharger ${f.name}`} className="size-8" onClick={() => downloadOne(f).catch((e) => alert(errorMessage(e)))}>
-                      <Download size={16} />
-                    </IconButton>
-                    {canDelete && (
-                      <IconButton label={`Supprimer ${f.name}`} className="size-8 hover:text-bad" onClick={() => onDelete(f)}>
-                        <Trash2 size={15} />
-                      </IconButton>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          </li>
-        ))}
+            {showCommonFolder && (
+              <FolderItem
+                name={COMMON}
+                meta={`${common.length} pièce${common.length > 1 ? 's' : ''}, ${fmtSize(common.reduce((s, f) => s + f.size, 0))}, visibles de tous les lots`}
+                shared
+                onEnter={() => (setSpace('common'), setPath(''))}
+                onZip={() => onZip(COMMON, common, '')}
+                zipping={zipping}
+              />
+            )}
+            {folders.map((d) => (
+              <FolderItem
+                key={d.path}
+                name={d.name}
+                meta={`${d.files.length} pièce${d.files.length > 1 ? 's' : ''}, ${fmtSize(d.size)}`}
+                onEnter={() => setPath(d.path)}
+                onZip={() => onZip(d.name, d.files, d.path)}
+                zipping={zipping}
+              />
+            ))}
+            {files.map((f) => (
+              <FileItem key={f.id} f={f} canDelete={canDelete(f)} onOpen={() => onOpen(f, files)} onDelete={() => onDelete(f)} />
+            ))}
+            {!folders.length && !files.length && !showCommonFolder && <li className="px-4 py-3 text-[0.875rem] text-ink-3">{lot && space === 'main' && !path ? 'Aucune pièce propre à ce lot.' : 'Dossier vide.'}</li>}
+          </>
+        )}
       </ul>
     </div>
   )
 }
 
+function FolderItem({ name, meta, shared, onEnter, onZip, zipping }: { name: string; meta: string; shared?: boolean; onEnter: () => void; onZip: () => void; zipping: boolean }) {
+  return (
+    <li className="group flex items-center gap-2 py-1 pr-2 pl-4 hover:bg-paper/70">
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={onEnter}>
+        {shared ? <FolderSymlink size={20} className="shrink-0 text-plan" /> : <Folder size={20} className="shrink-0 fill-[#f8e04e]/40 text-[#c9a400]" />}
+        <span className="min-w-0">
+          <span className="block truncate text-[0.9062rem] font-medium">{name}</span>
+          <span className="block truncate text-[0.75rem] text-ink-3">{meta}</span>
+        </span>
+      </button>
+      <IconButton label={`Télécharger le dossier ${name} (.zip)`} className="size-8" disabled={zipping} onClick={onZip}>
+        <Archive size={15} />
+      </IconButton>
+      <ChevronRight size={16} className="shrink-0 text-ink-3" />
+    </li>
+  )
+}
+
+function FileItem({ f, where, canDelete, onOpen, onDelete }: { f: FileRow; where?: string; canDelete: boolean; onOpen: () => void; onDelete: () => void }) {
+  const k = kindOf(f)
+  const Icon = ICONS[k]
+  return (
+    <li className="group flex items-center gap-2 py-1 pr-2 pl-4 hover:bg-paper/70">
+      <Icon size={18} className={cx('shrink-0', TINT[k])} />
+      <button
+        type="button"
+        className="min-w-0 flex-1 text-left"
+        title={viewable(f) ? `Ouvrir ${f.name}` : `Télécharger ${f.name}`}
+        onClick={() => (viewable(f) ? onOpen() : downloadOne(f).catch((e) => alert(errorMessage(e))))}
+      >
+        <span className="block truncate text-[0.9062rem] hover:text-plan hover:underline">{f.name}</span>
+        {where && <span className="block truncate text-[0.75rem] text-ink-3">{where}</span>}
+      </button>
+      <span className="num hidden shrink-0 text-[0.75rem] text-ink-3 sm:inline">{fmtSize(f.size)}</span>
+      {viewable(f) && (
+        <IconButton label={`Voir ${f.name}`} className="size-8" onClick={onOpen}>
+          <Eye size={16} />
+        </IconButton>
+      )}
+      <IconButton label={`Télécharger ${f.name}`} className="size-8" onClick={() => downloadOne(f).catch((e) => alert(errorMessage(e)))}>
+        <Download size={16} />
+      </IconButton>
+      {canDelete && (
+        <IconButton label={`Supprimer ${f.name}`} className="size-8 hover:text-bad" onClick={onDelete}>
+          <Trash2 size={15} />
+        </IconButton>
+      )}
+    </li>
+  )
+}
+
 /** Zone de dépôt : fichiers ou dossiers entiers, par glisser-déposer ou par les boutons */
-export function Dropzone({ projectId, lotId, note, warn }: { projectId: string; lotId: string | null; note: string; warn?: boolean }) {
-  const add = useUploads((s) => s.add)
+export function Dropzone({ projectId, lotId, note, warn, base = '', compact }: { projectId: string; lotId: string | null; note: string; warn?: boolean; base?: string; compact?: boolean }) {
+  const addRaw = useUploads((s) => s.add)
+  // Rangement dans le dossier ouvert de l'explorateur
+  const add = (pid: string, lid: string | null, list: { file: File; folder: string }[]) => addRaw(pid, lid, list.map((x) => ({ ...x, folder: [base, x.folder].filter(Boolean).join('/') })))
   const [over, setOver] = useState(false)
   const filesRef = useRef<HTMLInputElement>(null)
   const dirRef = useRef<HTMLInputElement>(null)
@@ -241,7 +401,11 @@ export function Dropzone({ projectId, lotId, note, warn }: { projectId: string; 
         </p>
       )}
       <div
-        className={cx('flex flex-col items-center gap-2 rounded-lg border-2 border-dashed px-4 py-4 text-center transition-colors', over ? 'border-plan bg-plan-soft' : 'border-line bg-paper/50')}
+        className={cx(
+          'flex rounded-lg border-2 border-dashed transition-colors',
+          compact ? 'flex-wrap items-center gap-2 px-3 py-2' : 'flex-col items-center gap-2 px-4 py-4 text-center',
+          over ? 'border-plan bg-plan-soft' : 'border-line bg-paper/50',
+        )}
         onDragOver={(e) => {
           e.preventDefault()
           setOver(true)
@@ -254,8 +418,11 @@ export function Dropzone({ projectId, lotId, note, warn }: { projectId: string; 
           if (list.length) add(projectId, lotId, list)
         }}
       >
-        <Upload size={20} className="text-ink-3" />
-        <p className="text-[0.875rem] text-ink-2">Glissez ici vos fichiers ou des dossiers entiers (plans, CCTP, notices…)</p>
+        <Upload size={compact ? 16 : 20} className="text-ink-3" />
+        <p className={cx('text-[0.875rem] text-ink-2', compact && 'min-w-0 flex-1')}>
+          {compact ? 'Glissez ici d’autres fichiers ou dossiers' : 'Glissez ici vos fichiers ou des dossiers entiers (plans, CCTP, notices…)'}
+          {base && <span className="text-ink-3"> : ils iront dans « {base} »</span>}
+        </p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" icon={<Upload size={15} />} onClick={() => filesRef.current?.click()}>
             Ajouter des fichiers

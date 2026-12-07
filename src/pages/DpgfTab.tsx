@@ -22,6 +22,7 @@ import { ProPaywall } from '../components/ProPaywall'
 import { fmtEur } from '../lib/format'
 import type { ChapterLevel, DpgfItem } from '../lib/types'
 import { CHAPTER_STYLE, levelBefore, renumber } from '../lib/chapters'
+import { DossierStrip } from '../components/DossierStrip'
 import { AnimatedNumber, Button, Descriptif, Dialog, EmptyState, Menu, MenuItem, NumberInput, Progress, Segmented, Toggle, cx } from '../components/ui'
 
 /** Propose le numéro suivant : « 2.3 » → « 2.4 », « PSE 1 » → « PSE 2 » */
@@ -132,6 +133,7 @@ export default function DpgfTab() {
   if (c.items.length === 0) {
     return (
       <>
+        <DossierStrip projectId={c.projectId} lotId={c.id} />
         <EmptyState
           title="Saisissez le DPGF"
           action={
@@ -162,6 +164,7 @@ export default function DpgfTab() {
 
   return (
     <div className="flex flex-col gap-3 sm:gap-4">
+      <DossierStrip projectId={c.projectId} lotId={c.id} />
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <p className="text-[0.875rem] text-ink-2">
           <span className="num font-semibold text-ink">{lineCount}</span> ligne{lineCount > 1 ? 's' : ''}

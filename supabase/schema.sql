@@ -1993,3 +1993,8 @@ grant execute on function public.ask_lot_question(uuid, text) to authenticated;
 grant execute on function public.answer_lot_question(uuid, text, boolean) to authenticated;
 grant execute on function public.set_lot_question_public(uuid, boolean) to authenticated;
 grant execute on function public.delete_lot_question(uuid) to authenticated;
+
+-- Stockage des pièces : Supabase (historique) ou Cloudflare R2 (S3, gros fichiers) via la fonction dce-storage
+alter table public.consultation_files add column if not exists storage text not null default 'supabase';
+alter table public.consultation_files drop constraint if exists consultation_files_storage_check;
+alter table public.consultation_files add constraint consultation_files_storage_check check (storage in ('supabase', 'r2'));

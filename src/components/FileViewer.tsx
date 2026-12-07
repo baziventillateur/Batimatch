@@ -1,25 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, X } from 'lucide-react'
-import * as pdfjs from 'pdfjs-dist'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { fmtSize, kindOf, type FileRow } from '../lib/files'
 import { downloadOne } from '../lib/zip'
+import { embedPdfConfig, imageToPdf, loadEmbedPdf, viewableKind } from '../lib/embedPdf'
+import { readCachedDoc, storeCachedDoc } from '../lib/docCache'
 import { Button, IconButton, Spinner, cx } from './ui'
 
-// Lecteur PDF de Mozilla (pdf.js), dans son propre fil d'exécution
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
-
 /**
- * Visionneuse plein écran des pièces du dossier : PDF et plans (pdf.js, zoom jusqu'à 600 %),
- * Word .docx (docx-preview), Excel .xlsx (ExcelJS), images et texte. Les autres formats se téléchargent.
+ * Visionneuse plein écran des pièces du dossier.
+ * PDF, plans et images : la visionneuse de PaceApp (EmbedPDF, moteur PDFium) avec zoom au doigt,
+ * recherche dans le texte et vignettes. Word .docx (docx-preview), Excel .xlsx (ExcelJS) et texte
+ * gardent leur lecteur. Les autres formats se téléchargent.
  */
 export default function FileViewer({ file, files, onClose, onOpen }: { file: FileRow; files: FileRow[]; onClose: () => void; onOpen: (f: FileRow) => void }) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [zoom, setZoom] = useState<number | null>(null)
   const [info, setInfo] = useState('')
   const kind = kindOf(file)
   const idx = files.findIndex((f) => f.id === file.id)
@@ -30,7 +27,6 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
     let alive = true
     setUrl(null)
     setError(null)
-    setZoom(null)
     setInfo('')
     api.fileUrl(file).then(
       (u) => alive && setUrl(u),
@@ -44,8 +40,9 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
-      if (e.key === 'ArrowLeft' && prev && kind !== 'pdf') onOpen(prev)
-      if (e.key === 'ArrowRight' && next && kind !== 'pdf') onOpen(next)
+      // Dans un PDF, les flèches servent à la visionneuse
+      if (e.key === 'ArrowLeft' && prev && kind !== 'pdf' && kind !== 'image') onOpen(prev)
+      if (e.key === 'ArrowRight' && next && kind !== 'pdf' && kind !== 'image') onOpen(next)
     }
     window.addEventListener('keydown', onKey)
     const overflow = document.body.style.overflow
@@ -55,9 +52,6 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
       document.body.style.overflow = overflow
     }
   }, [onClose, onOpen, prev, next, kind])
-
-  const zoomable = kind === 'pdf' || kind === 'image'
-  const step = (k: number) => setZoom((z) => Math.min(6, Math.max(0.25, Math.round((z ?? 1) * k * 100) / 100)))
 
   return createPortal(
     <div className="fixed inset-0 z-[80] flex flex-col bg-[#11161d] text-white" role="dialog" aria-modal="true" aria-label={file.name}>
@@ -71,22 +65,6 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
             {[file.folder, fmtSize(file.size), info].filter(Boolean).join('  |  ')}
           </p>
         </div>
-        {zoomable && (
-          <div className="flex items-center gap-0.5 rounded-md bg-white/8 p-0.5">
-            <IconButton label="Dézoomer" className="size-8 text-white/80 hover:bg-white/10 hover:text-white" onClick={() => step(1 / 1.25)}>
-              <Minus size={16} />
-            </IconButton>
-            <button type="button" className="num w-12 text-center text-[0.8125rem] text-white/80" onClick={() => setZoom(null)} title="Ajuster à la largeur">
-              {zoom ? `${Math.round(zoom * 100)} %` : 'Ajusté'}
-            </button>
-            <IconButton label="Zoomer" className="size-8 text-white/80 hover:bg-white/10 hover:text-white" onClick={() => step(1.25)}>
-              <Plus size={16} />
-            </IconButton>
-            <IconButton label="Ajuster à la largeur" className="hidden size-8 text-white/80 hover:bg-white/10 hover:text-white sm:inline-flex" onClick={() => setZoom(null)}>
-              <Maximize2 size={15} />
-            </IconButton>
-          </div>
-        )}
         <IconButton label="Pièce précédente" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!prev} onClick={() => prev && onOpen(prev)}>
           <ChevronLeft size={18} />
         </IconButton>
@@ -100,8 +78,7 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
       <div className="relative min-h-0 flex-1">
         {error && <Unreadable file={file} message={error} />}
         {!error && !url && <Centered><Spinner /> Ouverture…</Centered>}
-        {!error && url && kind === 'pdf' && <PdfView key={file.id} url={url} zoom={zoom} setZoom={setZoom} onInfo={setInfo} onError={setError} />}
-        {!error && url && kind === 'image' && <ImageView url={url} zoom={zoom} name={file.name} />}
+        {!error && url && (kind === 'pdf' || kind === 'image') && <DocSurface key={file.id} file={file} url={url} onInfo={setInfo} onError={setError} />}
         {!error && url && kind === 'word' && <DocxView url={url} onError={setError} />}
         {!error && url && kind === 'excel' && <XlsxView url={url} onError={setError} onInfo={setInfo} />}
         {!error && url && kind === 'text' && <TextView url={url} onError={setError} />}
@@ -129,145 +106,91 @@ function Unreadable({ file, message }: { file: FileRow; message: string }) {
   )
 }
 
-// ————————————————————————— PDF et plans —————————————————————————
+// ————————————————————————— PDF, plans et images (visionneuse PaceApp) —————————————————————————
 
-function PdfView({ url, zoom, setZoom, onInfo, onError }: { url: string; zoom: number | null; setZoom: (z: number | null) => void; onInfo: (s: string) => void; onError: (e: string) => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
-  const [base, setBase] = useState<{ w: number; h: number } | null>(null)
-  const [width, setWidth] = useState(800)
-  const [current, setCurrent] = useState(1)
+/** Au-delà, la pièce n'est pas gardée dans le cache de l'appareil (gros plans) */
+const CACHE_MAX_BYTES = 40 * 1024 * 1024
+
+/** Téléchargement avec progression : les plans lourds affichent un pourcentage */
+async function fetchWithProgress(url: string, onProgress: (ratio: number) => void): Promise<Blob> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('FILE_UNAVAILABLE')
+  const total = Number(res.headers.get('content-length')) || 0
+  if (!res.body || !total) return res.blob()
+  const reader = res.body.getReader()
+  const chunks: BlobPart[] = []
+  let got = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    got += value.byteLength
+    onProgress(got / total)
+  }
+  return new Blob(chunks, { type: res.headers.get('content-type') ?? '' })
+}
+
+function DocSurface({ file, url, onInfo, onError }: { file: FileRow; url: string; onInfo: (s: string) => void; onError: (e: string) => void }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [phase, setPhase] = useState<'loading' | 'ready'>('loading')
+  const [progress, setProgress] = useState(0)
 
   useEffect(() => {
-    // Lecture par plages : un gros plan s'affiche sans attendre le téléchargement complet
-    const task = pdfjs.getDocument({ url, rangeChunkSize: 1 << 20, disableAutoFetch: true, disableStream: false })
-    let alive = true
-    task.promise.then(
-      async (d) => {
-        if (!alive) return
-        const p1 = await d.getPage(1)
-        const vp = p1.getViewport({ scale: 1 })
-        setBase({ w: vp.width, h: vp.height })
-        setDoc(d)
-      },
-      (e) => alive && onError(/password/i.test(String(e)) ? 'Ce PDF est protégé par un mot de passe.' : 'Ce PDF ne s’ouvre pas. Téléchargez-le pour le lire.'),
-    )
+    let cancelled = false
+    let viewer: HTMLElement | null = null
+    const el = host.current
+    setPhase('loading')
+    setProgress(0)
+    void (async () => {
+      const engine = loadEmbedPdf()
+      let blob = await readCachedDoc(file.path)
+      if (!blob) {
+        blob = await fetchWithProgress(url, (r) => !cancelled && setProgress(r))
+        if (blob.size <= CACHE_MAX_BYTES) void storeCachedDoc(file.path, blob)
+      }
+      if (cancelled) return
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      const kind = viewableKind(bytes, file.name)
+      if (kind === 'other') throw new Error('UNSUPPORTED')
+      const pdf = kind === 'pdf' ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : await imageToPdf(blob, bytes)
+      const runtime = await engine
+      if (cancelled || !el) return
+      const dark = document.documentElement.classList.contains('dark')
+      viewer = runtime.initViewer({ target: el, ...embedPdfConfig(pdf as ArrayBuffer, 'fr', dark) })
+      onInfo(kind === 'image' ? 'Image' : '')
+      setPhase('ready')
+    })().catch((e) => {
+      console.warn('[visionneuse]', e)
+      if (!cancelled) onError(e instanceof Error && e.message === 'UNSUPPORTED' ? 'Ce format ne s’affiche pas dans Batimatch.' : 'La pièce ne s’ouvre pas. Téléchargez-la pour la lire.')
+    })
     return () => {
-      alive = false
-      task.destroy()
+      cancelled = true
+      viewer?.remove()
+      el?.replaceChildren()
     }
-  }, [url, onError])
-
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  const fit = base ? Math.max(0.1, (width - 32) / base.w) : 1
-  const scale = zoom ?? fit
-
-  useEffect(() => {
-    if (doc) onInfo(`Page ${current} / ${doc.numPages}`)
-  }, [doc, current, onInfo])
-
-  // Ctrl + molette (ou pincement sur pavé tactile) pour zoomer
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
-      e.preventDefault()
-      setZoom(Math.min(6, Math.max(0.25, scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1))))
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [scale, setZoom])
+  }, [file.path, file.name, url, onInfo, onError])
 
   return (
-    <div ref={box} className="absolute inset-0 overflow-auto bg-[#2a313b]">
-      {!doc && (
-        <Centered>
-          <Spinner /> Chargement du PDF…
-        </Centered>
-      )}
-      {doc && base && (
-        <div className="flex min-w-fit flex-col items-center gap-4 p-4">
-          {Array.from({ length: doc.numPages }, (_, i) => (
-            <PdfPage key={i} doc={doc} n={i + 1} scale={scale} base={base} onVisible={setCurrent} />
-          ))}
+    <div className="absolute inset-0 bg-white">
+      <div ref={host} className="absolute inset-0 [&>*]:block [&>*]:h-full [&>*]:w-full" />
+      {phase === 'loading' && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#11161d] text-white/75">
+          <span className="flex items-center gap-2">
+            <Spinner /> {progress > 0 && progress < 1 ? `Téléchargement ${Math.round(progress * 100)} %` : 'Ouverture…'}
+          </span>
+          {progress > 0 && progress < 1 && (
+            <span className="h-1 w-48 overflow-hidden rounded-full bg-white/15">
+              <span className="block h-full bg-[#f8e04e]" style={{ width: `${progress * 100}%` }} />
+            </span>
+          )}
+          {file.size > 30 * 1024 * 1024 && <span className="text-[0.8125rem] text-white/50">Plan lourd ({fmtSize(file.size)}) : l’ouverture peut prendre un moment.</span>}
         </div>
       )}
     </div>
   )
 }
 
-/** Limite de pixels d'un canevas (les grands plans A0 dépassent vite) */
-const MAX_PIXELS = 16_000_000
-
-function PdfPage({ doc, n, scale, base, onVisible }: { doc: PDFDocumentProxy; n: number; scale: number; base: { w: number; h: number }; onVisible: (n: number) => void }) {
-  const holder = useRef<HTMLDivElement>(null)
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [near, setNear] = useState(n <= 2)
-  const [size, setSize] = useState(base)
-
-  useEffect(() => {
-    const el = holder.current
-    if (!el) return
-    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: '800px 0px' })
-    const seen = new IntersectionObserver(([e]) => e.isIntersecting && onVisible(n), { threshold: 0.5 })
-    io.observe(el)
-    seen.observe(el)
-    return () => {
-      io.disconnect()
-      seen.disconnect()
-    }
-  }, [n, onVisible])
-
-  useEffect(() => {
-    if (!near || !canvas.current) return
-    let task: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null
-    let alive = true
-    doc.getPage(n).then((page) => {
-      if (!alive || !canvas.current) return
-      const vp = page.getViewport({ scale })
-      const one = page.getViewport({ scale: 1 })
-      setSize({ w: one.width, h: one.height })
-      let ratio = Math.min(window.devicePixelRatio || 1, 2)
-      if (vp.width * vp.height * ratio * ratio > MAX_PIXELS) ratio = Math.sqrt(MAX_PIXELS / (vp.width * vp.height))
-      const c = canvas.current
-      c.width = Math.floor(vp.width * ratio)
-      c.height = Math.floor(vp.height * ratio)
-      task = page.render({ canvas: c, viewport: vp, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined })
-      task.promise.catch(() => {})
-    })
-    return () => {
-      alive = false
-      task?.cancel()
-    }
-  }, [near, scale, doc, n])
-
-  return (
-    <div ref={holder} className="relative shrink-0 bg-white shadow-[0_8px_30px_rgb(0_0_0/0.45)]" style={{ width: size.w * scale, height: size.h * scale }}>
-      {near && <canvas ref={canvas} className="block size-full" />}
-      <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 translate-y-full pt-1 text-[0.6875rem] text-white/45">{n}</span>
-    </div>
-  )
-}
-
-// ————————————————————————— Images, Word, Excel, texte —————————————————————————
-
-function ImageView({ url, zoom, name }: { url: string; zoom: number | null; name: string }) {
-  return (
-    <div className="absolute inset-0 overflow-auto bg-[#2a313b]">
-      <div className={cx('flex min-h-full min-w-fit items-center justify-center p-4')}>
-        <img src={url} alt={name} className={zoom ? 'max-w-none' : 'max-h-full max-w-full object-contain'} style={zoom ? { width: `${zoom * 100}%` } : { maxHeight: 'calc(100dvh - 5rem)' }} />
-      </div>
-    </div>
-  )
-}
+// ————————————————————————— Word, Excel, texte —————————————————————————
 
 function useBuffer(url: string, onError: (e: string) => void) {
   const [buf, setBuf] = useState<ArrayBuffer | null>(null)

@@ -97,8 +97,15 @@ interface Notification {
   kind: string
   project_id: string | null
   lot_id: string | null
-  data: { project?: string; lot?: string; company?: string; contact?: string; email?: string; phone?: string; users?: string; provider?: string; message?: string; buyer?: string; due?: string; comment?: string; answer?: string; public?: boolean }
+  data: { project?: string; lot?: string; company?: string; contact?: string; email?: string; phone?: string; users?: string; provider?: string; message?: string; buyer?: string; due?: string; comment?: string; answer?: string; public?: boolean; dossier?: Dossier | null }
 }
+
+/** Pièces du dossier de consultation jointes à la DPGF */
+interface Dossier { n: number; size: number }
+const fmtSize = (b: number) => (b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1024))} Ko` : b < 1024 ** 3 ? `${Math.round(b / 1024 ** 2)} Mo` : `${(b / 1024 ** 3).toFixed(1).replace('.', ',')} Go`)
+const dossierText = (d: Dossier) => `${d.n} pièce${d.n > 1 ? 's' : ''}, ${fmtSize(d.size)}`
+const dossierP = (d: Dossier | null | undefined) =>
+  d ? p(`Le dossier de consultation (${esc(dossierText(d))}) accompagne la DPGF : ouvrez les plans et pièces écrites en ligne, ou téléchargez tout en .zip.`) : ''
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/
 /** Citation d'une question ou d'une réponse */
@@ -134,7 +141,8 @@ function compose(n: Notification): Mail | null {
       preheader: 'Vous pouvez maintenant consulter la DPGF et saisir votre offre.',
       title: 'Votre accès est accepté',
       subtitle: 'Vous pouvez consulter la DPGF et saisir votre offre.',
-      bodyHtml: facts([['Lot', lot], ['Projet', project]]) +
+      bodyHtml: facts([['Lot', lot], ['Projet', project], ['Dossier', n.data.dossier ? dossierText(n.data.dossier) : '']]) +
+        dossierP(n.data.dossier) +
         p('Votre offre reste modifiable jusqu’à la date de rendu indiquée sur le lot.'),
       cta: { label: 'Répondre au lot', url },
       reason: 'Vous recevez cet e-mail parce que vous avez demandé l’accès à ce lot sur Batimatch.',
@@ -170,7 +178,8 @@ Répondre à la DPGF : ${url}`,
       preheader: `Vous pouvez saisir votre offre${n.data.due ? ` avant le ${n.data.due}` : ''}.`,
       title: 'La DPGF est en ligne',
       subtitle: 'Le lot sur lequel vous êtes invité est ouvert aux réponses.',
-      bodyHtml: facts([['Projet', project], ['Lot', lot], ['Date de remise', n.data.due ?? ''], ['Demandé par', who]]) +
+      bodyHtml: facts([['Projet', project], ['Lot', lot], ['Date de remise', n.data.due ?? ''], ['Demandé par', who], ['Dossier', n.data.dossier ? dossierText(n.data.dossier) : '']]) +
+        dossierP(n.data.dossier) +
         p('Saisissez vos prix unitaires dans la DPGF et joignez votre notice technique avant la date de remise. Votre offre reste modifiable jusqu’à cette date.'),
       cta: { label: 'Répondre à la DPGF', url },
       reason: 'Vous recevez cet e-mail parce que vous êtes invité sur ce lot dans Batimatch.',
@@ -298,6 +307,14 @@ Deno.serve(async (req) => {
       body: JSON.stringify({ from: FROM, to: [to], reply_to: mail.replyTo ?? REPLY_TO, subject: mail.subject, html: layout(mail), text: mail.text }),
     })
 
+  /** Taille du dossier : pièces communes du projet et pièces des lots donnés */
+  const dossierOf = async (projectId: string | null, lotIds: string[]): Promise<Dossier | null> => {
+    if (!projectId) return null
+    const ids = lotIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))
+    const { data } = await sb.from('consultation_files').select('size').eq('project_id', projectId).or(ids.length ? `lot_id.is.null,lot_id.in.(${ids.join(',')})` : 'lot_id.is.null')
+    return data?.length ? { n: data.length, size: data.reduce((s, f) => s + Number(f.size), 0) } : null
+  }
+
   // Invitation d'une entreprise : le destinataire, le projet et les lots sont relus dans la base
   if (invId) {
     const { data: inv } = await sb
@@ -322,6 +339,7 @@ Deno.serve(async (req) => {
     const drafts = lots.length - online.length
     const many = lots.length > 1
     const url = `${SITE}/#/rejoindre/${pr.access_code}`
+    const invDossier = await dossierOf(inv.project_id, inv.lot_ids ?? [])
     const lotRows = lots
       .map((l) => `<tr><td style="padding:8px 0;border-top:1px solid #D3DBE3;font:700 15px/21px ${SANS};color:#1B2A3A;">${esc(l.name || 'Lot')}</td><td align="right" style="padding:8px 0 8px 12px;border-top:1px solid #D3DBE3;font:400 13px/21px ${SANS};color:#46586A;white-space:nowrap;">${l.status === 'draft' ? 'DPGF bientôt en ligne' : l.due_date ? `à remettre le ${esc(day(l.due_date))}` : 'DPGF en ligne'}</td></tr>`)
       .join('')
@@ -337,6 +355,7 @@ Deno.serve(async (req) => {
         facts([['Projet', pr.name], ['Demandé par', who]]) +
         `<div style="height:14px;line-height:14px;font-size:0;">&nbsp;</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td colspan="2" style="padding:0 0 6px;font:400 13px/20px ${SANS};color:#75838F;">${many ? 'Lots à chiffrer' : 'Lot à chiffrer'}</td></tr>${lotRows}</table>` +
         p(esc(steps)) +
+        dossierP(invDossier) +
         (online.length ? p('Vous y saisissez vos prix unitaires dans la DPGF et joignez votre notice technique, avant la date de remise.') : '') +
         (drafts ? p(`${drafts === lots.length ? 'La DPGF n’est pas encore en ligne' : 'Une partie des DPGF n’est pas encore en ligne'} : vous recevrez un e-mail dès sa publication. D’ici là, vous pouvez déjà vous connecter.`) : '') +
         p('Si vous ne souhaitez pas répondre, indiquez-le sur la page du lot : l’acheteur en sera informé.'),
@@ -426,6 +445,7 @@ Deno.serve(async (req) => {
   if (!n) return json({ sent: false })
 
   const release = () => sb.from('notifications').update({ emailed_at: null }).eq('id', id)
+  if ((n.kind === 'lot_published' || n.kind === 'access_approved') && n.lot_id) n.data = { ...n.data, dossier: await dossierOf(n.project_id, [n.lot_id]) }
   const mail = compose(n as Notification)
   const { data: u } = await sb.auth.admin.getUserById(n.user_id)
   const to = u?.user?.email

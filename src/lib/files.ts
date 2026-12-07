@@ -11,6 +11,8 @@ export interface FileRow {
   size: number
   mime: string
   created_at: string
+  /** Où le fichier est rangé : stockage Supabase, ou Cloudflare R2 pour les gros dossiers */
+  storage?: 'supabase' | 'r2'
 }
 
 export type FileKind = 'pdf' | 'word' | 'excel' | 'image' | 'text' | 'other'
@@ -46,5 +48,5 @@ export const storageName = (name: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 120) || 'fichier'
 
-/** Taille maximale d'un fichier (réglage du stockage) */
-export const MAX_FILE = 500 * 1024 * 1024
+/** Taille maximale d'un fichier : 5 Go avec R2 (le stockage Supabase refuse au-delà de sa propre limite) */
+export const MAX_FILE = 5 * 1024 * 1024 * 1024

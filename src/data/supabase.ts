@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
+import { r2Invoker, uploadToR2 } from '../lib/r2'
 import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -23,6 +24,14 @@ export function createSupabaseBackend(): Backend {
     auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
   })
   const redirectTo = () => window.location.origin + window.location.pathname
+  // Stockage R2 des pièces : actif dès que ses secrets sont posés côté serveur (réponse gardée 10 minutes)
+  const r2 = r2Invoker(sb)
+  let r2State: { ready: Promise<boolean>; at: number } | null = null
+  const r2Ready = () => {
+    if (!r2State || Date.now() - r2State.at > 600_000)
+      r2State = { at: Date.now(), ready: r2<{ r2: boolean }>({ action: 'config' }).then((c) => !!c.r2, () => false) }
+    return r2State.ready
+  }
 
   return {
     kind: 'supabase',
@@ -66,6 +75,8 @@ export function createSupabaseBackend(): Backend {
       if (error) throw error
     },
     async signOut() {
+      // Les pièces gardées sur l'appareil ne survivent pas à la déconnexion
+      await import('../lib/docCache').then((m) => m.clearDocCache()).catch(() => {})
       await sb.auth.signOut()
     },
     async resetPassword(email) {
@@ -283,6 +294,17 @@ export function createSupabaseBackend(): Backend {
       return check(await q.order('folder').order('name')) as FileRow[]
     },
     async uploadFile({ projectId, lotId, file, folder }, onProgress, signal) {
+      // Gros dossiers : Cloudflare R2 (S3) dès qu'il est configuré, sinon le stockage Supabase
+      if (await r2Ready()) {
+        const key = await uploadToR2(r2, { projectId, lotId, file }, onProgress, signal)
+        const row = { project_id: projectId, lot_id: lotId, path: key, name: file.name, folder, size: file.size, mime: file.type || '', storage: 'r2' }
+        const { data, error } = await sb.from('consultation_files').insert(row).select('*').single()
+        if (error) {
+          await r2({ action: 'discard', key }).catch(() => {})
+          throw error
+        }
+        return data as FileRow
+      }
       const { data: s } = await sb.auth.getSession()
       const token = s.session?.access_token
       if (!token) throw new Error('Session expirée : reconnectez-vous.')
@@ -318,10 +340,15 @@ export function createSupabaseBackend(): Backend {
       return data as FileRow
     },
     async deleteFile(row) {
+      if (row.storage === 'r2') {
+        await r2({ action: 'delete', id: row.id })
+        return
+      }
       check(await sb.from('consultation_files').delete().eq('id', row.id))
       await sb.storage.from('consultation-files').remove([row.path])
     },
     async fileUrl(row, download) {
+      if (row.storage === 'r2') return (await r2<{ url: string }>({ action: 'url', id: row.id, download: !!download })).url
       const { data, error } = await sb.storage.from('consultation-files').createSignedUrl(row.path, 3600, download ? { download: row.name } : undefined)
       if (error || !data) throw new Error('Fichier introuvable.')
       return data.signedUrl
