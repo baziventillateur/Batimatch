@@ -67,7 +67,7 @@ export interface LotAccessRow {
   intent_at?: string | null
 }
 
-export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published' | 'question_asked' | 'question_answered' | 'question_published'
+export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published' | 'question_asked' | 'question_answered' | 'question_published' | 'inbox_imported' | 'inbox_questions' | 'inbox_sender' | 'inbox_error'
 
 /** Question d'une entreprise sur un lot, et la réponse de l'acheteur */
 export interface QuestionRow {
@@ -106,7 +106,7 @@ export interface NotificationRow {
   lot_id: string | null
   /** Celui qui a provoqué l'alerte */
   actor_id: string | null
-  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string; answer?: string; public?: boolean }
+  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string; answer?: string; public?: boolean; item?: string; subject?: string }
   read_at: string | null
   created_at: string
 }
@@ -377,3 +377,90 @@ export const toComment = (r: CommentRow): Comment => ({
   createdAt: r.created_at,
   authorId: r.author_id,
 })
+
+// ─── Import des offres par e-mail ───────────────────────────────────────────
+/** sender : expéditeur à confirmer ; queued/reading : lecture ; to_price/pricing : prix ; questions : à compléter ; imported : offre créée */
+export type InboxStatus = 'sender' | 'queued' | 'reading' | 'to_price' | 'pricing' | 'questions' | 'imported' | 'ignored' | 'error'
+
+export interface InboxFile {
+  path: string
+  name: string
+  type: string
+  size: number
+}
+
+export interface InboxQuestion {
+  key: string
+  text: string
+  /** Simple information : ne bloque pas l'import */
+  info?: boolean
+}
+
+/** Ce que l'IA a lu dans le mail transféré */
+export interface InboxReading {
+  est_une_offre: boolean
+  document_principal: string | null
+  entreprise: { nom: string | null; siret: string | null; adresse: string | null; email: string | null; telephone: string | null }
+  contact: { prenom: string | null; nom: string | null; email: string | null; telephone: string | null; fonction: string | null }
+  projet_lu: string | null
+  lot_lu: string | null
+  lot_id: string | null
+  certitude: 'haute' | 'moyenne' | 'faible'
+  raison: string | null
+  total_ht: number | null
+  delai_semaines: number | null
+  validite: string | null
+  reserves: string | null
+  resume: string | null
+}
+
+/** Prix rapprochés du DPGF du lot */
+export interface InboxPricing {
+  lot_id: string
+  lines: number
+  priced: number
+  total: number
+  doc_total: number | null
+  total_ok: boolean | null
+  extras: unknown[]
+  delai_semaines: number | null
+  validite: string | null
+  sans_correspondance: string[]
+  commentaire: string | null
+}
+
+export interface InboxAnswers {
+  lot_id: string
+  company: string
+  first_name: string
+  last_name: string
+  email: string
+  phone: string
+}
+
+export interface InboxItemRow {
+  id: string
+  status: InboxStatus
+  error: string | null
+  from_email: string
+  from_name: string
+  subject: string
+  received_at: string
+  original: { email?: string; name?: string; subject?: string; date?: string }
+  files: InboxFile[]
+  reading: InboxReading | null
+  pricing: InboxPricing | null
+  lot_id: string | null
+  questions: InboxQuestion[]
+  answers: (InboxAnswers & { confirmed?: boolean }) | null
+  offer_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface InboxAddress {
+  address: string
+  /** Adresses autorisées à transférer, en plus de celle du compte */
+  senders: string[]
+  account: string
+}

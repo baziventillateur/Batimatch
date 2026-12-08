@@ -17,6 +17,7 @@ import TrashPage from './pages/TrashPage'
 
 // La carte charge MapLibre (environ 250 ko) : seulement à l'ouverture
 const MissionMapPage = lazy(() => import('./pages/MissionMapPage'))
+const InboxPage = lazy(() => import('./pages/InboxPage'))
 import ProjectPage from './pages/ProjectPage'
 import JoinPage from './pages/JoinPage'
 import ConsultationLayout from './pages/ConsultationLayout'
@@ -182,6 +183,14 @@ function Shell() {
             element={
               <Suspense fallback={<Loading label="Ouverture de la carte" />}>
                 <MissionMapPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/offres-recues"
+            element={
+              <Suspense fallback={<Loading />}>
+                <InboxPage />
               </Suspense>
             }
           />

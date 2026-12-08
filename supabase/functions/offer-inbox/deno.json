@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "postal-mime": "npm:postal-mime@4.2.1",
+    "email-forward-parser": "npm:email-forward-parser@1.8.5"
+  }
+}

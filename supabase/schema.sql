@@ -1998,3 +1998,106 @@ grant execute on function public.delete_lot_question(uuid) to authenticated;
 alter table public.consultation_files add column if not exists storage text not null default 'supabase';
 alter table public.consultation_files drop constraint if exists consultation_files_storage_check;
 alter table public.consultation_files add constraint consultation_files_storage_check check (storage in ('supabase', 'r2'));
+
+-- ─── Import des offres par e-mail ───────────────────────────────────────────
+-- Chaque acheteur a une adresse personnelle (offres-<jeton>@…) : il y transfère le mail d'une entreprise,
+-- la fonction « offer-inbox » lit le PDF avec l'IA, retrouve le projet et le lot, puis crée l'offre
+-- (source « manual ») ou pose ses questions dans l'appli. Écritures : uniquement par la fonction (clé de service).
+create table if not exists public.inbox_settings (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  token text not null unique check (token ~ '^[a-z0-9]{10,32}$'),
+  -- Adresses autorisées à transférer, en plus de l'e-mail du compte (en minuscules)
+  senders text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+alter table public.inbox_settings enable row level security;
+revoke all on public.inbox_settings from anon, authenticated;
+grant select on public.inbox_settings to authenticated;
+drop policy if exists inbox_settings_select on public.inbox_settings;
+create policy inbox_settings_select on public.inbox_settings for select to authenticated using (user_id = auth.uid());
+
+create table if not exists public.inbox_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  -- Identifiant Resend du mail reçu : un même webhook reçu deux fois ne crée qu'une ligne
+  resend_id text unique,
+  -- sender : expéditeur à confirmer ; queued → reading : lecture ; to_price → pricing : prix ;
+  -- questions : en attente de l'acheteur ; imported : offre créée
+  status text not null default 'queued'
+    check (status in ('sender', 'queued', 'reading', 'to_price', 'pricing', 'questions', 'imported', 'ignored', 'error')),
+  error text,
+  from_email text not null default '',
+  from_name text not null default '',
+  subject text not null default '',
+  message_id text,
+  received_at timestamptz not null default now(),
+  -- Expéditeur d'origine du mail transféré : { email, name, subject, date }
+  original jsonb not null default '{}'::jsonb,
+  body text not null default '',
+  -- Pièces jointes : [{ path, name, type, size }] dans le dossier « inbox-files »
+  files jsonb not null default '[]'::jsonb,
+  fetched_at timestamptz,
+  -- Ce que l'IA a lu (entreprise, contact, lot reconnu…) puis les prix rapprochés du DPGF
+  reading jsonb,
+  pricing jsonb,
+  lot_id uuid references public.lots (id) on delete set null,
+  questions jsonb not null default '[]'::jsonb,
+  -- Réponses de l'acheteur : { lot_id, company, first_name, last_name, email, phone, confirmed }
+  answers jsonb,
+  offer_id uuid references public.offers (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists inbox_items_user_idx on public.inbox_items (user_id, created_at desc);
+alter table public.inbox_items enable row level security;
+revoke all on public.inbox_items from anon, authenticated;
+grant select on public.inbox_items to authenticated;
+drop policy if exists inbox_items_select on public.inbox_items;
+create policy inbox_items_select on public.inbox_items for select to authenticated using (user_id = auth.uid());
+
+drop trigger if exists inbox_items_touch on public.inbox_items;
+create trigger inbox_items_touch before update on public.inbox_items
+  for each row execute function public.touch_updated_at();
+
+-- Chaque étape est lancée par la base : la fonction relit la ligne et la « prend » de façon atomique
+create or replace function public.inbox_item_run()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status in ('queued', 'to_price')
+     and (tg_op = 'INSERT' or old.status is distinct from new.status)
+     and exists (select 1 from pg_extension where extname = 'pg_net') then
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/offer-inbox',
+      body := jsonb_build_object('run', new.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+  end if;
+  return new;
+exception when others then
+  return new;
+end;
+$$;
+revoke all on function public.inbox_item_run() from public, authenticated, anon;
+
+drop trigger if exists inbox_items_run on public.inbox_items;
+create trigger inbox_items_run
+  after insert or update of status on public.inbox_items
+  for each row execute function public.inbox_item_run();
+
+-- Pièces jointes des mails reçus : dossier privé, lisible par son seul destinataire (<compte>/<mail>/<fichier>)
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('inbox-files', 'inbox-files', false, 52428800)
+on conflict (id) do nothing;
+drop policy if exists inbox_files_read on storage.objects;
+create policy inbox_files_read on storage.objects for select to authenticated
+  using (bucket_id = 'inbox-files' and (storage.foldername(name))[1] = auth.uid()::text);
+
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check
+  check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published',
+                  'question_asked', 'question_answered', 'question_published',
+                  'inbox_imported', 'inbox_questions', 'inbox_sender', 'inbox_error'));

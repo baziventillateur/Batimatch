@@ -28,6 +28,18 @@ depuis `src/lib/example.ts` : pour modifier l'exemple, changez ce fichier, lance
 - En production, réactivez-le et configurez un service d'envoi d'emails (SMTP) : le service intégré de
   Supabase n'envoie que quelques emails par heure.
 
+## 3. Import des offres par e-mail (fonction `offer-inbox`)
+
+Chaque acheteur a une adresse personnelle `offres-<jeton>@ontooznala.resend.app` (page « Offres reçues »).
+Il y transfère le mail d'une entreprise ; Resend prévient la fonction, qui relit le mail avec la clé du
+serveur, range les pièces jointes, fait lire l'offre par l'IA puis crée l'offre ou pose ses questions.
+
+- **Resend → Webhooks** : un webhook `email.received` vers `…/functions/v1/offer-inbox`.
+- **Secret `RESEND_INBOUND_KEY`** : une clé Resend **Full access** (la clé d'envoi ne peut pas lire les
+  mails reçus). Sans elle, les mails arrivent en « Échec » et se relancent une fois la clé posée.
+- `ANTHROPIC_API_KEY` : la même clé que pour l'import de DPGF.
+- Facultatif : `INBOX_DOMAIN` pour une adresse sur un domaine à vous (MX vers Resend).
+
 ## Ce que garantissent les règles (RLS)
 
 - Une entreprise ne voit un projet qu'après avoir saisi son code d'accès.

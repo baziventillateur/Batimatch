@@ -2,7 +2,7 @@
 // les règles d'accès de la base Supabase. Sert au développement et aux tests visuels.
 import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
-import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
+import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
@@ -46,6 +46,9 @@ function load(): Db {
 export function createMockBackend(): Backend {
   let db = load()
   let memFiles: { row: FileRow; url: string }[] = []
+  /** Démonstration : mails reçus et adresses autorisées, gardés le temps de la session */
+  let inbox: InboxItemRow[] | null = null
+  let inboxSenders: string[] = []
   /** Démonstration : questions gardées le temps de la session */
   let questions: (QuestionRow & { lot_id: string; company_id: string })[] = []
   const listeners = new Set<(id: string | null) => void>()
@@ -760,6 +763,96 @@ export function createMockBackend(): Backend {
       db.reviews = db.reviews.filter((r) => r.offer_id !== id)
       db.comments = db.comments.filter((c) => c.offer_id !== id)
       save()
+    },
+    // Import des offres par e-mail : deux mails d'exemple, rattachés au premier lot de l'acheteur
+    async inboxAddress() {
+      const meId = me()
+      const p = db.profiles.find((x) => x.id === meId)
+      return delay({ address: 'offres-demo7k2q9x@ontooznala.resend.app', senders: [...inboxSenders], account: p?.email ?? '' })
+    },
+    async setInboxSender(change) {
+      if (change.add && !inboxSenders.includes(change.add.toLowerCase())) inboxSenders = [...inboxSenders, change.add.toLowerCase()]
+      if (change.remove) inboxSenders = inboxSenders.filter((x) => x !== change.remove)
+      return delay([...inboxSenders])
+    },
+    async listInbox() {
+      const meId = me()
+      if (!inbox) {
+        const lots = db.lots.filter((l) => isOwner(l.project_id) && !l.deleted_at && (l.items as { kind: string }[]).some((x) => x.kind === 'line'))
+        const lot = lots[0]
+        const lines = lot ? (lot.items as { kind: string; scope?: string }[]).filter((x) => x.kind === 'line' && x.scope !== 'option').length : 0
+        const t = (min: number) => new Date(Date.now() - min * 60000).toISOString()
+        const profile = db.profiles.find((x) => x.id === meId)
+        inbox = [
+          {
+            id: uid(), status: 'questions', error: null, from_email: profile?.email ?? 'vous@exemple.fr', from_name: 'Vous', subject: 'TR: Offre lot ' + (lot?.name ?? 'Gros œuvre'),
+            received_at: t(12), original: { email: 'j.martin@martin-btp.fr', name: 'Julien Martin' },
+            files: [{ path: 'demo/offre.pdf', name: 'Devis Martin BTP 2026-118.pdf', type: 'application/pdf', size: 412_000 }],
+            reading: {
+              est_une_offre: true, document_principal: 'Devis Martin BTP 2026-118.pdf',
+              entreprise: { nom: 'Martin BTP', siret: null, adresse: '12 rue des Artisans, 95100 Argenteuil', email: 'contact@martin-btp.fr', telephone: null },
+              contact: { prenom: 'Julien', nom: 'Martin', email: 'j.martin@martin-btp.fr', telephone: null, fonction: 'Chargé d’affaires' },
+              projet_lu: null, lot_lu: lot?.name ?? null, lot_id: lot?.id ?? null, certitude: lot ? 'moyenne' : 'faible',
+              raison: 'Le devis reprend la numérotation du DPGF de ce lot.', total_ht: null, delai_semaines: 6, validite: null, reserves: 'Hors raccordements concessionnaires.', resume: 'Offre de Martin BTP, transférée pour comparaison.',
+            },
+            pricing: lot ? { lot_id: lot.id, lines, priced: Math.max(0, lines - 1), total: 48_250, doc_total: null, total_ok: null, extras: [], delai_semaines: 6, validite: null, sans_correspondance: [], commentaire: null } : null,
+            lot_id: lot?.id ?? null,
+            questions: [
+              ...(lot ? [{ key: 'lot', text: `C’est bien pour le lot « ${lot.name} » ?` }] : [{ key: 'lot', text: 'À quel projet et à quel lot correspond cette offre ?' }]),
+              { key: 'contact_phone', text: 'Il manque le numéro de téléphone du contact.' },
+            ],
+            answers: null, offer_id: null, created_at: t(12), updated_at: t(11),
+          },
+          {
+            id: uid(), status: 'sender', error: null, from_email: 'samy.k@entreprise-generale.fr', from_name: 'Samy K', subject: 'TR: Devis menuiseries extérieures',
+            received_at: t(90), original: {}, files: [], reading: null, pricing: null, lot_id: null, questions: [], answers: null, offer_id: null, created_at: t(90), updated_at: t(90),
+          },
+        ]
+      }
+      return delay(clone(inbox))
+    },
+    async inboxAction(id, action) {
+      if (!inbox) return
+      const it = inbox.find((x) => x.id === id)
+      if (!it) throw new Error('inbox_missing')
+      if (action === 'delete') inbox = inbox.filter((x) => x.id !== id)
+      else if (action === 'ignore') it.status = 'ignored'
+      else {
+        if (action === 'approve') inboxSenders = [...inboxSenders, it.from_email]
+        it.status = 'questions'
+        it.questions = [{ key: 'lot', text: 'En démonstration, ce mail n’est pas lu : choisissez un lot pour voir l’import.' }]
+      }
+      it.updated_at = now()
+      await delay(null)
+    },
+    async importInboxItem(id, answers) {
+      const it = inbox?.find((x) => x.id === id)
+      if (!it) throw new Error('inbox_missing')
+      const lot = db.lots.find((l) => l.id === answers.lot_id)
+      if (!lot || !isOwner(lot.project_id)) throw new Error('inbox_lot_missing')
+      guard(lot.project_id)
+      // Prix de démonstration : autour du budget du lot quand il existe, sinon tirés au hasard
+      const budget = db.privates.find((x) => x.lot_id === lot.id)?.budget_prices ?? {}
+      const prices: OfferRow['prices'] = {}
+      for (const x of lot.items as { id: string; kind: string }[]) {
+        if (x.kind !== 'line') continue
+        const b = budget[x.id]
+        prices[x.id] = Math.round((b ? b * (0.9 + Math.random() * 0.25) : 20 + Math.random() * 400) * 100) / 100
+      }
+      const same = db.offers.filter((o) => o.lot_id === lot.id && o.company_name.trim().toLowerCase() === answers.company.trim().toLowerCase())
+      const offer: OfferRow = {
+        id: uid(), lot_id: lot.id, company_id: null, source: 'manual', status: 'submitted', version: same.length ? Math.max(...same.map((o) => o.version)) + 1 : 1,
+        company_name: answers.company || 'Entreprise', contact_first_name: answers.first_name, contact_last_name: answers.last_name, contact_email: answers.email, contact_phone: answers.phone,
+        logo_url: null, received_at: now().slice(0, 10), prices, discount_pct: 0, extras: [], duration_weeks: it.reading?.delai_semaines ?? null, valid_until: null,
+        reserves: it.reading?.reserves ?? '', message: `Offre reçue par e-mail (« ${it.subject} ») et importée par Batimatch.`, submitted_at: now(),
+      }
+      db.offers.push(offer)
+      save()
+      Object.assign(it, { status: 'imported', offer_id: offer.id, lot_id: lot.id, answers: { ...answers, confirmed: true }, questions: [], updated_at: now() })
+      return delay({ status: 'imported' as const, offer_id: offer.id, project_id: lot.project_id, lot_id: lot.id })
+    },
+    async inboxFileUrl() {
+      throw new Error('En démonstration, les pièces jointes des mails ne sont pas conservées.')
     },
     async upsertReview(row) {
       if (!isOwner(lotProject(row.lot_id))) deny()

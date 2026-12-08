@@ -1,4 +1,4 @@
-import type { InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
+import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
 
@@ -200,6 +200,17 @@ export interface Backend {
   removeOfferFile(path: string): Promise<void>
   /** Lien temporaire pour ouvrir un fichier d'offre */
   offerFileUrl(path: string): Promise<string>
+  // Import des offres par e-mail
+  /** Adresse personnelle d'import (créée à la première demande) et adresses autorisées à y transférer */
+  inboxAddress(): Promise<InboxAddress>
+  setInboxSender(change: { add?: string; remove?: string }): Promise<string[]>
+  /** Mails reçus, les plus récents d'abord */
+  listInbox(): Promise<InboxItemRow[]>
+  /** approve : autoriser l'expéditeur et lire le mail ; retry : relancer ; ignore ; delete : supprimer avec ses pièces jointes */
+  inboxAction(id: string, action: 'approve' | 'retry' | 'ignore' | 'delete'): Promise<void>
+  /** Réponses de l'acheteur : crée l'offre, ou relance la lecture des prix si le lot a changé */
+  importInboxItem(id: string, answers: InboxAnswers): Promise<{ status: 'imported' | 'to_price'; offer_id?: string; project_id?: string; lot_id?: string }>
+  inboxFileUrl(path: string, download?: string): Promise<string>
   // Évaluation interne
   upsertReview(row: ReviewRow): Promise<void>
   addComment(row: Omit<CommentRow, 'id' | 'created_at' | 'author_id'>): Promise<CommentRow>
@@ -225,6 +236,14 @@ export function errorMessage(e: unknown): string {
   if (/ai_busy/.test(raw)) return 'Le service d’IA est très sollicité : réessayez dans une minute.'
   if (/ai_forbidden|ai_auth/.test(raw)) return 'Action réservée à l’acheteur du projet.'
   if (/ai_failed|ai_request/.test(raw)) return 'L’import par IA a échoué. Réessayez, ou collez le DPGF depuis Excel.'
+  if (/inbox_auth/.test(raw)) return 'Reconnectez-vous pour continuer.'
+  if (/inbox_email/.test(raw)) return 'Cette adresse e-mail ne semble pas valide.'
+  if (/inbox_no_lot/.test(raw)) return 'Choisissez le projet et le lot de cette offre.'
+  if (/inbox_lot_missing/.test(raw)) return 'Ce lot n’existe plus ou n’est pas à vous.'
+  if (/inbox_not_priced/.test(raw)) return 'Les prix de ce lot ne sont pas encore lus : réessayez dans un instant.'
+  if (/inbox_state/.test(raw)) return 'Ce mail a changé d’état entre-temps : la liste a été mise à jour.'
+  if (/inbox_missing/.test(raw)) return 'Ce mail n’existe plus.'
+  if (/inbox_failed|inbox_request/.test(raw)) return 'L’opération a échoué. Réessayez dans un instant.'
   if (/invite_email/.test(raw)) return 'Cette adresse e-mail n’est pas valide.'
   if (/invite_no_lot/.test(raw)) return 'Choisissez au moins un lot.'
   if (/invite_self/.test(raw)) return 'C’est votre propre adresse : invitez celle de l’entreprise.'

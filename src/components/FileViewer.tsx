@@ -14,7 +14,20 @@ import { Button, IconButton, Spinner, cx } from './ui'
  * recherche dans le texte et vignettes. Word .docx (docx-preview), Excel .xlsx (ExcelJS) et texte
  * gardent leur lecteur. Les autres formats se téléchargent.
  */
-export default function FileViewer({ file, files, onClose, onOpen }: { file: FileRow; files: FileRow[]; onClose: () => void; onOpen: (f: FileRow) => void }) {
+export default function FileViewer({
+  file,
+  files,
+  onClose,
+  onOpen,
+  getUrl = (f) => api.fileUrl(f),
+}: {
+  file: FileRow
+  files: FileRow[]
+  onClose: () => void
+  onOpen: (f: FileRow) => void
+  /** Lien de lecture : pièces du dossier par défaut, autre stockage sinon (pièces jointes des mails reçus) */
+  getUrl?: (f: FileRow) => Promise<string>
+}) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState('')
@@ -28,13 +41,14 @@ export default function FileViewer({ file, files, onClose, onOpen }: { file: Fil
     setUrl(null)
     setError(null)
     setInfo('')
-    api.fileUrl(file).then(
+    getUrl(file).then(
       (u) => alive && setUrl(u),
       (e) => alive && setError(errorMessage(e)),
     )
     return () => {
       alive = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- le lien ne dépend que du fichier ouvert
   }, [file])
 
   useEffect(() => {

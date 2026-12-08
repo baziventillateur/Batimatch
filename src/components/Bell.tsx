@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, Megaphone, MessageCircleQuestionMark, MessageCircleReply, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
+import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, MailCheck, MailQuestionMark, MailWarning, MailX, Megaphone, MessageCircleQuestionMark, MessageCircleReply, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import type { NotificationRow } from '../data/rows'
 import { Button, IconButton, cx } from './ui'
@@ -98,13 +98,15 @@ export function Bell() {
 
   const go = (n: NotificationRow) => {
     const sso = n.kind === 'sso_requested'
-    if (!n.project_id && !sso) return
+    const mail = n.kind.startsWith('inbox_')
+    if (!n.project_id && !sso && !mail) return
     setOpen(false)
     if (!n.read_at && !actionable(n)) {
       setItems((xs) => xs.map((x) => (x.id === n.id ? { ...x, read_at: new Date().toISOString() } : x)))
       api.markNotificationsRead([n.id]).catch(() => {})
     }
     if (sso) return nav('/admin')
+    if (mail) return nav(`/offres-recues${n.data.item ? `?i=${n.data.item}` : ''}`)
     if (n.kind === 'question_asked' && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}/questions`)
     if ((n.kind === 'question_answered' || n.kind === 'question_published') && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}#questions`)
     nav((n.kind === 'access_approved' || n.kind === 'offer_reminder' || n.kind === 'lot_published') && n.lot_id ? `/p/${n.project_id}/l/${n.lot_id}` : `/p/${n.project_id}`)
@@ -164,6 +166,10 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
     question_asked: { icon: <MessageCircleQuestionMark size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> pose une question sur le lot <strong className="font-semibold">{lot}</strong></> },
     question_answered: { icon: <MessageCircleReply size={16} />, tone: 'bg-good-soft text-good', text: <><strong className="font-semibold">{d.buyer || 'L’acheteur'}</strong> a répondu à votre question sur le lot <strong className="font-semibold">{lot}</strong></> },
     question_published: { icon: <Megaphone size={16} />, tone: 'bg-plan-soft text-plan', text: <>Nouvelle réponse publiée pour toutes les entreprises du lot <strong className="font-semibold">{lot}</strong></> },
+    inbox_imported: { icon: <MailCheck size={16} />, tone: 'bg-good-soft text-good', text: <>Offre de <strong className="font-semibold">{company}</strong> importée dans le lot <strong className="font-semibold">{lot}</strong></> },
+    inbox_questions: { icon: <MailQuestionMark size={16} />, tone: 'bg-warn-soft text-warn', text: <>Offre reçue par e-mail{d.company ? <> de <strong className="font-semibold">{d.company}</strong></> : null} : quelques questions avant de la classer</> },
+    inbox_sender: { icon: <MailWarning size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{d.email || 'Une adresse inconnue'}</strong> a écrit à votre adresse d’import : à autoriser ou ignorer</> },
+    inbox_error: { icon: <MailX size={16} />, tone: 'bg-bad-soft text-bad', text: <>Le mail « {d.subject || 'sans objet'} » n’a pas pu être lu</> },
   }[n.kind]
   return (
     <li className={cx('border-b border-line-2 last:border-b-0', !n.read_at && 'bg-plan-soft/50')}>
@@ -171,7 +177,7 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
         <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-full', view.tone)}>{view.icon}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[0.875rem] leading-snug">{view.text}</span>
-          {(n.kind === 'lot_declined' || n.kind.startsWith('question_')) && d.comment && <span className="mt-0.5 line-clamp-2 block text-[0.8125rem] leading-snug text-ink-2 italic">« {d.comment} »</span>}
+          {(n.kind === 'lot_declined' || n.kind.startsWith('question_') || n.kind === 'inbox_questions' || n.kind === 'inbox_error') && d.comment && <span className="mt-0.5 line-clamp-2 block text-[0.8125rem] leading-snug text-ink-2 italic">« {d.comment} »</span>}
           <span className="mt-0.5 block text-[0.75rem] text-ink-3">
             {[d.project, (n.kind === 'access_requested' || n.kind === 'sso_requested') && d.contact, ago(n.created_at)].filter(Boolean).join(', ')}
           </span>

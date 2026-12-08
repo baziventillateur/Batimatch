@@ -459,4 +459,25 @@ assert.equal((await as(C2, `select * from public.list_lot_questions($1)`, [qlot]
 await fails(C1, `select public.delete_lot_question('${qid}')`, 'supprimer une question déjà répondue')
 console.log('✓ questions-réponses : privées, réponse par l’acheteur seul, publication anonyme')
 
+
+// Import des offres par e-mail : réglages et mails reçus lisibles par leur seul destinataire, aucune écriture côté appli
+await db.exec(`insert into public.inbox_settings (user_id, token, senders) values ('${B}', 'abcdefgh12', '{"pro@test.fr"}')`)
+await db.exec(`insert into public.inbox_items (user_id, resend_id, status, subject) values ('${B}', 're_1', 'questions', 'TR: Offre VRD')`)
+assert.equal((await as(B, `select token from public.inbox_settings`)).rows[0].token, 'abcdefgh12')
+assert.equal((await as(C1, `select * from public.inbox_settings`)).rows.length, 0)
+assert.equal((await as(B, `select subject from public.inbox_items`)).rows.length, 1)
+assert.equal((await as(C1, `select * from public.inbox_items`)).rows.length, 0)
+await fails(B, `insert into public.inbox_items (user_id, subject) values ('${B}', 'faux')`, 'mail reçu inventé par le client')
+await fails(B, `update public.inbox_settings set senders = '{"pirate@x.fr"}'`, 'adresse autorisée ajoutée sans la fonction')
+const inboxUpd = await as(B, `update public.inbox_items set status = 'imported' returning id`).catch(() => ({ rows: [] }))
+assert.equal(inboxUpd.rows.length, 0)
+let dupe = false
+try { await db.exec(`insert into public.inbox_items (user_id, resend_id) values ('${B}', 're_1')`) } catch { dupe = true }
+assert.ok(dupe, 'un même mail Resend ne crée qu’une ligne')
+await db.exec(`insert into storage.objects (bucket_id, name) values ('inbox-files', '${B}/x/offre.pdf'), ('inbox-files', '${C1}/y/offre.pdf')`)
+assert.equal((await as(B, `select name from storage.objects where bucket_id = 'inbox-files'`)).rows.length, 1)
+assert.equal((await as(C1, `select name from storage.objects where bucket_id = 'inbox-files'`)).rows.length, 1)
+await db.exec(`insert into public.notifications (user_id, kind, data) values ('${B}', 'inbox_questions', '{"subject":"TR: Offre VRD"}')`)
+console.log('✓ import par e-mail : adresse et mails reçus privés, écritures réservées à la fonction')
+
 console.log('\nTous les tests de sécurité passent.')

@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
-import type { InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
+import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
 let claimedFor: string | null = null
@@ -13,6 +13,9 @@ const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?
 const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) ?? 'sb_publishable_JgAIiSsQzux9khoze9Pi1A_tHxfrPMY'
 
 const OFFER_LITE = 'id, lot_id, company_id, source, status, company_name, logo_url, submitted_at, updated_at, version, prices, quantities, discount_pct, discount_amount'
+
+// Mails reçus : sans le texte du mail (lu par l'IA seulement)
+const INBOX_COLS = 'id, status, error, from_email, from_name, subject, received_at, original, files, reading, pricing, lot_id, questions, answers, offer_id, created_at, updated_at'
 
 function check<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message)
@@ -31,6 +34,16 @@ export function createSupabaseBackend(): Backend {
     if (!r2State || Date.now() - r2State.at > 600_000)
       r2State = { at: Date.now(), ready: r2<{ r2: boolean }>({ action: 'config' }).then((c) => !!c.r2, () => false) }
     return r2State.ready
+  }
+  // Import des offres par e-mail : actions passées à la fonction « offer-inbox » ; le code d'erreur est dans le corps
+  const inbox = async (body: Record<string, unknown>) => {
+    const { data, error } = await sb.functions.invoke('offer-inbox', { body })
+    if (error) {
+      const ctx = (error as { context?: Response }).context
+      const code = ctx && typeof ctx.json === 'function' ? await ctx.json().then((j: { error?: string }) => j?.error, () => null) : null
+      throw new Error(code || 'inbox_failed')
+    }
+    return data as unknown
   }
 
   return {
@@ -459,6 +472,28 @@ export function createSupabaseBackend(): Backend {
     async removeOfferFile(path) {
       const { error } = await sb.storage.from('offer-files').remove([path])
       if (error) throw error
+    },
+    async inboxAddress() {
+      return (await inbox({ action: 'address' })) as InboxAddress
+    },
+    async setInboxSender(change) {
+      return ((await inbox({ action: 'senders', ...change })) as { senders: string[] }).senders
+    },
+    async listInbox() {
+      const { data, error } = await sb.from('inbox_items').select(INBOX_COLS).order('created_at', { ascending: false }).limit(100)
+      if (error) throw error
+      return (data ?? []) as unknown as InboxItemRow[]
+    },
+    async inboxAction(id, action) {
+      await inbox({ action, id })
+    },
+    async importInboxItem(id, answers) {
+      return (await inbox({ action: 'import', id, answers })) as { status: 'imported' | 'to_price'; offer_id?: string; project_id?: string; lot_id?: string }
+    },
+    async inboxFileUrl(path, download) {
+      const { data, error } = await sb.storage.from('inbox-files').createSignedUrl(path, 3600, download ? { download } : undefined)
+      if (error) throw error
+      return data.signedUrl
     },
     async offerFileUrl(path) {
       const { data, error } = await sb.storage.from('offer-files').createSignedUrl(path, 300)

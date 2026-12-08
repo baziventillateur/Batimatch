@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, KeyRound, Lock, Map as MapIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowRight, Inbox, KeyRound, Lock, Map as MapIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { pendingCode, useAuth } from '../data/auth'
 import type { ProjectListItem } from '../data/backend'
@@ -47,6 +47,11 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
   const nav = useNavigate()
   const [creating, setCreating] = useState(false)
   const [seeding, setSeeding] = useState(false)
+  // Mails d'offres qui attendent une réponse (questions, expéditeur à confirmer, échec)
+  const [todo, setTodo] = useState(0)
+  useEffect(() => {
+    api.listInbox().then((xs) => setTodo(xs.filter((x) => x.status === 'questions' || x.status === 'sender' || x.status === 'error').length), () => {})
+  }, [])
 
   const demo = async () => {
     setSeeding(true)
@@ -72,6 +77,10 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
               Projet exemple
             </Button>
           )}
+          <Button variant="ghost" icon={<Inbox size={16} />} onClick={() => nav('/offres-recues')} aria-label={todo ? `Offres reçues par e-mail, ${todo} à traiter` : 'Offres reçues par e-mail'}>
+            Offres reçues
+            {todo > 0 && <span className="num grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-warn px-1 text-[0.6875rem] leading-none font-bold text-white">{todo}</span>}
+          </Button>
           <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => nav('/corbeille')}>
             Corbeille
           </Button>
