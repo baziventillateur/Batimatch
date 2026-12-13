@@ -82,6 +82,9 @@ export interface AdminAudience {
   days: { day: string; n: number }[]
 }
 
+/** Résultat de l'import d'un DPGF par l'IA */
+export type DpgfImportResult = { rows: string[][]; truncated: boolean; doc_total?: number | null; left: number }
+
 export interface Backend {
   readonly kind: 'supabase' | 'mock'
   // Authentification
@@ -154,8 +157,11 @@ export interface Backend {
   undeclineLot(lotId: string): Promise<void>
   /** Acheteur : relance par e-mail une entreprise acceptée qui n'a pas encore répondu. « example » : projet exemple, rien n'est envoyé. */
   remindCompany(lotId: string, userId: string): Promise<'sent' | 'example'>
-  /** Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité]. */
-  importDpgfFile(lotId: string, file: File): Promise<{ rows: string[][]; truncated: boolean; left: number }>
+  /**
+   * Acheteur (bêta) : fait lire un DPGF PDF ou Excel par l'IA. Renvoie les lignes [N°, désignation, unité, quantité, PU budget],
+   * si la lecture est incomplète (truncated) et le total général HT écrit sur le document (doc_total), s'il y en a un.
+   */
+  importDpgfFile(lotId: string, file: File): Promise<DpgfImportResult>
   /** Questions-réponses d'un lot (l'acheteur voit tout ; l'entreprise ses questions et les échanges publiés) */
   listQuestions(lotId: string): Promise<QuestionRow[]>
   askQuestion(lotId: string, question: string): Promise<void>

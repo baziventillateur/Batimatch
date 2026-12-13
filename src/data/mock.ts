@@ -595,6 +595,7 @@ export function createMockBackend(): Backend {
           ['2.3', 'Remblai en GNT 0/31,5 compacté', 'm3', '640'],
         ],
         truncated: false,
+        doc_total: null,
         left: 14,
       }
     },

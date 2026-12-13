@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { AdminAudience, Backend, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
+import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
@@ -389,7 +389,7 @@ export function createSupabaseBackend(): Backend {
         const code = ctx && typeof ctx.json === 'function' ? await ctx.json().then((j: { error?: string }) => j?.error, () => null) : null
         throw new Error(code || 'ai_failed')
       }
-      return out as { rows: string[][]; truncated: boolean; left: number }
+      return out as DpgfImportResult
     },
     async startCheckout(priceId) {
       const { data: out, error } = await sb.functions.invoke('stripe-checkout', { body: { price_id: priceId } })

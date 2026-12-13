@@ -114,6 +114,70 @@ export function guessDpgfColumns(rows: string[][]): ColumnRole[] {
   return roles
 }
 
+/** PSE / option : numéro ou désignation qui commence par « PSE », « Option »… */
+const isOptionRow = (ref: string, label: string) => /^(pse|option|opt\.?)\b/i.test(ref) || /^(pse|option)\b/i.test(label)
+
+/** Point à vérifier avant d'importer un DPGF extrait par l'IA */
+export type ImportCheck =
+  | { key: 'truncated' }
+  | { key: 'total'; docTotal: number; sum: number }
+  | { key: 'lostPrice' | 'unit' | 'noUnit' | 'noQty'; refs: string[] }
+
+/**
+ * Contrôle d'un DPGF extrait par l'IA, avant import (même lecture des colonnes que rowsToItems) :
+ * document lu en entier, unités connues, quantités présentes, prix qui ne seraient pas importés,
+ * et somme quantité × PU budget comparée au total écrit sur le document.
+ */
+export function auditDpgfImport(
+  rows: string[][],
+  roles: ColumnRole[],
+  opts: { chaptersFromEmpty?: boolean; truncated?: boolean; docTotal?: number | null } = {},
+): ImportCheck[] {
+  const chaptersFromEmpty = opts.chaptersFromEmpty ?? true
+  const col = (r: string[], role: ColumnRole) => {
+    const i = roles.indexOf(role)
+    return i >= 0 ? (r[i] ?? '').trim() : ''
+  }
+  const lists = { lostPrice: [] as string[], unit: [] as string[], noUnit: [] as string[], noQty: [] as string[] }
+  let base = 0
+  let all = 0
+  let priced = 0
+  for (const r of rows) {
+    const label = col(r, 'label')
+    const ref = col(r, 'ref')
+    if (!label && !ref) continue
+    const rawUnit = col(r, 'unit')
+    const unit = normalizeUnit(rawUnit)
+    const qty = parseNumber(col(r, 'qty'))
+    const pu = parseNumber(col(r, 'pu'))
+    const name = ref || (label.length > 24 ? `${label.slice(0, 23)}…` : label)
+    if (chaptersFromEmpty && !unit && qty == null) {
+      // Lue comme un chapitre : son prix ne serait pas importé
+      if (pu != null) lists.lostPrice.push(name)
+      continue
+    }
+    if (unit && !(UNITS as readonly string[]).includes(unit)) lists.unit.push(`${name} (${rawUnit})`)
+    if (!unit && qty != null) lists.noUnit.push(name)
+    if (unit && qty == null) lists.noQty.push(name)
+    if (pu != null && qty != null) {
+      priced++
+      all += pu * qty
+      if (!isOptionRow(ref, label)) base += pu * qty
+    }
+  }
+  const out: ImportCheck[] = []
+  if (opts.truncated) out.push({ key: 'truncated' })
+  const doc = opts.docTotal
+  if (doc != null && doc > 0) {
+    const close = (a: number) => Math.abs(a - doc) <= Math.max(1, doc * 0.005)
+    // Le total écrit couvre l'offre de base, parfois les PSE aussi
+    if (!priced) out.push({ key: 'total', docTotal: doc, sum: 0 })
+    else if (!close(base) && !close(all)) out.push({ key: 'total', docTotal: doc, sum: Math.round(base * 100) / 100 })
+  }
+  for (const key of ['lostPrice', 'unit', 'noUnit', 'noQty'] as const) if (lists[key].length) out.push({ key, refs: lists[key] })
+  return out
+}
+
 /** Construit des lignes de DPGF depuis un collage. Une ligne sans unité ni quantité devient un chapitre. */
 export function rowsToItems(
   rows: string[][],
@@ -145,7 +209,7 @@ export function rowsToItems(
       ...(!isChapter && col(r, 'desc') ? { description: col(r, 'desc') } : {}),
       unit: isChapter ? '' : unit,
       qty: isChapter ? null : qty,
-      scope: /^(pse|option|opt\.?)\b/i.test(ref) || /^(pse|option)\b/i.test(label) ? 'option' : 'base',
+      scope: isOptionRow(ref, label) ? 'option' : 'base',
       ...(isChapter && levelFromRef(ref) > 1 ? { level: levelFromRef(ref) } : {}),
     })
   }

@@ -1,6 +1,8 @@
 // Import d'un DPGF par IA (bêta) : l'acheteur dépose un PDF ou un Excel, la fonction le fait lire
-// par Claude et renvoie les lignes (N°, désignation, unité, quantité) sous forme de tableau (N°, désignation, unité, quantité, PU budget).
-// Rien n'est écrit dans le lot : l'acheteur relit le résultat dans l'appli avant de l'importer.
+// par Claude et renvoie les lignes sous forme de tableau (N°, désignation, unité, quantité, PU budget),
+// si la lecture est allée jusqu'au bout (ligne FIN) et le total général écrit sur le document.
+// Rien n'est écrit dans le lot : l'appli contrôle le résultat (unités, quantités, total) et l'acheteur
+// le relit avant de l'importer.
 // La clé Anthropic reste côté serveur (secret ANTHROPIC_API_KEY) ; 15 imports par compte et par 24 h.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import * as XLSX from 'npm:xlsx@0.18.5'
@@ -33,7 +35,17 @@ Règles :
 - Désignation sur une seule ligne, sans tabulation ; si elle court sur plusieurs lignes dans le document, réunis-les.
 - Ignore les montants de ligne, les totaux, les sous-totaux, la TVA, les en-têtes et pieds de page, les cartouches et les signatures.
 - Si le document contient plusieurs lots ou plusieurs feuilles, extrais-les tous à la suite, chaque lot commençant par une ligne de chapitre à son nom.
+- Termine toujours par une dernière ligne : FIN<TAB>Total, où Total est le total général HT écrit dans le document (ou le total HT du lot s'il n'y a qu'un lot), sans symbole ni espace de milliers, avec une virgule décimale. Ne le calcule jamais toi-même : si le document n'écrit pas un total général unique, écris seulement FIN.
 - Si le document n'est pas un DPGF ou un bordereau de prix (aucune liste d'ouvrages), réponds exactement : AUCUN_DPGF`
+
+/** Montant écrit à la française (« 125 430,50 », « 1.250,00 € ») → nombre, ou null */
+function amount(raw: string | undefined): number | null {
+  let s = (raw ?? '').replace(/[\s\u00a0\u202f€]/g, '').replace(/HT$/i, '')
+  if (!s) return null
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+  const n = Number(s)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -129,13 +141,20 @@ Deno.serve(async (req) => {
   if (log?.id) await sb.from('ai_imports').update({ input_tokens: out.usage?.input_tokens ?? null, output_tokens: out.usage?.output_tokens ?? null }).eq('id', log.id)
   if (!text || /^AUCUN_DPGF/.test(text)) return json({ error: 'ai_no_dpgf' }, 422)
 
-  const rows = text
+  const lines = text
     .replace(/^```[a-z]*\n?|```$/g, '')
     .split('\n')
     .map((l) => l.replace(/\r/g, '').split('\t').map((c) => c.trim()))
+  // La ligne FIN prouve que le document a été lu jusqu'au bout ; elle porte le total général écrit, s'il existe
+  const end = lines.findIndex((r) => /^FIN$/i.test(r[0] ?? '') && !(r[1] ?? '').match(/[a-z]{3,}/i))
+  const docTotal = end >= 0 ? amount(lines[end][1]) : null
+  const rows = (end >= 0 ? lines.slice(0, end) : lines)
     .filter((r) => r.length >= 2 && (r[0] || r[1]))
     .map((r) => [r[0] ?? '', r[1] ?? '', r[2] ?? '', r[3] ?? '', r[4] ?? ''])
   if (!rows.length) return json({ error: 'ai_no_dpgf' }, 422)
   if (log?.id) await sb.from('ai_imports').update({ lines: rows.length }).eq('id', log.id)
-  return json({ rows, truncated: out.stop_reason === 'max_tokens', left: Math.max(0, DAILY - (count ?? 0) - 1) })
+  // Lecture incomplète : réponse coupée par la limite de longueur, ou pas de ligne FIN
+  const truncated = out.stop_reason === 'max_tokens' || end < 0
+  if (truncated) console.warn('dpgf-import incomplet', out.stop_reason, rows.length)
+  return json({ rows, truncated, doc_total: docTotal, left: Math.max(0, DAILY - (count ?? 0) - 1) })
 })

@@ -16,7 +16,7 @@ import { api, errorMessage } from '../data'
 import { useC } from './ConsultationLayout'
 import { newItem, useStore } from '../store'
 import { linesOf } from '../lib/calc'
-import { UNITS, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole } from '../lib/parse'
+import { UNITS, auditDpgfImport, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole, type ImportCheck } from '../lib/parse'
 import { exportBlankDpgf } from '../lib/io'
 import { ProPaywall } from '../components/ProPaywall'
 import { fmtEur } from '../lib/format'
@@ -45,16 +45,19 @@ export default function DpgfTab() {
   const [pasting, setPasting] = useState(false)
   // Lignes extraites d'un fichier par l'IA, à relire dans le dialogue de collage
   const [aiText, setAiText] = useState<string | null>(null)
+  // Ce que le serveur sait de la lecture : complète ou non, total général écrit sur le document
+  const [aiMeta, setAiMeta] = useState<AiMeta | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
-  const closePaste = () => (setPasting(false), setAiText(null))
+  const closePaste = () => (setPasting(false), setAiText(null), setAiMeta(null))
   const aiDialog = (
     <AiImportDialog
       open={aiOpen}
       lotId={c.id}
       onClose={() => setAiOpen(false)}
-      onRows={(text) => {
+      onRows={(text, meta) => {
         setAiOpen(false)
         setAiText(text)
+        setAiMeta(meta)
         setPasting(true)
       }}
     />
@@ -156,7 +159,7 @@ export default function DpgfTab() {
           Copiez les colonnes N°, désignation, unité et quantité de votre DPGF Excel, puis collez-les : Batimatch reconnaît les
           colonnes et crée les chapitres. Ou déposez le fichier (PDF ou Excel) : l’IA en extrait les lignes, vous les relisez avant d’importer.
         </EmptyState>
-        <PasteDpgfDialog open={pasting} onClose={closePaste} initialText={aiText} hasItems={false} onImport={(items, _replace, prices) => importItems(c.id, items, true, prices)} />
+        <PasteDpgfDialog open={pasting} onClose={closePaste} initialText={aiText} aiMeta={aiMeta} hasItems={false} onImport={(items, _replace, prices) => importItems(c.id, items, true, prices)} />
         {aiDialog}
       </>
     )
@@ -383,6 +386,7 @@ export default function DpgfTab() {
         open={pasting}
         onClose={closePaste}
         initialText={aiText}
+        aiMeta={aiMeta}
         hasItems={c.items.length > 0}
         canReplace={c.offers.length === 0}
         onImport={(items, replace, prices) => importItems(c.id, items, replace, prices)}
@@ -404,9 +408,11 @@ function PasteDpgfDialog({
   hasItems,
   canReplace = true,
   initialText,
+  aiMeta,
 }: {
   /** Tableau déjà extrait (import par IA) : il remplit la zone de collage, à relire */
   initialText?: string | null
+  aiMeta?: AiMeta | null
   open: boolean
   onClose: () => void
   onImport: (items: DpgfItem[], replace: boolean, prices: Record<string, number>) => void
@@ -431,6 +437,11 @@ function PasteDpgfDialog({
   }, [rows, activeRoles, chapters])
   const { items } = parsed
   const width = activeRoles.length
+  // Contrôle automatique de l'extraction IA, recalculé si l'acheteur corrige le texte ou les colonnes
+  const checks = useMemo(
+    () => (fromAi ? auditDpgfImport(rows, activeRoles, { chaptersFromEmpty: chapters, truncated: aiMeta?.truncated, docTotal: aiMeta?.docTotal }) : []),
+    [fromAi, rows, activeRoles, chapters, aiMeta],
+  )
 
   const close = () => {
     setText('')
@@ -467,7 +478,7 @@ function PasteDpgfDialog({
           <p className="flex items-start gap-2 rounded-md bg-plan-soft/60 px-3 py-2 text-[0.875rem]">
             <Sparkles size={16} className="mt-0.5 shrink-0 text-plan" />
             <span>
-              Lignes extraites par l’IA <BetaBadge /> : une IA peut se tromper. Contrôlez les quantités et les unités dans l’aperçu avant d’importer ; vous pouvez corriger le texte ci-dessous.
+              Lignes extraites par l’IA <BetaBadge /> : une IA peut se tromper. Relisez l’aperçu avant d’importer ; vous pouvez corriger le texte ci-dessous.
             </span>
           </p>
         ) : (
@@ -475,6 +486,7 @@ function PasteDpgfDialog({
             Dans Excel, sélectionnez les colonnes N°, désignation, unité et quantité, et la colonne PU budget si vous voulez la garder, copiez, puis collez ici.
           </p>
         )}
+        {fromAi && rows.length > 0 && <ImportChecks checks={checks} docTotal={aiMeta?.docTotal ?? null} />}
         <textarea
           autoFocus={!fromAi}
           rows={text ? 4 : 7}
@@ -557,6 +569,55 @@ function PasteDpgfDialog({
   )
 }
 
+/** Lecture IA d'un DPGF : complète ou non, et total général HT écrit sur le document */
+type AiMeta = { truncated: boolean; docTotal: number | null }
+
+const CHECK_LABEL: Record<'lostPrice' | 'unit' | 'noUnit' | 'noQty', string> = {
+  lostPrice: 'Prix sans unité ni quantité, lus comme des chapitres (prix non importés)',
+  unit: 'Unités non reconnues',
+  noUnit: 'Quantités sans unité',
+  noQty: 'Lignes sans quantité',
+}
+
+const refList = (refs: string[]) => refs.slice(0, 4).join(', ') + (refs.length > 4 ? ` +${refs.length - 4}` : '')
+
+/** Résultat du contrôle automatique d'un DPGF extrait par l'IA, affiché avant l'import */
+function ImportChecks({ checks, docTotal }: { checks: ImportCheck[]; docTotal: number | null }) {
+  if (!checks.length)
+    return (
+      <p className="flex items-center gap-1.5 rounded-md bg-good-soft px-3 py-1.5 text-[0.8125rem] text-good">
+        ✓ Contrôle automatique : document lu en entier, unités et quantités cohérentes{docTotal != null ? ', total conforme au document' : ''}.
+      </p>
+    )
+  return (
+    <div role="alert" className="rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-[0.8125rem]">
+      <p className="font-semibold text-warn">⚠️ À vérifier avant d’importer</p>
+      <ul className="mt-1 grid gap-1">
+        {checks.map((ch) => (
+          <li key={ch.key} className={cx(ch.key === 'truncated' && 'font-semibold')}>
+            {ch.key === 'truncated' ? (
+              <>Document peut-être pas lu en entier : les dernières lignes manquent sans doute. Comparez la fin avec votre fichier, ou déposez-le en plusieurs morceaux (un lot par fichier).</>
+            ) : ch.key === 'total' ? (
+              ch.sum === 0 ? (
+                <>Le document affiche un total de {fmtEur(ch.docTotal)} HT, mais aucun prix unitaire n’a été lu.</>
+              ) : (
+                <>
+                  Total du document : <span className="num">{fmtEur(ch.docTotal)}</span> HT ; quantités × PU lus : <span className="num">{fmtEur(ch.sum)}</span> HT. Un prix ou une quantité est
+                  sans doute mal lu.
+                </>
+              )
+            ) : (
+              <>
+                {CHECK_LABEL[ch.key]} : <span className="num text-ink-2">{refList(ch.refs)}</span>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /** Pastille « Bêta » des fonctions encore en rodage */
 function BetaBadge() {
   return <span className="ml-1 inline-block rounded-[3px] bg-marker px-1 py-px align-[1px] text-[0.625rem] leading-tight font-bold tracking-wide text-night uppercase">Bêta</span>
@@ -565,7 +626,7 @@ function BetaBadge() {
 const AI_ACCEPT = '.pdf,.xlsx,.xls,.xlsm,.csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv'
 
 /** Dépôt d'un DPGF PDF ou Excel : l'IA en extrait les lignes, relues ensuite dans le dialogue de collage */
-function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId: string; onClose: () => void; onRows: (text: string) => void }) {
+function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId: string; onClose: () => void; onRows: (text: string, meta: AiMeta) => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -605,7 +666,10 @@ function AiImportDialog({ open, lotId, onClose, onRows }: { open: boolean; lotId
     setBusy(true)
     try {
       const out = await api.importDpgfFile(lotId, f)
-      onRows(out.rows.map((r) => r.join('\t')).join('\n'))
+      onRows(
+        out.rows.map((r) => r.join('\t')).join('\n'),
+        { truncated: !!out.truncated, docTotal: typeof out.doc_total === 'number' ? out.doc_total : null },
+      )
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e)
       setPaywall(/ai_paywall/.test(raw))
