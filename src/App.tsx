@@ -32,6 +32,7 @@ import SynthesePage from './pages/SynthesePage'
 import ResponsePage from './pages/ResponsePage'
 import AdminPage from './pages/AdminPage'
 import { isAdminEmail } from './lib/admin'
+import { ConfirmHost } from './components/confirm'
 
 function Logo() {
   return (
@@ -231,6 +232,7 @@ export default function App() {
         <Version />
         <PasswordRecovery />
         <Onboarding />
+        <ConfirmHost />
       </AuthProvider>
     </HashRouter>
   )

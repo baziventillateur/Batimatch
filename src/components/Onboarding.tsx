@@ -294,10 +294,10 @@ export function Onboarding() {
             {step.kind === 'profile' && (
               <div className="mt-4 grid gap-2">
                 <div className="grid grid-cols-2 gap-2">
-                  <input className="ob-field" placeholder="Prénom" aria-label="Prénom" autoComplete="given-name" value={f.firstName} onChange={(e) => setF({ ...f, firstName: e.target.value })} />
-                  <input className="ob-field" placeholder="Nom" aria-label="Nom" autoComplete="family-name" value={f.lastName} onChange={(e) => setF({ ...f, lastName: e.target.value })} />
+                  <label className="flex min-w-0 flex-col gap-1 text-[0.75rem] font-medium text-white/65">Prénom<input className="ob-field" aria-label="Prénom" autoComplete="given-name" value={f.firstName} onChange={(e) => setF({ ...f, firstName: e.target.value })} /></label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[0.75rem] font-medium text-white/65">Nom<input className="ob-field" aria-label="Nom" autoComplete="family-name" value={f.lastName} onChange={(e) => setF({ ...f, lastName: e.target.value })} /></label>
                 </div>
-                <input className="ob-field" placeholder="Téléphone" aria-label="Téléphone" type="tel" autoComplete="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+                <label className="flex min-w-0 flex-col gap-1 text-[0.75rem] font-medium text-white/65">Téléphone<input className="ob-field" aria-label="Téléphone" type="tel" autoComplete="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
               </div>
             )}
           </div>

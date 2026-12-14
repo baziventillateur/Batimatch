@@ -14,6 +14,7 @@ import type { Consultation, DpgfItem, Extra, ExtraKind, Offer, PriceValue } from
 import { uid } from '../lib/id'
 import { TechNoteField } from '../components/TechNote'
 import { Button, CompanyLogo, Descriptif, DeviationChip, Dialog, EmptyState, Field, IconButton, NumberInput, Progress, Segmented, Spinner, Toggle, cx, useAutoSelect } from '../components/ui'
+import { ask, notice } from '../components/confirm'
 
 // ═════════════════════════ Page acheteur : détail d'une offre ═════════════════════════
 
@@ -123,8 +124,8 @@ function BuyerOffer({ offer }: { offer: Offer }) {
                 size="sm"
                 variant="danger"
                 icon={<Trash2 size={15} />}
-                onClick={() => {
-                  if (confirm(`Supprimer l’offre ${offer.company} V${offer.version} ?`)) {
+                onClick={async () => {
+                  if ((await ask(`Supprimer l’offre ${offer.company} V${offer.version} ?`))) {
                     removeOffer(c.id, offer.id)
                     nav('..', { relative: 'path' })
                   }
@@ -179,7 +180,7 @@ function CompanyHeader({ c, offer, editable }: { c: Consultation; offer: Offer; 
                 const url = await api.uploadImage(userId, `offres/${offer.id}.webp`, await resizeImage(f))
                 updateOffer(c.id, offer.id, { logoUrl: url })
               } catch (err) {
-                alert(errorMessage(err))
+                notice(errorMessage(err))
               } finally {
                 setUploading(false)
               }
@@ -201,10 +202,10 @@ function CompanyHeader({ c, offer, editable }: { c: Consultation; offer: Offer; 
       </div>
       {editable ? (
         <div className="grid gap-2 sm:grid-cols-4">
-          <input aria-label="Prénom du contact" className="field h-9 py-1 text-[0.875rem]" placeholder="Prénom" value={offer.contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} />
-          <input aria-label="Nom du contact" className="field h-9 py-1 text-[0.875rem]" placeholder="Nom" value={offer.contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} />
-          <input aria-label="Email" type="email" className="field h-9 py-1 text-[0.875rem]" placeholder="Email" value={offer.contact.email} onChange={(e) => setContact({ email: e.target.value })} />
-          <input aria-label="Téléphone" type="tel" className="field h-9 py-1 text-[0.875rem]" placeholder="Téléphone" value={offer.contact.phone} onChange={(e) => setContact({ phone: e.target.value })} />
+          <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Prénom<input aria-label="Prénom du contact" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} /></label>
+          <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Nom<input aria-label="Nom du contact" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} /></label>
+          <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Email<input aria-label="Email" type="email" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.email} onChange={(e) => setContact({ email: e.target.value })} /></label>
+          <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Téléphone<input aria-label="Téléphone" type="tel" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.phone} onChange={(e) => setContact({ phone: e.target.value })} /></label>
         </div>
       ) : (
         <ContactLine offer={offer} name={contactName} />

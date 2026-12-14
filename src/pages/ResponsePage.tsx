@@ -218,10 +218,10 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
               </Link>
             </div>
             <div className="grid gap-2 sm:grid-cols-4">
-              <input aria-label="Prénom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" placeholder="Prénom" value={contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} />
-              <input aria-label="Nom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" placeholder="Nom" value={contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} />
-              <input aria-label="Email" type="email" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" placeholder="Email" value={contact.email} onChange={(e) => setContact({ email: e.target.value })} />
-              <input aria-label="Téléphone" type="tel" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" placeholder="Téléphone" value={contact.phone} onChange={(e) => setContact({ phone: e.target.value })} />
+              <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Prénom<input aria-label="Prénom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} /></label>
+              <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Nom<input aria-label="Nom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} /></label>
+              <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Email<input aria-label="Email" type="email" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.email} onChange={(e) => setContact({ email: e.target.value })} /></label>
+              <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Téléphone<input aria-label="Téléphone" type="tel" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.phone} onChange={(e) => setContact({ phone: e.target.value })} /></label>
             </div>
           </section>
 
@@ -255,14 +255,18 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
               Envoyer mon offre à l’acheteur
             </Button>
           )}
+          {!closed && !sent && nothingYet && <p className="-mt-2 hidden text-center text-[0.8125rem] text-ink-3 lg:block">Saisissez au moins un prix pour pouvoir envoyer votre offre.</p>}
         </aside>
       </div>
 
       <MobileTotalBar net={totals.net} filled={totals.filled} total={totals.total}>
         {!closed && !sent ? (
-          <Button variant="primary" icon={<Send size={16} />} onClick={() => setConfirming(true)} disabled={nothingYet}>
-            Envoyer à l’acheteur
-          </Button>
+          <div className="flex flex-col items-end gap-0.5">
+            {nothingYet && <span className="text-[0.6875rem] leading-none text-ink-3">Saisissez d’abord un prix</span>}
+            <Button variant="primary" icon={<Send size={16} />} onClick={() => setConfirming(true)} disabled={nothingYet}>
+              Envoyer à l’acheteur
+            </Button>
+          </div>
         ) : sent ? (
           <span className="inline-flex items-center gap-1 text-[0.875rem] font-medium text-good">
             <CheckCircle2 size={16} /> Transmise

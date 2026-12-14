@@ -12,6 +12,7 @@ import type { Consultation } from '../lib/types'
 import { InviteCompanyDialog } from '../components/InviteCompany'
 import { useQuestions } from '../components/Questions'
 import { Button, Dialog, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx } from '../components/ui'
+import { ask, notice } from '../components/confirm'
 
 export const useC = () => useOutletContext<Consultation>()
 
@@ -149,7 +150,7 @@ export default function ConsultationLayout() {
                     danger
                     onClick={async () => {
                       close()
-                      if (!confirm(`Mettre le lot « ${c.name} » à la corbeille ? Vous pourrez le restaurer depuis la corbeille.`)) return
+                      if (!(await ask(`Mettre le lot « ${c.name} » à la corbeille ? Vous pourrez le restaurer depuis la corbeille.`))) return
                       try {
                         syncRef.current?.stop()
                         syncRef.current = null
@@ -157,7 +158,7 @@ export default function ConsultationLayout() {
                         drop(c.id)
                         nav(`/p/${pid}`)
                       } catch (e) {
-                        alert(errorMessage(e))
+                        notice(errorMessage(e))
                       }
                     }}
                   >
@@ -212,7 +213,7 @@ export default function ConsultationLayout() {
                 await api.updateLot(c.id, { status: 'published' })
                 update(c.id, { status: 'published' })
               } catch (e) {
-                alert(errorMessage(e))
+                notice(errorMessage(e))
               }
             }}
           >

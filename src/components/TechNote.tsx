@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { companyKey } from '../lib/calc'
 import type { Consultation, Offer } from '../lib/types'
 import { Button, Spinner, cx } from './ui'
+import { ask, notice } from './confirm'
 
 const MAX_BYTES = 10 * 1024 * 1024
 
@@ -25,7 +26,7 @@ function useOpenNote(c: Consultation, offer: Offer) {
   const [opening, setOpening] = useState(false)
   const open = async () => {
     const path = trustedPath(c, offer)
-    if (!path) return alert('Ce fichier n’est pas rattaché à cette offre.')
+    if (!path) return notice('Ce fichier n’est pas rattaché à cette offre.')
     // La fenêtre est ouverte tout de suite, sinon le navigateur la bloque après l'attente du lien
     const win = window.open('', '_blank')
     setOpening(true)
@@ -35,7 +36,7 @@ function useOpenNote(c: Consultation, offer: Offer) {
       else window.location.href = url
     } catch (e) {
       win?.close()
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setOpening(false)
     }
@@ -70,7 +71,7 @@ export function TechNoteField({ c, offer, editable, folder }: { c: Consultation;
   }
 
   const remove = async () => {
-    if (!note || !confirm('Retirer la notice technique de cette offre ?')) return
+    if (!note || !(await ask('Retirer la notice technique de cette offre ?'))) return
     setBusy(true)
     try {
       // Une version négociée peut partager le fichier de l'offre d'origine : on ne le supprime que s'il n'est plus utilisé

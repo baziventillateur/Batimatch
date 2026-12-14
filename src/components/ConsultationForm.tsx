@@ -84,6 +84,7 @@ function FormBody({
       <Field label="Notes" htmlFor="c-desc">
         <textarea id="c-desc" rows={2} className="field resize-y" value={d.description} onChange={(e) => set({ description: e.target.value })} />
       </Field>
+      {!valid && <p className="-mb-2 text-right text-[0.8125rem] text-ink-3">Donnez un nom au lot pour continuer.</p>}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onClick={onClose}>
           Annuler

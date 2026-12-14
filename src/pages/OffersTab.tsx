@@ -10,6 +10,7 @@ import { fmtDate, fmtEur, todayIso } from '../lib/format'
 import type { Offer } from '../lib/types'
 import { CompanyCard } from '../components/CompanyCard'
 import { Button, CompanyLogo, Dialog, EmptyState, Field, Menu, MenuItem, Progress, Segmented, cx } from '../components/ui'
+import { ask } from '../components/confirm'
 
 export default function OffersTab() {
   const c = useC()
@@ -138,9 +139,9 @@ export default function OffersTab() {
                               <MenuItem
                                 icon={<Trash2 />}
                                 danger
-                                onClick={() => {
+                                onClick={async () => {
                                   close()
-                                  if (confirm(`Supprimer l’offre ${o.company} V${o.version} ?`)) removeOffer(c.id, o.id)
+                                  if ((await ask(`Supprimer l’offre ${o.company} V${o.version} ?`))) removeOffer(c.id, o.id)
                                 }}
                               >
                                 Supprimer cette version
@@ -290,6 +291,7 @@ function AddOfferForm({ onClose }: { onClose: () => void }) {
           </Field>
         </>
       )}
+      {!f.company.trim() && <p className="-mb-2 text-right text-[0.8125rem] text-ink-3">Indiquez l’entreprise pour saisir ses prix.</p>}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onClick={onClose}>
           Annuler

@@ -5,6 +5,7 @@ import { fmtSize, kindOf, viewable, type FileRow } from '../lib/files'
 import { FILES_EVENT, filesFromDrop, filesFromInput, useUploads } from '../lib/uploads'
 import { downloadOne, downloadZip } from '../lib/zip'
 import { Button, IconButton, Progress, Spinner, cx } from './ui'
+import { ask, notice } from './confirm'
 
 // La visionneuse charge EmbedPDF, docx-preview et ExcelJS : seulement à l'ouverture d'une pièce
 const FileViewer = lazy(() => import('./FileViewer'))
@@ -62,7 +63,7 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
       const base = [projectName, lotName].filter(Boolean).join(' - ') || 'dossier-consultation'
       await downloadZip(`DCE ${base}.zip`.replace(/[\\/:*?"<>|]+/g, '-'), groups, (done, t) => setZipping({ done, total: t }))
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setZipping(null)
     }
@@ -75,19 +76,19 @@ export function Dossier({ projectId, lotId, editable, lotName, projectName }: { 
       const rel = list.map((f) => ({ ...f, folder: f.folder.slice(base.length).replace(/^\//, '') }))
       await downloadZip(`${name}.zip`.replace(/[\\/:*?"<>|]+/g, '-'), [{ prefix: name, files: rel }], (done, t) => setZipping({ done, total: t }))
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setZipping(null)
     }
   }
 
   const remove = async (f: FileRow) => {
-    if (!confirm(`Supprimer « ${f.name} » du dossier ? Les entreprises ne le verront plus.`)) return
+    if (!(await ask(`Supprimer « ${f.name} » du dossier ? Les entreprises ne le verront plus.`))) return
     try {
       await api.deleteFile(f)
       load()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     }
   }
 
@@ -358,7 +359,7 @@ function FileItem({ f, where, canDelete, onOpen, onDelete }: { f: FileRow; where
         type="button"
         className="min-w-0 flex-1 text-left"
         title={viewable(f) ? `Ouvrir ${f.name}` : `Télécharger ${f.name}`}
-        onClick={() => (viewable(f) ? onOpen() : downloadOne(f).catch((e) => alert(errorMessage(e))))}
+        onClick={() => (viewable(f) ? onOpen() : downloadOne(f).catch((e) => notice(errorMessage(e))))}
       >
         <span className="block truncate text-[0.9062rem] hover:text-plan hover:underline">{f.name}</span>
         {where && <span className="block truncate text-[0.75rem] text-ink-3">{where}</span>}
@@ -369,7 +370,7 @@ function FileItem({ f, where, canDelete, onOpen, onDelete }: { f: FileRow; where
           <Eye size={16} />
         </IconButton>
       )}
-      <IconButton label={`Télécharger ${f.name}`} className="size-8" onClick={() => downloadOne(f).catch((e) => alert(errorMessage(e)))}>
+      <IconButton label={`Télécharger ${f.name}`} className="size-8" onClick={() => downloadOne(f).catch((e) => notice(errorMessage(e)))}>
         <Download size={16} />
       </IconButton>
       {canDelete && (

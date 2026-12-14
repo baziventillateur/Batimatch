@@ -24,6 +24,7 @@ import type { ChapterLevel, DpgfItem } from '../lib/types'
 import { CHAPTER_STYLE, levelBefore, renumber } from '../lib/chapters'
 import { DossierStrip } from '../components/DossierStrip'
 import { AnimatedNumber, Button, Descriptif, Dialog, EmptyState, Menu, MenuItem, NumberInput, Progress, Segmented, Toggle, cx } from '../components/ui'
+import { ask } from '../components/confirm'
 
 /** Propose le numéro suivant : « 2.3 » → « 2.4 », « PSE 1 » → « PSE 2 » */
 function nextRef(prev: string | undefined): string {
@@ -119,8 +120,8 @@ export default function DpgfTab() {
     setAddedId(it.id)
   }
 
-  const remove = (it: DpgfItem) => {
-    if (pricedIds.has(it.id) && !confirm('Cette ligne contient des prix saisis dans les offres. La supprimer quand même ?')) return
+  const remove = async (it: DpgfItem) => {
+    if (pricedIds.has(it.id) && !(await ask('Supprimer cette ligne ? Elle contient des prix saisis dans les offres.'))) return
     removeItem(c.id, it.id)
   }
 

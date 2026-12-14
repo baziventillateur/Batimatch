@@ -7,6 +7,7 @@ import { downloadOne } from '../lib/zip'
 import { embedPdfConfig, imageToPdf, loadEmbedPdf, viewableKind } from '../lib/embedPdf'
 import { readCachedDoc, storeCachedDoc } from '../lib/docCache'
 import { Button, IconButton, Spinner, cx } from './ui'
+import { notice } from './confirm'
 
 /**
  * Visionneuse plein écran des pièces du dossier.
@@ -85,7 +86,7 @@ export default function FileViewer({
         <IconButton label="Pièce suivante" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!next} onClick={() => next && onOpen(next)}>
           <ChevronRight size={18} />
         </IconButton>
-        <IconButton label="Télécharger" className="text-white/80 hover:bg-white/10 hover:text-white" onClick={() => downloadOne(file).catch((e) => alert(errorMessage(e)))}>
+        <IconButton label="Télécharger" className="text-white/80 hover:bg-white/10 hover:text-white" onClick={() => downloadOne(file).catch((e) => notice(errorMessage(e)))}>
           <Download size={18} />
         </IconButton>
       </header>
@@ -112,7 +113,7 @@ function Unreadable({ file, message }: { file: FileRow; message: string }) {
     <Centered>
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
         <p>{message}</p>
-        <Button variant="primary" icon={<Download size={16} />} onClick={() => downloadOne(file).catch((e) => alert(errorMessage(e)))}>
+        <Button variant="primary" icon={<Download size={16} />} onClick={() => downloadOne(file).catch((e) => notice(errorMessage(e)))}>
           Télécharger {file.name.split('.').pop()?.toUpperCase()}
         </Button>
       </div>

@@ -10,6 +10,7 @@ import type { InboxAddress, InboxAnswers, InboxFile, InboxItemRow, InboxStatus }
 import { fmtEur2 } from '../lib/format'
 import { fmtSize, viewable, type FileRow } from '../lib/files'
 import { Button, EmptyState, ErrorBox, Field, IconButton, Loading, Spinner, cx } from '../components/ui'
+import { ask, notice } from '../components/confirm'
 
 // La visionneuse (PDF, Word, Excel) n'est chargée qu'à l'ouverture d'une pièce jointe
 const FileViewer = lazy(() => import('../components/FileViewer'))
@@ -176,7 +177,7 @@ function AddressCard({ address, onChange }: { address: InboxAddress | null; onCh
       setValue('')
       setAdding(false)
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -295,7 +296,7 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
       await fn()
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
       reload()
     } finally {
       setBusy(null)
@@ -480,7 +481,7 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
                 <IconButton
                   label={`Télécharger ${f.name}`}
                   className="size-7"
-                  onClick={() => api.inboxFileUrl(f.path, f.name).then((u) => window.open(u, '_blank'), (e) => alert(errorMessage(e)))}
+                  onClick={() => api.inboxFileUrl(f.path, f.name).then((u) => window.open(u, '_blank'), (e) => notice(errorMessage(e)))}
                 >
                   <Download size={15} />
                 </IconButton>
@@ -502,7 +503,7 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
           type="button"
           className="inline-flex items-center gap-1 self-start text-[0.75rem] text-ink-3 hover:text-bad"
           disabled={!!busy}
-          onClick={() => confirm('Supprimer ce mail et ses pièces jointes de Batimatch ?') && act('delete', () => api.inboxAction(it.id, 'delete'))}
+          onClick={async () => (await ask('Supprimer ce mail et ses pièces jointes de Batimatch ?')) && act('delete', () => api.inboxAction(it.id, 'delete'))}
         >
           <Trash2 size={13} /> Supprimer ce mail
         </button>

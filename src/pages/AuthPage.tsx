@@ -449,11 +449,13 @@ function CompleteProfile() {
           }
         }}
       >
-        <select className="field" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })} aria-label="Type de compte">
+        <label htmlFor="cp-role" className="-mb-2 text-[0.8438rem] font-medium text-ink-2">Type de compte</label>
+        <select id="cp-role" className="field" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
           <option value="buyer">Je consulte : je lance des consultations</option>
           <option value="company">Je chiffre : je réponds aux consultations</option>
         </select>
-        <input className="field" placeholder="Entreprise" required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
+        <label htmlFor="cp-company" className="-mb-2 text-[0.8438rem] font-medium text-ink-2">Entreprise</label>
+        <input id="cp-company" className="field" autoComplete="organization" required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
         {error && <p className="text-[0.875rem] text-bad">{error}</p>}
         <Button type="submit" variant="primary" disabled={busy}>
           Enregistrer

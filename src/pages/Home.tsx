@@ -7,6 +7,7 @@ import type { ProjectListItem } from '../data/backend'
 import { daysUntil, fmtDate } from '../lib/format'
 import { Button, CompanyLogo, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../components/ui'
 import AddressField, { type GeoAddress } from '../components/AddressField'
+import { notice } from '../components/confirm'
 
 export interface ProjectInitial {
   id: string
@@ -58,7 +59,7 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
     try {
       nav(`/p/${await api.openExampleProject()}`)
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setSeeding(false)
     }

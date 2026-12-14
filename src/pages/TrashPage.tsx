@@ -5,6 +5,7 @@ import { api, errorMessage } from '../data'
 import type { TrashItems } from '../data/backend'
 import { fmtDate } from '../lib/format'
 import { Button, EmptyState, ErrorBox, Loading } from '../components/ui'
+import { ask, notice } from '../components/confirm'
 
 const RETENTION_DAYS = 30
 
@@ -40,7 +41,7 @@ export default function TrashPage() {
       await fn()
       await load()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -77,7 +78,7 @@ export default function TrashPage() {
                 <Button size="sm" variant="primary" icon={<RotateCcw size={15} />} disabled={busy !== null} onClick={() => act(`p${p.id}`, () => api.restoreProject(p.id))}>
                   Restaurer
                 </Button>
-                <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} disabled={busy !== null} onClick={() => confirm(`Supprimer « ${p.name} » définitivement ? Impossible à annuler.`) && act(`pp${p.id}`, () => api.purgeProject(p.id))}>
+                <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} disabled={busy !== null} onClick={async () => (await ask(`Supprimer « ${p.name} » définitivement ? Impossible à annuler.`)) && act(`pp${p.id}`, () => api.purgeProject(p.id))}>
                   Supprimer définitivement
                 </Button>
               </div>
@@ -102,7 +103,7 @@ export default function TrashPage() {
                 <Button size="sm" variant="primary" icon={<RotateCcw size={15} />} disabled={busy !== null} onClick={() => act(`l${l.id}`, () => api.restoreLot(l.id))}>
                   Restaurer
                 </Button>
-                <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} disabled={busy !== null} onClick={() => confirm(`Supprimer « ${l.name} » définitivement ? Impossible à annuler.`) && act(`ll${l.id}`, () => api.purgeLot(l.id))}>
+                <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} disabled={busy !== null} onClick={async () => (await ask(`Supprimer « ${l.name} » définitivement ? Impossible à annuler.`)) && act(`ll${l.id}`, () => api.purgeLot(l.id))}>
                   Supprimer définitivement
                 </Button>
               </div>

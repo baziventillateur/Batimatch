@@ -17,6 +17,7 @@ import { ProjectForm } from './Home'
 import { Dossier } from '../components/Dossier'
 import { PendingFiles } from '../components/PendingFiles'
 import { useUploads } from '../lib/uploads'
+import { ask, notice } from '../components/confirm'
 
 export default function ProjectPage() {
   const { pid = '' } = useParams()
@@ -65,7 +66,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
       reload()
     } catch (e) {
       if (/lock_code_required/.test(e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e))) setLockMode('set')
-      else alert(errorMessage(e))
+      else notice(errorMessage(e))
     }
   }
   const duplicate = async () => {
@@ -73,7 +74,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
     try {
       nav(`/p/${await api.copyProject(b.project.id)}`)
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -120,13 +121,13 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
                   danger
                   onClick={async () => {
                     close()
-                    if (locked) return alert('Ce projet est verrouillé : déverrouillez-le avant de le supprimer.')
-                    if (!confirm(`Mettre « ${b.project.name} » à la corbeille ? Ses lots et offres seront restaurés avec lui.`)) return
+                    if (locked) return notice('Ce projet est verrouillé : déverrouillez-le avant de le supprimer.')
+                    if (!(await ask(`Mettre « ${b.project.name} » à la corbeille ? Ses lots et offres seront restaurés avec lui.`))) return
                     try {
                       await api.deleteProject(b.project.id)
                       nav('/')
                     } catch (e) {
-                      alert(errorMessage(e))
+                      notice(errorMessage(e))
                     }
                   }}
                 >
@@ -244,13 +245,13 @@ function ExampleBanner({ projectId }: { projectId: string }) {
   const nav = useNavigate()
   const [busy, setBusy] = useState(false)
   const reset = async () => {
-    if (!confirm('Repartir d’un projet exemple neuf ? Vos modifications sur celui-ci seront perdues.')) return
+    if (!(await ask('Repartir d’un projet exemple neuf ? Vos modifications sur celui-ci seront perdues.'))) return
     setBusy(true)
     try {
       await api.deleteProject(projectId)
       nav(`/p/${await api.openExampleProject()}`, { replace: true })
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -325,13 +326,13 @@ function LotRow({ b, lotId, reload }: { b: ProjectBundle; lotId: string; reload:
   const approved = access.filter((a) => a.status === 'approved').length
   const [busy, setBusy] = useState(false)
   const setStatus = async (next: LotStatus) => {
-    if (next === 'draft' && !confirm(`Dépublier « ${lot.name} » ? Les entreprises ne le verront plus, même celles déjà acceptées.`)) return
+    if (next === 'draft' && !(await ask(`Dépublier « ${lot.name} » ? Les entreprises ne le verront plus, même celles déjà acceptées.`))) return
     setBusy(true)
     try {
       await api.updateLot(lot.id, { status: next })
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -466,7 +467,7 @@ function Companies({ b, reload }: { b: ProjectBundle; reload: () => void }) {
       await api.decideLotAccess(lotId, userId, status)
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -612,7 +613,7 @@ function AccessRequests({ b, reload }: { b: ProjectBundle; reload: () => void })
       await api.decideLotAccess(lotId, userId, status)
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -664,7 +665,7 @@ function AccessRequests({ b, reload }: { b: ProjectBundle; reload: () => void })
                     <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-good">
                       <Check size={14} /> Acceptée
                     </span>
-                    <Button size="sm" variant="ghost" disabled={busy === key} onClick={() => confirm(`Retirer l’accès de ${name} à ce lot ?`) && decide(r.lot_id, r.user_id, 'refused')}>
+                    <Button size="sm" variant="ghost" disabled={busy === key} onClick={async () => (await ask(`Retirer l’accès de ${name} à ce lot ?`)) && decide(r.lot_id, r.user_id, 'refused')}>
                       Retirer
                     </Button>
                   </>
@@ -773,12 +774,12 @@ function Members({ b, reload }: { b: ProjectBundle; reload: () => void }) {
                     danger
                     onClick={async () => {
                       close()
-                      if (!confirm(`Retirer ${name} du projet ? Elle n’aura plus accès aux lots.`)) return
+                      if (!(await ask(`Retirer ${name} du projet ? Elle n’aura plus accès aux lots.`))) return
                       try {
                         await api.removeMember(b.project.id, m.user_id)
                         reload()
                       } catch (e) {
-                        alert(errorMessage(e))
+                        notice(errorMessage(e))
                       }
                     }}
                   >
@@ -885,7 +886,7 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
       setReason('')
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     } finally {
       setDeclineBusy(false)
     }
@@ -895,7 +896,7 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
       await api.undeclineLot(lotId)
       reload()
     } catch (e) {
-      alert(errorMessage(e))
+      notice(errorMessage(e))
     }
   }
   const owner = b.owner
@@ -1059,7 +1060,7 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
                               await api.requestLotAccess(lot.id)
                               reload()
                             } catch (e) {
-                              alert(errorMessage(e))
+                              notice(errorMessage(e))
                             } finally {
                               setAsking(null)
                             }
@@ -1102,6 +1103,7 @@ function CompanyProject({ b, reload }: { b: ProjectBundle; reload: () => void })
             placeholder="Ex. : charge de travail, lot hors de notre périmètre, délai trop court…"
             className="w-full resize-none rounded-md border border-line bg-sheet px-3 py-2 text-[0.9375rem] font-normal focus:border-plan focus:outline-none"
           />
+          {reason.trim().length < 3 && <span className="text-[0.8125rem] font-normal text-ink-3">Indiquez le motif en quelques mots pour pouvoir confirmer.</span>}
         </label>
       </Dialog>
     </div>

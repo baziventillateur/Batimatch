@@ -4,6 +4,7 @@ import { api, errorMessage } from '../data'
 import type { QuestionRow } from '../data/rows'
 import { REFRESH_EVENT } from './Bell'
 import { Button, CompanyLogo, IconButton, Spinner, Toggle, cx } from './ui'
+import { ask, notice } from './confirm'
 
 const when = (iso: string) => new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -193,8 +194,8 @@ function CompanyItem({ q, onChange }: { q: QuestionRow; onChange: () => void }) 
               type="button"
               className="ml-auto inline-flex items-center gap-1 text-ink-3 hover:text-bad"
               onClick={async () => {
-                if (!confirm('Retirer cette question ?')) return
-                await api.deleteQuestion(q.id).catch((e) => alert(errorMessage(e)))
+                if (!(await ask('Retirer cette question ?'))) return
+                await api.deleteQuestion(q.id).catch((e) => notice(errorMessage(e)))
                 onChange()
               }}
             >
@@ -242,8 +243,8 @@ function BuyerItem({ q, onChange }: { q: QuestionRow; onChange: () => void }) {
           label="Supprimer la question"
           className="size-8 hover:text-bad"
           onClick={async () => {
-            if (!confirm('Supprimer cette question et sa réponse ?')) return
-            await api.deleteQuestion(q.id).catch((e) => alert(errorMessage(e)))
+            if (!(await ask('Supprimer cette question et sa réponse ?'))) return
+            await api.deleteQuestion(q.id).catch((e) => notice(errorMessage(e)))
             onChange()
           }}
         >
@@ -280,7 +281,7 @@ function BuyerItem({ q, onChange }: { q: QuestionRow; onChange: () => void }) {
               className={cx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.8125rem] font-medium', q.is_public ? 'bg-plan-soft text-plan-dark' : 'bg-paper text-ink-2')}
               title={q.is_public ? 'Rendre privée' : 'Publier pour toutes les entreprises'}
               onClick={async () => {
-                await api.setQuestionPublic(q.id, !q.is_public).catch((e) => alert(errorMessage(e)))
+                await api.setQuestionPublic(q.id, !q.is_public).catch((e) => notice(errorMessage(e)))
                 onChange()
               }}
             >
