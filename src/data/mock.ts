@@ -23,6 +23,7 @@ interface CprdStored {
   token: string
   status: CprdStatus
   visa_weeks: number
+  ged_url?: string
   parties: CprdParty[]
   rows: CprdRow[]
   version: number
@@ -890,6 +891,7 @@ export function createMockBackend(): Backend {
         const l = s.lot_id ? db.lots.find((x) => x.id === s.lot_id) : null
         out.push({
           ...clone(s),
+          ged_url: s.ged_url ?? '',
           project_name: p.name,
           lot_name: l ? [l.code, l.name].filter(Boolean).join(' ') : null,
           role: owner ? 'owner' : 'company',
@@ -905,7 +907,7 @@ export function createMockBackend(): Backend {
       if (!isOwner(input.project_id)) throw new Error('cprd_forbidden')
       const s: CprdStored = {
         id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: input.company_email ?? '',
-        trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6,
+        trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6, ged_url: input.ged_url ?? '',
         parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(),
       }
       db.cprd = [...(db.cprd ?? []), s]
@@ -934,8 +936,7 @@ export function createMockBackend(): Backend {
       const owner = isOwner(s.project_id)
       if (!owner && !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId)) throw new Error('cprd_forbidden')
       if (s.version !== version) throw new Error('cprd_conflict')
-      // Une entreprise ne touche pas aux visas
-      s.rows = owner ? clone(rows) : rows.map((r) => ({ ...clone(r), visas: clone(s.rows.find((o) => o.id === r.id)?.visas ?? {}) }))
+      s.rows = clone(rows)
       s.version += 1
       s.updated_at = now()
       save()

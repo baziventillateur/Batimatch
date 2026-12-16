@@ -2105,7 +2105,7 @@ alter table public.notifications add constraint notifications_kind_check
 -- ─── CPRD : calendrier prévisionnel de remise des documents ─────────────────
 -- Deuxième outil de Batimatch. Sur un projet, l'acheteur ouvre une feuille par entreprise (sous-traitant) ;
 -- l'entreprise y liste ses documents (plans, notes de calcul, fiches techniques…) avec leur date de diffusion,
--- les marque « diffusés » (la GED reste extérieure), et l'acheteur reporte les visas de chaque intervenant.
+-- les marque « diffusés » (la GED reste extérieure), puis chacun reporte les retours de visa de chaque intervenant.
 create table if not exists public.cprd_sheets (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects (id) on delete cascade,
@@ -2119,10 +2119,12 @@ create table if not exists public.cprd_sheets (
   status text not null default 'draft' check (status in ('draft', 'proposed', 'validated')),
   -- Durée du circuit de visa, pour la date limite de diffusion (rétroplanning)
   visa_weeks numeric not null default 6 check (visa_weeks between 0 and 52),
+  -- Lien de la GED où l'entreprise diffuse ses documents (ID Capture…) : la diffusion se coche ensuite ici
+  ged_url text not null default '' check (char_length(ged_url) <= 500 and (ged_url = '' or ged_url ~* '^https?://')),
   -- Intervenants qui visent : [{ key, label }], le dernier étant le visa chapeau de l'entreprise générale
   parties jsonb not null default '[{"key":"ARC","label":"Architecte"},{"key":"BC","label":"Bureau de contrôle"},{"key":"ACO","label":"Acoustique"},{"key":"THE","label":"Thermique"},{"key":"MOEX","label":"Maître d''œuvre d''exécution"},{"key":"EG","label":"Entreprise générale (visa chapeau)"}]'::jsonb
     check (jsonb_typeof(parties) = 'array'),
-  -- Lignes du calendrier (voir src/lib/cprd.ts) ; enregistrées par cprd_save, qui protège les visas
+  -- Lignes du calendrier (voir src/lib/cprd.ts) ; enregistrées par cprd_save (version contrôlée)
   rows jsonb not null default '[]'::jsonb check (jsonb_typeof(rows) = 'array'),
   version integer not null default 1,
   updated_by uuid references auth.users (id) on delete set null,
@@ -2191,8 +2193,8 @@ alter table public.cprd_notes enable row level security;
 revoke all on public.cprd_sheets, public.cprd_members, public.cprd_notes from anon, authenticated;
 -- Lignes, version, statut et lien : uniquement par les fonctions ci-dessous
 grant select, delete on public.cprd_sheets to authenticated;
-grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, parties, rows) on public.cprd_sheets to authenticated;
-grant update (lot_id, company_name, company_email, trigram, visa_weeks, parties) on public.cprd_sheets to authenticated;
+grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows) on public.cprd_sheets to authenticated;
+grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties) on public.cprd_sheets to authenticated;
 grant select, delete on public.cprd_members to authenticated;
 grant select, delete on public.cprd_notes to authenticated;
 grant insert (sheet_id, row_id, party, body, images) on public.cprd_notes to authenticated;
@@ -2256,7 +2258,7 @@ as $$
       'id', s.id, 'project_id', s.project_id, 'project_name', p.name,
       'lot_id', s.lot_id, 'lot_name', nullif(trim(concat_ws(' ', l.code, l.name)), ''),
       'company_name', s.company_name, 'company_email', s.company_email, 'trigram', s.trigram,
-      'status', s.status, 'visa_weeks', s.visa_weeks, 'parties', s.parties, 'rows', s.rows,
+      'status', s.status, 'visa_weeks', s.visa_weeks, 'ged_url', s.ged_url, 'parties', s.parties, 'rows', s.rows,
       'version', s.version, 'updated_at', s.updated_at,
       'role', case when p.owner_id = auth.uid() then 'owner' else 'company' end,
       'token', case when p.owner_id = auth.uid() then s.token end,
@@ -2318,7 +2320,8 @@ $$;
 revoke all on function public.cprd_join(text) from public, anon;
 grant execute on function public.cprd_join(text) to authenticated;
 
--- Enregistrement des lignes : refusé si quelqu'un a enregistré entre-temps ; une entreprise ne touche pas aux visas
+-- Enregistrement des lignes (y compris les visas, que l'entreprise peut aussi reporter) :
+-- refusé si quelqu'un a enregistré entre-temps
 create or replace function public.cprd_save(p_sheet uuid, p_rows jsonb, p_version integer)
 returns integer
 language plpgsql
@@ -2327,16 +2330,11 @@ set search_path = public
 as $$
 declare
   v public.cprd_sheets;
-  v_owner boolean;
-  v_rows jsonb := p_rows;
 begin
   if auth.uid() is null then raise exception 'cprd_auth'; end if;
   select * into v from public.cprd_sheets where id = p_sheet for update;
   if not found then raise exception 'cprd_missing'; end if;
-  v_owner := public.cprd_is_owner(p_sheet);
-  if not v_owner and not exists (select 1 from public.cprd_members m where m.sheet_id = p_sheet and m.user_id = auth.uid()) then
-    raise exception 'cprd_forbidden';
-  end if;
+  if not public.cprd_can(p_sheet) then raise exception 'cprd_forbidden'; end if;
   if v.version <> p_version then raise exception 'cprd_conflict'; end if;
   if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 2000 or pg_column_size(p_rows) > 3000000 then
     raise exception 'cprd_too_big';
@@ -2344,14 +2342,7 @@ begin
   if exists (select 1 from jsonb_array_elements(p_rows) r where jsonb_typeof(r) <> 'object') then
     raise exception 'cprd_rows';
   end if;
-  if not v_owner then
-    select coalesce(jsonb_agg(
-             jsonb_set(e.r, '{visas}', coalesce((select o->'visas' from jsonb_array_elements(v.rows) o where o->>'id' = e.r->>'id' limit 1), '{}'::jsonb))
-             order by e.ord), '[]'::jsonb)
-      into v_rows
-      from jsonb_array_elements(p_rows) with ordinality as e(r, ord);
-  end if;
-  update public.cprd_sheets set rows = v_rows, version = v.version + 1, updated_by = auth.uid() where id = p_sheet;
+  update public.cprd_sheets set rows = p_rows, version = v.version + 1, updated_by = auth.uid() where id = p_sheet;
   return v.version + 1;
 end;
 $$;

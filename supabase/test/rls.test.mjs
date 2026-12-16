@@ -508,20 +508,21 @@ await fails(C2, `select public.cprd_save('${sheet.id}', '[]'::jsonb, 1)`, 'enreg
 const draft = [{ id: 'r1', title: 'Plan de réservations', planned: '2027-01-15', visas: { BC: { s: 'VSO' } } }]
 assert.equal((await as(C1, `select public.cprd_save($1, $2::jsonb, 1) as v`, [sheet.id, JSON.stringify(draft)])).rows[0].v, 2)
 let stored = (await as(B, `select rows from public.cprd_sheets where id = $1`, [sheet.id])).rows[0].rows
-assert.deepEqual(stored[0].visas, {}, 'l’entreprise ne pose pas de visa')
+assert.equal(stored[0].visas.BC.s, 'VSO', 'l’entreprise reporte aussi les retours de visa')
 await fails(C1, `select public.cprd_save('${sheet.id}', '[]'::jsonb, 1)`, 'version périmée')
 await fails(C1, `select public.cprd_save('${sheet.id}', '[1]'::jsonb, 2)`, 'ligne qui n’est pas un objet')
-const visa = [{ ...stored[0], visas: { BC: { s: 'VSO', d: '2027-02-01' } } }]
+const visa = [{ ...stored[0], visas: { BC: { s: 'VAO', d: '2027-02-01' } } }]
 assert.equal((await as(B, `select public.cprd_save($1, $2::jsonb, 2) as v`, [sheet.id, JSON.stringify(visa)])).rows[0].v, 3)
-await as(C1, `select public.cprd_save($1, $2::jsonb, 3)`, [sheet.id, JSON.stringify([{ id: 'r1', title: 'Plan de réservations', sent: '2027-01-14' }])])
+await as(C1, `select public.cprd_save($1, $2::jsonb, 3)`, [sheet.id, JSON.stringify([{ id: 'r1', title: 'Plan de réservations', sent: '2027-01-14', visas: { BC: { s: 'VAO', d: '2027-02-01' } } }])])
 stored = (await as(B, `select rows, version from public.cprd_sheets where id = $1`, [sheet.id])).rows[0]
-assert.equal(stored.rows[0].visas.BC.s, 'VSO', 'le visa de l’acheteur reste')
+assert.equal(stored.rows[0].visas.BC.s, 'VAO')
 assert.equal(stored.rows[0].sent, '2027-01-14')
 assert.equal(stored.version, 4)
 await fails(C1, `update public.cprd_sheets set rows = '[]' where id = '${sheet.id}'`, 'lignes modifiées sans la fonction')
 await fails(B, `update public.cprd_sheets set version = 1 where id = '${sheet.id}'`, 'version modifiée à la main')
 assert.equal((await as(C1, `update public.cprd_sheets set company_name = 'Pirate' where id = $1 returning id`, [sheet.id])).rows.length, 0)
-assert.equal((await as(B, `update public.cprd_sheets set visa_weeks = 5 where id = $1 returning id`, [sheet.id])).rows.length, 1)
+assert.equal((await as(B, `update public.cprd_sheets set visa_weeks = 5, ged_url = 'https://ged.example.com/projet' where id = $1 returning id`, [sheet.id])).rows.length, 1)
+await fails(B, `update public.cprd_sheets set ged_url = 'javascript:alert(1)' where id = '${sheet.id}'`, 'lien de GED qui n’est pas une adresse web')
 
 await as(C1, `select public.cprd_set_status($1, 'proposed')`, [sheet.id])
 assert.equal((await as(B, `select count(*)::int as n from public.notifications where kind = 'cprd_proposed'`)).rows[0].n, 1)
@@ -541,6 +542,6 @@ await fails(C2, `insert into storage.objects (bucket_id, name) values ('cprd-fil
 assert.equal((await as(C2, `select * from storage.objects where bucket_id = 'cprd-files'`)).rows.length, 0)
 assert.equal((await as(B, `select * from storage.objects where bucket_id = 'cprd-files'`)).rows.length, 1)
 assert.equal((await as(C1, `delete from public.cprd_sheets where id = $1 returning id`, [sheet.id])).rows.length, 0, 'l’entreprise ne supprime pas le CPRD')
-console.log('✓ CPRD : invitation par lien, visas réservés à l’acheteur, versions, remarques et captures privées')
+console.log('✓ CPRD : invitation par lien, versions, visas reportés par les deux parties, lien GED, remarques et captures privées')
 
 console.log('\nTous les tests de sécurité passent.')

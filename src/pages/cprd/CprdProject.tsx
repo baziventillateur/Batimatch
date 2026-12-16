@@ -181,7 +181,9 @@ function CompanyDialog({ sheet, project, onClose, onDone }: { sheet: CprdSheet |
         onDone()
         onClose()
       } else {
-        const id = await api.createCprdSheet({ project_id: project.project.id, ...data })
+        // Même GED et mêmes intervenants que les autres entreprises du projet
+        const [model] = (await api.listCprd()).filter((x) => x.project_id === project.project.id)
+        const id = await api.createCprdSheet({ project_id: project.project.id, ...data, ...(model ? { ged_url: model.ged_url, parties: model.parties, visa_weeks: model.visa_weeks } : {}) })
         onDone()
         const [s] = await api.listCprd(id)
         setCreated(s ?? null)

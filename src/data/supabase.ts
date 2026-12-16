@@ -477,7 +477,7 @@ export function createSupabaseBackend(): Backend {
     async listCprd(sheetId) {
       const { data, error } = await sb.rpc('cprd_list', { p_sheet: sheetId ?? null })
       if (error) throw error
-      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows) }))
+      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), ged_url: x.ged_url ?? '', parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows) }))
     },
     async createCprdSheet(input) {
       const { data, error } = await sb.from('cprd_sheets').insert(input).select('id').single()

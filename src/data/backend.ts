@@ -221,8 +221,8 @@ export interface Backend {
   // CPRD : calendrier prévisionnel de remise des documents
   /** Feuilles visibles (acheteur du projet ou entreprise invitée), ou une seule */
   listCprd(sheetId?: string): Promise<CprdSheet[]>
-  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; lot_id?: string | null; trigram?: string; visa_weeks?: number; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
-  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'lot_id' | 'trigram' | 'visa_weeks' | 'parties'>>): Promise<void>
+  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
+  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'>>): Promise<void>
   deleteCprdSheet(id: string): Promise<void>
   /** Enregistre les lignes ; refusé (cprd_conflict) si quelqu'un a enregistré depuis `version` ; renvoie la nouvelle version */
   saveCprdRows(id: string, rows: CprdRow[], version: number): Promise<number>

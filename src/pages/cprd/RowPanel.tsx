@@ -1,6 +1,6 @@
 // Fiche d'un document du CPRD : diffusion, visa de chaque intervenant, remarques avec captures collées
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, FileText, ImagePlus, RotateCcw, Send, Trash2, X } from 'lucide-react'
+import { Check, ExternalLink, FileText, ImagePlus, Paperclip, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { VISA_LABEL, currentVisa, docState, fmtFr, nextIndice, type CprdNote, type CprdRow, type CprdSheet, type VisaCode } from '../../lib/cprd'
 import { Button, Dialog, Spinner, cx } from '../../components/ui'
@@ -64,7 +64,6 @@ export function RowPanel({
   onDeleteNote: (id: string) => void
   onClose: () => void
 }) {
-  const owner = sheet.role === 'owner'
   const { state, done, needed } = docState(row, sheet.parties, today)
   const [body, setBody] = useState('')
   const [party, setParty] = useState('')
@@ -110,7 +109,12 @@ export function RowPanel({
           {row.indice && <span>Indice {row.indice}</span>}
           {row.planned && <span>Prévu le {fmtFr(row.planned)}</span>}
           {row.sent && <span className="font-medium text-ink">Diffusé le {fmtFr(row.sent)}</span>}
-          <span className="ml-auto flex gap-1.5">
+          <span className="ml-auto flex flex-wrap gap-1.5">
+            {sheet.ged_url && !row.sent && (
+              <a href={sheet.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] border border-line px-2.5 text-[0.8438rem] font-medium text-ink hover:border-plan hover:text-plan">
+                <ExternalLink size={15} /> Diffuser dans la GED
+              </a>
+            )}
             {!row.sent && (
               <Button size="sm" variant="primary" icon={<Check size={15} />} onClick={() => onChange({ ...row, sent: today })}>
                 Marquer diffusé
@@ -126,7 +130,7 @@ export function RowPanel({
 
         <section aria-labelledby="rp-visas" className="grid gap-1">
           <h3 id="rp-visas" className="text-[0.8125rem] font-semibold">
-            Visas {!owner && <span className="font-normal text-ink-3">(posés par l’entreprise générale)</span>}
+            Retours de visa <span className="font-normal text-ink-3">(cliquez le statut, puis joignez le retour ou une capture)</span>
           </h3>
           <ul className="divide-y divide-line-2 rounded-[8px] border border-line-2">
             {sheet.parties.map((p) => {
@@ -145,7 +149,7 @@ export function RowPanel({
                       </button>
                     )}
                   </span>
-                  {owner ? (
+                  {
                     <span className="flex items-center gap-1">
                       {(['VSO', 'VAO', 'REF', 'SO'] as const).map((s) => (
                         <button
@@ -167,16 +171,21 @@ export function RowPanel({
                         disabled={!v?.s}
                         onChange={(e) => v?.s && onChange({ ...row, visas: { ...row.visas, [p.key]: { s: v.s, d: e.target.value || null } } })}
                       />
+                      <button
+                        type="button"
+                        title={`Joindre le retour de visa ${p.label} (document ou capture)`}
+                        aria-label={`Joindre le retour de visa ${p.label}`}
+                        className="grid size-6 place-items-center rounded-[4px] border border-line-2 text-ink-3 hover:border-plan hover:text-plan"
+                        onClick={() => {
+                          setParty(p.key)
+                          fileRef.current?.click()
+                        }}
+                      >
+                        <Paperclip size={13} />
+                      </button>
                     </span>
-                  ) : v?.s ? (
-                    <span className={cx('rounded px-1.5 py-0.5 text-[0.75rem] font-bold', outdated ? 'bg-paper text-ink-3 line-through' : VISA_BTN[v.s as Exclude<VisaCode, ''>])} title={VISA_LABEL[v.s as Exclude<VisaCode, ''>]}>
-                      {v.s}
-                      {v.d ? ` · ${fmtFr(v.d)}` : ''}
-                    </span>
-                  ) : (
-                    <span className="text-[0.75rem] text-ink-3">{row.sent ? 'En attente' : '—'}</span>
-                  )}
-                  {outdated && owner && <span className="w-full pl-14 text-[0.7188rem] text-ink-3">Visa de l’indice précédent : à reposer pour la nouvelle diffusion.</span>}
+                  }
+                  {outdated && <span className="w-full pl-14 text-[0.7188rem] text-ink-3">Visa de l’indice précédent : à reposer pour la nouvelle diffusion.</span>}
                 </li>
               )
             })}

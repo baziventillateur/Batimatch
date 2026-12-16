@@ -1,7 +1,7 @@
 // CPRD d'une entreprise : la grille de ses documents, partagée entre l'entreprise et l'entreprise générale
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, ChevronLeft, CloudOff, Copy, Download, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
+import { Check, ChevronLeft, CloudOff, Copy, Download, ExternalLink, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import {
@@ -199,8 +199,8 @@ export default function CprdSheetPage() {
   const s = sheet
   const owner = s.role === 'owner'
 
-  const setStatus = async (status: CprdStatus, confirmText?: string) => {
-    if (confirmText && !(await ask(confirmText, { danger: false }))) return
+  const setStatus = async (status: CprdStatus, confirmText?: string, ok?: string) => {
+    if (confirmText && !(await ask(confirmText, { danger: false, ok }))) return
     setBusy(true)
     try {
       await flush()
@@ -228,7 +228,7 @@ export default function CprdSheetPage() {
   // Ce qu'il y a à faire maintenant, selon qui regarde et où en est le CPRD
   const guide = owner
     ? s.status === 'draft'
-      ? { text: `${s.company_name} prépare son CPRD${s.members ? '' : ' (lien pas encore ouvert)'}. Vous pouvez aussi le remplir à sa place.`, action: <Button size="sm" disabled={busy || empty} onClick={() => setStatus('validated', `Valider le CPRD de ${s.company_name} ? Il devient la référence du suivi des diffusions et des visas.`)}>Valider le CPRD</Button> }
+      ? { text: `${s.company_name} prépare son CPRD${s.members ? '' : ' (lien pas encore ouvert)'}. Vous pouvez aussi le remplir à sa place.`, action: <Button size="sm" disabled={busy || empty} onClick={() => setStatus('validated', `Valider le CPRD de ${s.company_name} ? Il devient la référence du suivi des diffusions et des visas.`, 'Valider')}>Valider le CPRD</Button> }
       : s.status === 'proposed'
         ? {
             text: `${s.company_name} a envoyé son CPRD : vérifiez les documents et les dates, puis validez.`,
@@ -244,20 +244,28 @@ export default function CprdSheetPage() {
               </>
             ),
           }
-        : { text: 'CPRD validé : reportez les visas au fil de l’eau, dans les colonnes des intervenants ou dans la fiche du document.', action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>Rouvrir</Button> }
+        : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>Rouvrir</Button> }
     : s.status === 'draft'
       ? {
           text: 'Listez vos documents (vous pouvez coller depuis Excel) avec leur trigramme et leur date de diffusion prévue, puis envoyez-les pour validation.',
           tone: 'plan',
           action: (
-            <Button size="sm" variant="primary" icon={busy ? <Spinner /> : <Send size={15} />} disabled={busy || empty} title={empty ? 'Ajoutez au moins un document' : undefined} onClick={() => setStatus('proposed', `Envoyer votre CPRD (${k.total} document${k.total > 1 ? 's' : ''}) à l’entreprise générale pour validation ?`)}>
+            <Button size="sm" variant="primary" icon={busy ? <Spinner /> : <Send size={15} />} disabled={busy || empty} title={empty ? 'Ajoutez au moins un document' : undefined} onClick={() => setStatus('proposed', `Envoyer votre CPRD (${k.total} document${k.total > 1 ? 's' : ''}) à l’entreprise générale pour validation ?`, 'Envoyer')}>
               Envoyer pour validation
             </Button>
           ),
         }
       : s.status === 'proposed'
         ? { text: 'CPRD envoyé : en attente de validation par l’entreprise générale. Vous pouvez encore le modifier.', action: <Button size="sm" variant="ghost" icon={<Undo2 size={15} />} disabled={busy} onClick={() => setStatus('draft')}>Reprendre la main</Button> }
-        : { text: 'CPRD validé. Dès qu’un document est déposé dans la GED, cliquez « Diffusé » sur sa ligne : l’entreprise générale suit les visas ici.', tone: 'good' }
+        : {
+            text: `CPRD validé. Diffusez vos documents dans la GED${s.ged_url ? '' : ' (ID Capture)'}, puis cliquez « Diffusé » sur leur ligne. Les retours de visa se reportent dans les colonnes des intervenants.`,
+            tone: 'good',
+            action: s.ged_url ? (
+              <a href={s.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] bg-good px-2.5 text-[0.8438rem] font-medium text-white hover:brightness-110">
+                <ExternalLink size={15} /> Ouvrir la GED
+              </a>
+            ) : undefined,
+          }
 
   return (
     <div className="flex flex-col gap-3">
@@ -278,6 +286,11 @@ export default function CprdSheetPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {s.ged_url && (
+            <a href={s.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] px-2.5 text-[0.8438rem] font-medium text-ink-2 hover:bg-paper hover:text-ink" title="Ouvrir la GED (ID Capture) pour diffuser les documents">
+              <ExternalLink size={15} /> GED
+            </a>
+          )}
           {owner && s.token && (
             <Button
               size="sm"
@@ -390,6 +403,7 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
   const [parties, setParties] = useState<CprdParty[]>(sheet.parties)
   const [weeks, setWeeks] = useState(String(sheet.visa_weeks).replace('.', ','))
   const [trigram, setTrigram] = useState(sheet.trigram)
+  const [ged, setGed] = useState(sheet.ged_url)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
   const missing = DEFAULT_PARTIES.filter((d) => !parties.some((p) => p.key === d.key))
@@ -402,9 +416,10 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
   }
   const submit = async () => {
     const w = Number(weeks.replace(',', '.'))
+    const url = ged.trim() && !/^https?:\/\//i.test(ged.trim()) ? `https://${ged.trim()}` : ged.trim()
     setBusy(true)
     try {
-      await api.updateCprdSheet(sheet.id, { parties, visa_weeks: Number.isFinite(w) ? Math.min(52, Math.max(0, w)) : sheet.visa_weeks, trigram: trigram.trim().toUpperCase() })
+      await api.updateCprdSheet(sheet.id, { parties, visa_weeks: Number.isFinite(w) ? Math.min(52, Math.max(0, w)) : sheet.visa_weeks, trigram: trigram.trim().toUpperCase(), ged_url: url.slice(0, 500) })
       onSaved()
       onClose()
     } catch (e) {
@@ -439,6 +454,9 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
             <input id="cs-tri" className="field py-1.5 uppercase" maxLength={12} value={trigram} onChange={(e) => setTrigram(e.target.value.toUpperCase())} />
           </Field>
         </div>
+        <Field label="Lien de la GED (ID Capture…)" htmlFor="cs-ged" hint="L’entreprise y diffuse ses documents ; un bouton l’y envoie depuis son CPRD">
+          <input id="cs-ged" type="url" className="field py-1.5" placeholder="https://…" value={ged} onChange={(e) => setGed(e.target.value)} />
+        </Field>
         <div className="grid gap-1.5">
           <p className="text-[0.8438rem] font-medium text-ink-2">Intervenants qui visent les documents</p>
           <ul className="divide-y divide-line-2 rounded-[8px] border border-line-2">

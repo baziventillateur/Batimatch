@@ -166,7 +166,6 @@ interface VisaData {
   key: string
   label: string
   today: string
-  owner: boolean
 }
 
 const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: CellProps<CprdRow, VisaData>) => {
@@ -178,7 +177,7 @@ const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: 
   const stored = rowData.visas[columnData.key]?.s ?? ''
   const cur = currentVisa(rowData, columnData.key)
   const outdated = !!stored && !cur
-  if (!focus || !columnData.owner) {
+  if (!focus) {
     return (
       <span className="flex w-full items-center justify-center" title={stored ? `${columnData.label} : ${VISA_LABEL[stored as Exclude<VisaCode, ''>]}${rowData.visas[columnData.key]?.d ? ` le ${fmtFr(rowData.visas[columnData.key]?.d)}` : ''}${outdated ? ' (indice précédent)' : ''}` : columnData.label}>
         {stored ? <span className={cx('rounded px-1 text-[0.7188rem] font-bold', outdated ? 'bg-paper text-ink-3 line-through' : VISA_TONE[stored as Exclude<VisaCode, ''>])}>{stored}</span> : <span className="text-ink-3/50">·</span>}
@@ -332,19 +331,18 @@ export function CprdGrid({ rows, onChange, ctx, height }: { rows: CprdRow[]; onC
       for (const p of ctx.parties) {
         cols.push({
           id: `visa-${p.key}`,
-          title: header(p.key, `${p.label}${ctx.owner ? '' : ' (visa posé par l’entreprise générale)'}`),
+          title: header(p.key, `${p.label} : VSO, VAO, REF ou SO`),
           basis: 56,
           grow: 0,
           minWidth: 52,
           headerClassName: 'cprd-visa-head',
           component: VisaCell as never,
-          columnData: { key: p.key, label: p.label, today: ctx.today, owner: ctx.owner } satisfies VisaData,
-          disabled: !ctx.owner,
+          columnData: { key: p.key, label: p.label, today: ctx.today } satisfies VisaData,
           disableKeys: true,
           keepFocus: true,
           copyValue: ({ rowData }) => rowData.visas[p.key]?.s ?? '',
-          pasteValue: ({ rowData, value }) => (ctx.owner ? setVisa(rowData, p.key, parseVisa(value), ctx.today) : rowData),
-          deleteValue: ({ rowData }) => (ctx.owner ? setVisa(rowData, p.key, '', ctx.today) : rowData),
+          pasteValue: ({ rowData, value }) => setVisa(rowData, p.key, parseVisa(value), ctx.today),
+          deleteValue: ({ rowData }) => setVisa(rowData, p.key, '', ctx.today),
           isCellEmpty: ({ rowData }) => !rowData.visas[p.key]?.s,
         })
       }
@@ -368,7 +366,7 @@ export function CprdGrid({ rows, onChange, ctx, height }: { rows: CprdRow[]; onC
     }
     cols.push({ ...keyColumn<CprdRow, 'note'>('note', textCol(1000)), id: 'note', title: header('Observations'), basis: 180, grow: 0.4, minWidth: 140 })
     return cols
-  }, [ctx.parties, ctx.today, ctx.owner, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks])
 
   const sticky = useMemo(
     () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen }, basis: 44, grow: 0, minWidth: 44 }),

@@ -51,6 +51,8 @@ export interface CprdSheet {
   trigram: string
   status: CprdStatus
   visa_weeks: number
+  /** Lien de la GED où l'entreprise diffuse (ID Capture…) */
+  ged_url: string
   parties: CprdParty[]
   rows: CprdRow[]
   version: number
