@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
+import { normalizeRows, type CprdNote, type CprdParty, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -472,6 +473,70 @@ export function createSupabaseBackend(): Backend {
     async removeOfferFile(path) {
       const { error } = await sb.storage.from('offer-files').remove([path])
       if (error) throw error
+    },
+    async listCprd(sheetId) {
+      const { data, error } = await sb.rpc('cprd_list', { p_sheet: sheetId ?? null })
+      if (error) throw error
+      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows) }))
+    },
+    async createCprdSheet(input) {
+      const { data, error } = await sb.from('cprd_sheets').insert(input).select('id').single()
+      if (error) throw error
+      return data.id as string
+    },
+    async updateCprdSheet(id, patch) {
+      const { error } = await sb.from('cprd_sheets').update(patch).eq('id', id)
+      if (error) throw error
+    },
+    async deleteCprdSheet(id) {
+      const { error } = await sb.from('cprd_sheets').delete().eq('id', id)
+      if (error) throw error
+    },
+    async saveCprdRows(id, rows, version) {
+      const { data, error } = await sb.rpc('cprd_save', { p_sheet: id, p_rows: rows, p_version: version })
+      if (error) throw error
+      return data as number
+    },
+    async setCprdStatus(id, status) {
+      const { error } = await sb.rpc('cprd_set_status', { p_sheet: id, p_status: status })
+      if (error) throw error
+    },
+    async cprdPreview(token) {
+      const { data, error } = await sb.rpc('cprd_preview', { p_token: token })
+      if (error) throw error
+      return (data as { company_name: string; project_name: string } | null) ?? null
+    },
+    async joinCprd(token) {
+      const { data, error } = await sb.rpc('cprd_join', { p_token: token })
+      if (error) throw error
+      return data as string
+    },
+    async listCprdNotes(sheetId) {
+      const { data, error } = await sb.from('cprd_notes').select('*').eq('sheet_id', sheetId).order('created_at')
+      if (error) throw error
+      return (data ?? []) as CprdNote[]
+    },
+    async addCprdNote({ sheetId, rowId, party, body, images }) {
+      const paths: string[] = []
+      for (const f of images.slice(0, 8)) {
+        const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
+        const path = `${sheetId}/${crypto.randomUUID()}.${ext}`
+        const { error } = await sb.storage.from('cprd-files').upload(path, f, { contentType: f.type || 'image/png' })
+        if (error) throw error
+        paths.push(path)
+      }
+      const { data, error } = await sb.from('cprd_notes').insert({ sheet_id: sheetId, row_id: rowId, party, body, images: paths }).select('*').single()
+      if (error) throw error
+      return data as CprdNote
+    },
+    async deleteCprdNote(id) {
+      const { error } = await sb.from('cprd_notes').delete().eq('id', id)
+      if (error) throw error
+    },
+    async cprdFileUrl(path) {
+      const { data, error } = await sb.storage.from('cprd-files').createSignedUrl(path, 3600)
+      if (error) throw error
+      return data.signedUrl
     },
     async inboxAddress() {
       return (await inbox({ action: 'address' })) as InboxAddress

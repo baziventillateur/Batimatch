@@ -4,7 +4,7 @@ import type { InvitationRow } from '../data/rows'
 import { ProjectLockDialog, type LockMode } from '../components/ProjectLock'
 import { REFRESH_EVENT } from '../components/Bell'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { MailPlus, MapPin, Check, ChevronLeft, ChevronRight, Clock, Copy, CopyPlus, LockOpen, EyeOff, Lock, Mail, MoreHorizontal, PauseCircle, Pencil, Phone, Plus, RotateCcw, Send, Share2, Sparkles, Trash2, UserMinus, X } from 'lucide-react'
+import { FolderKanban, MailPlus, MapPin, Check, ChevronLeft, ChevronRight, Clock, Copy, CopyPlus, LockOpen, EyeOff, Lock, Mail, MoreHorizontal, PauseCircle, Pencil, Phone, Plus, RotateCcw, Send, Share2, Sparkles, Trash2, UserMinus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import type { ProjectBundle } from '../data/backend'
@@ -186,6 +186,17 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
       <Companies b={b} reload={reload} />
 
       <Dossier projectId={b.project.id} lotId={null} editable={!locked} projectName={b.project.name} />
+
+      <Link to={`/cprd/p/${b.project.id}`} className="panel tool-cprd flex items-center gap-3 px-3 py-2.5 hover:border-line">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full" style={{ background: 'var(--mode-soft)', color: 'var(--mode-ink)' }}>
+          <FolderKanban size={16} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">CPRD du projet</span>
+          <span className="block truncate text-[0.7812rem] text-ink-3">Calendrier de remise des documents de vos sous-traitants : diffusions et visas</span>
+        </span>
+        <ChevronRight size={16} className="shrink-0 text-ink-3" />
+      </Link>
 
       <section className="flex flex-col gap-3" aria-labelledby="lots-title">
         <div className="flex flex-wrap items-center justify-between gap-3">

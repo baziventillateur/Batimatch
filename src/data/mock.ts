@@ -4,6 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
+import { DEFAULT_PARTIES, normalizeRows, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -11,7 +12,27 @@ const files = new Map<string, Blob>()
 export const DEMO_CODE = '123456'
 const pendingSignups = new Map<string, Omit<SignUpInput, 'email' | 'password'>>()
 
+/** Démonstration : feuille CPRD telle qu'elle est rangée en base */
+interface CprdStored {
+  id: string
+  project_id: string
+  lot_id: string | null
+  company_name: string
+  company_email: string
+  trigram: string
+  token: string
+  status: CprdStatus
+  visa_weeks: number
+  parties: CprdParty[]
+  rows: CprdRow[]
+  version: number
+  updated_at: string
+}
+
 interface Db {
+  cprd?: CprdStored[]
+  cprdMembers?: { sheet_id: string; user_id: string }[]
+  cprdNotes?: CprdNote[]
   /** Invitations envoyées par e-mail (démonstration : aucun e-mail ne part) */
   invitations?: InvitationRow[]
   /** Codes de verrouillage par projet (démonstration : en clair dans le navigateur) */
@@ -854,6 +875,124 @@ export function createMockBackend(): Backend {
     },
     async inboxFileUrl() {
       throw new Error('En démonstration, les pièces jointes des mails ne sont pas conservées.')
+    },
+    // CPRD : mêmes règles que la base (acheteur du projet ou entreprise qui a rejoint par le lien)
+    async listCprd(sheetId) {
+      const meId = me()
+      const members = db.cprdMembers ?? []
+      const out: CprdSheet[] = []
+      for (const s of db.cprd ?? []) {
+        if (sheetId && s.id !== sheetId) continue
+        const p = db.projects.find((x) => x.id === s.project_id && !x.deleted_at)
+        if (!p) continue
+        const owner = p.owner_id === meId
+        if (!owner && !members.some((m) => m.sheet_id === s.id && m.user_id === meId)) continue
+        const l = s.lot_id ? db.lots.find((x) => x.id === s.lot_id) : null
+        out.push({
+          ...clone(s),
+          project_name: p.name,
+          lot_name: l ? [l.code, l.name].filter(Boolean).join(' ') : null,
+          role: owner ? 'owner' : 'company',
+          token: owner ? s.token : null,
+          members: members.filter((m) => m.sheet_id === s.id).length,
+          rows: normalizeRows(s.rows),
+        })
+      }
+      return delay(out.sort((a, b) => a.project_name.localeCompare(b.project_name) || a.company_name.localeCompare(b.company_name)))
+    },
+    async createCprdSheet(input) {
+      me()
+      if (!isOwner(input.project_id)) throw new Error('cprd_forbidden')
+      const s: CprdStored = {
+        id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: input.company_email ?? '',
+        trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6,
+        parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(),
+      }
+      db.cprd = [...(db.cprd ?? []), s]
+      save()
+      return delay(s.id)
+    },
+    async updateCprdSheet(id, patch) {
+      const s = (db.cprd ?? []).find((x) => x.id === id)
+      if (!s || !isOwner(s.project_id)) throw new Error('cprd_forbidden')
+      Object.assign(s, patch, { updated_at: now() })
+      save()
+      await delay(null)
+    },
+    async deleteCprdSheet(id) {
+      const s = (db.cprd ?? []).find((x) => x.id === id)
+      if (!s || !isOwner(s.project_id)) throw new Error('cprd_forbidden')
+      db.cprd = (db.cprd ?? []).filter((x) => x.id !== id)
+      db.cprdMembers = (db.cprdMembers ?? []).filter((m) => m.sheet_id !== id)
+      save()
+      await delay(null)
+    },
+    async saveCprdRows(id, rows, version) {
+      const meId = me()
+      const s = (db.cprd ?? []).find((x) => x.id === id)
+      if (!s) throw new Error('cprd_missing')
+      const owner = isOwner(s.project_id)
+      if (!owner && !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId)) throw new Error('cprd_forbidden')
+      if (s.version !== version) throw new Error('cprd_conflict')
+      // Une entreprise ne touche pas aux visas
+      s.rows = owner ? clone(rows) : rows.map((r) => ({ ...clone(r), visas: clone(s.rows.find((o) => o.id === r.id)?.visas ?? {}) }))
+      s.version += 1
+      s.updated_at = now()
+      save()
+      return delay(s.version)
+    },
+    async setCprdStatus(id, status) {
+      const meId = me()
+      const s = (db.cprd ?? []).find((x) => x.id === id)
+      if (!s) throw new Error('cprd_missing')
+      const owner = isOwner(s.project_id)
+      if (!owner && (status === 'validated' || s.status === 'validated' || !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId))) throw new Error('cprd_forbidden')
+      if (s.status === status) return
+      s.status = status
+      const p = db.projects.find((x) => x.id === s.project_id)
+      const data = { sheet: s.id, company: s.company_name, project: p?.name }
+      if (status === 'proposed' && !owner && p) db.notifications.push({ id: uid(), user_id: p.owner_id, kind: 'cprd_proposed', project_id: p.id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
+      if (status === 'validated') for (const m of (db.cprdMembers ?? []).filter((x) => x.sheet_id === id)) db.notifications.push({ id: uid(), user_id: m.user_id, kind: 'cprd_validated', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
+      save()
+      await delay(null)
+    },
+    async cprdPreview(token) {
+      const s = (db.cprd ?? []).find((x) => x.token === token)
+      const p = s && db.projects.find((x) => x.id === s.project_id && !x.deleted_at)
+      return delay(s && p ? { company_name: s.company_name, project_name: p.name } : null)
+    },
+    async joinCprd(token) {
+      const meId = me()
+      const s = (db.cprd ?? []).find((x) => x.token === token)
+      const p = s && db.projects.find((x) => x.id === s.project_id && !x.deleted_at)
+      if (!s || !p) throw new Error('cprd_link')
+      if (p.owner_id !== meId && !(db.cprdMembers ?? []).some((m) => m.sheet_id === s.id && m.user_id === meId)) {
+        db.cprdMembers = [...(db.cprdMembers ?? []), { sheet_id: s.id, user_id: meId }]
+        db.notifications.push({ id: uid(), user_id: p.owner_id, kind: 'cprd_joined', project_id: p.id, lot_id: s.lot_id, actor_id: meId, data: { sheet: s.id, company: s.company_name, project: p.name }, read_at: null, created_at: now() })
+        save()
+      }
+      return delay(s.id)
+    },
+    async listCprdNotes(sheetId) {
+      return delay(clone((db.cprdNotes ?? []).filter((n) => n.sheet_id === sheetId)))
+    },
+    async addCprdNote({ sheetId, rowId, party, body, images }) {
+      const meId = me()
+      const p = db.profiles.find((x) => x.id === meId)
+      // En démonstration, les captures restent dans le navigateur
+      const urls = await Promise.all(images.slice(0, 8).map((f) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(f) })))
+      const note: CprdNote = { id: uid(), sheet_id: sheetId, row_id: rowId, party, author_id: meId, author_name: [p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.company_name || p?.email || '', body, images: urls, created_at: now() }
+      db.cprdNotes = [...(db.cprdNotes ?? []), note]
+      save()
+      return delay(clone(note))
+    },
+    async deleteCprdNote(id) {
+      db.cprdNotes = (db.cprdNotes ?? []).filter((n) => !(n.id === id && n.author_id === db.session))
+      save()
+      await delay(null)
+    },
+    async cprdFileUrl(path) {
+      return delay(path)
     },
     async upsertReview(row) {
       if (!isOwner(lotProject(row.lot_id))) deny()

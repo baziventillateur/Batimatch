@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties, type FormEvent, type PointerEvent } from 'react'
 import { Building2, CalendarClock, HardHat, MailCheck, ShieldCheck } from 'lucide-react'
 import { DEMO_CODE } from '../data/mock'
 import { api, errorMessage } from '../data'
@@ -13,11 +13,13 @@ const standalone = () => window.matchMedia('(display-mode: standalone)').matches
 
 type Mode = 'login' | 'password' | 'signup' | 'code' | 'reset' | 'reset-sent'
 
-export default function AuthPage() {
+/** `invite` : carte affichée au-dessus du formulaire pour une invitation autre qu'un code projet (CPRD) */
+export default function AuthPage({ invite }: { invite?: ReactNode } = {}) {
   const { userId, profile } = useAuth()
   const code = pendingCode.get()
-  const [mode, setMode] = useState<Mode>(code ? 'signup' : 'password')
-  const [role, setRole] = useState<Role>(code ? 'company' : 'buyer')
+  const invited = !!code || !!invite
+  const [mode, setMode] = useState<Mode>(invited ? 'signup' : 'password')
+  const [role, setRole] = useState<Role>(invited ? 'company' : 'buyer')
   const [form, setForm] = useState({ email: '', password: '', firstName: '', lastName: '', companyName: '', phone: '' })
   const [code6, setCode6] = useState('')
   const [resent, setResent] = useState(false)
@@ -35,7 +37,7 @@ export default function AuthPage() {
     } catch {
       /* ignoré */
     }
-    api.trackVisit(code ? 'invitation' : 'accueil', src, window.innerWidth < 700, installed).catch(() => {})
+    api.trackVisit(invited ? 'invitation' : 'accueil', src, window.innerWidth < 700, installed).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const startSignup = () => {
@@ -149,7 +151,7 @@ export default function AuthPage() {
 
           {/* Formulaire */}
           <main ref={cardRef} className="auth-card w-full max-w-[440px] justify-self-center rounded-xl bg-sheet p-5 text-ink sm:p-8 lg:justify-self-end">
-          {code && <InviteCard code={code} />}
+          {code ? <InviteCard code={code} /> : invite}
 
           {mode === 'reset-sent' ? (
             <div className="anim-pop flex flex-col items-start gap-4">
@@ -207,7 +209,7 @@ export default function AuthPage() {
             <>
               <div className="mb-6">
                 <h2 className="font-title text-[2.125rem] leading-tight font-bold">
-                  {mode === 'signup' ? (code ? 'Répondre en 1 minute' : 'Créer un compte') : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}
+                  {mode === 'signup' ? (invited ? 'Répondre en 1 minute' : 'Créer un compte') : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}
                 </h2>
                 {mode !== 'reset' && (
                   <p className="mt-1 text-ink-2">
@@ -220,7 +222,7 @@ export default function AuthPage() {
               </div>
 
               <form onSubmit={submit} className="grid gap-4">
-                {mode === 'signup' && !code && (
+                {mode === 'signup' && !invited && (
                   <fieldset className="grid grid-cols-2 gap-2.5">
                     <legend className="mb-2 text-[0.8438rem] font-medium text-ink-2">Pour commencer (modifiable ensuite)</legend>
                     {(

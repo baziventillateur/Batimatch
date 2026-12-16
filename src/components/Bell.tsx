@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, KeyRound, MailCheck, MailQuestionMark, MailWarning, MailX, Megaphone, MessageCircleQuestionMark, MessageCircleReply, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
+import { Send, Bell as BellIcon, BellRing, Check, CircleSlash, FileCheck2, FileClock, FileUser, KeyRound, MailCheck, MailQuestionMark, MailWarning, MailX, Megaphone, MessageCircleQuestionMark, MessageCircleReply, ShieldCheck, ThumbsUp, UserPlus, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import type { NotificationRow } from '../data/rows'
 import { Button, IconButton, cx } from './ui'
@@ -107,6 +107,7 @@ export function Bell() {
     }
     if (sso) return nav('/admin')
     if (mail) return nav(`/offres-recues${n.data.item ? `?i=${n.data.item}` : ''}`)
+    if (n.kind.startsWith('cprd_')) return nav(n.data.sheet ? `/cprd/s/${n.data.sheet}` : '/cprd')
     if (n.kind === 'question_asked' && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}/questions`)
     if ((n.kind === 'question_answered' || n.kind === 'question_published') && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}#questions`)
     nav((n.kind === 'access_approved' || n.kind === 'offer_reminder' || n.kind === 'lot_published') && n.lot_id ? `/p/${n.project_id}/l/${n.lot_id}` : `/p/${n.project_id}`)
@@ -169,6 +170,9 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
     inbox_imported: { icon: <MailCheck size={16} />, tone: 'bg-good-soft text-good', text: <>Offre de <strong className="font-semibold">{company}</strong> importée dans le lot <strong className="font-semibold">{lot}</strong></> },
     inbox_questions: { icon: <MailQuestionMark size={16} />, tone: 'bg-warn-soft text-warn', text: <>Offre reçue par e-mail{d.company ? <> de <strong className="font-semibold">{d.company}</strong></> : null} : quelques questions avant de la classer</> },
     inbox_sender: { icon: <MailWarning size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{d.email || 'Une adresse inconnue'}</strong> a écrit à votre adresse d’import : à autoriser ou ignorer</> },
+    cprd_joined: { icon: <FileUser size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> a rejoint son CPRD sur <strong className="font-semibold">{d.project}</strong></> },
+    cprd_proposed: { icon: <FileClock size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{company}</strong> propose son CPRD pour <strong className="font-semibold">{d.project}</strong> : à valider</> },
+    cprd_validated: { icon: <FileCheck2 size={16} />, tone: 'bg-good-soft text-good', text: <>Votre CPRD pour <strong className="font-semibold">{d.project}</strong> est validé</> },
     inbox_error: { icon: <MailX size={16} />, tone: 'bg-bad-soft text-bad', text: <>Le mail « {d.subject || 'sans objet'} » n’a pas pu être lu</> },
   }[n.kind]
   return (

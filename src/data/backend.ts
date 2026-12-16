@@ -1,3 +1,4 @@
+import type { CprdNote, CprdParty, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
@@ -217,6 +218,23 @@ export interface Backend {
   /** Réponses de l'acheteur : crée l'offre, ou relance la lecture des prix si le lot a changé */
   importInboxItem(id: string, answers: InboxAnswers): Promise<{ status: 'imported' | 'to_price'; offer_id?: string; project_id?: string; lot_id?: string }>
   inboxFileUrl(path: string, download?: string): Promise<string>
+  // CPRD : calendrier prévisionnel de remise des documents
+  /** Feuilles visibles (acheteur du projet ou entreprise invitée), ou une seule */
+  listCprd(sheetId?: string): Promise<CprdSheet[]>
+  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; lot_id?: string | null; trigram?: string; visa_weeks?: number; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
+  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'lot_id' | 'trigram' | 'visa_weeks' | 'parties'>>): Promise<void>
+  deleteCprdSheet(id: string): Promise<void>
+  /** Enregistre les lignes ; refusé (cprd_conflict) si quelqu'un a enregistré depuis `version` ; renvoie la nouvelle version */
+  saveCprdRows(id: string, rows: CprdRow[], version: number): Promise<number>
+  setCprdStatus(id: string, status: CprdStatus): Promise<void>
+  /** Aperçu d'un lien d'invitation, accessible sans compte */
+  cprdPreview(token: string): Promise<{ company_name: string; project_name: string } | null>
+  /** Rejoint la feuille du lien ; renvoie son identifiant */
+  joinCprd(token: string): Promise<string>
+  listCprdNotes(sheetId: string): Promise<CprdNote[]>
+  addCprdNote(input: { sheetId: string; rowId: string; party: string | null; body: string; images: File[] }): Promise<CprdNote>
+  deleteCprdNote(id: string): Promise<void>
+  cprdFileUrl(path: string): Promise<string>
   // Évaluation interne
   upsertReview(row: ReviewRow): Promise<void>
   addComment(row: Omit<CommentRow, 'id' | 'created_at' | 'author_id'>): Promise<CommentRow>
@@ -242,6 +260,11 @@ export function errorMessage(e: unknown): string {
   if (/ai_busy/.test(raw)) return 'Le service d’IA est très sollicité : réessayez dans une minute.'
   if (/ai_forbidden|ai_auth/.test(raw)) return 'Action réservée à l’acheteur du projet.'
   if (/ai_failed|ai_request/.test(raw)) return 'L’import par IA a échoué. Réessayez, ou collez le DPGF depuis Excel.'
+  if (/cprd_conflict/.test(raw)) return 'Ce CPRD vient d’être modifié par quelqu’un d’autre : rechargez-le pour reprendre la dernière version.'
+  if (/cprd_link/.test(raw)) return 'Ce lien d’invitation n’est plus valable : demandez-en un nouveau à l’entreprise générale.'
+  if (/cprd_forbidden/.test(raw)) return 'Vous n’avez pas accès à cette action sur ce CPRD.'
+  if (/cprd_too_big|cprd_rows/.test(raw)) return 'Ce CPRD est trop gros pour être enregistré (2 000 lignes au plus).'
+  if (/cprd_missing/.test(raw)) return 'Ce CPRD n’existe plus.'
   if (/inbox_auth/.test(raw)) return 'Reconnectez-vous pour continuer.'
   if (/inbox_email/.test(raw)) return 'Cette adresse e-mail ne semble pas valide.'
   if (/inbox_no_lot/.test(raw)) return 'Choisissez le projet et le lot de cette offre.'

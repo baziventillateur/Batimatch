@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { HashRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeftRight, LogOut, Moon, Shield, Sun, UserRound } from 'lucide-react'
 import { AuthProvider, useAuth } from './data/auth'
@@ -9,7 +9,9 @@ import { Version } from './components/Version'
 import { LockedToast } from './components/ProjectLock'
 import { Bell } from './components/Bell'
 import { Onboarding } from './components/Onboarding'
-import { MODES, ModeBadge, useModeSwitch } from './components/ModeSwitch'
+import { MODES, useModeSwitch } from './components/ModeSwitch'
+import { ToolSwitch, isCprdPath } from './components/ToolSwitch'
+import { pendingCprd } from './lib/cprd'
 import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'
 import ProfilePage from './pages/ProfilePage'
@@ -18,6 +20,24 @@ import TrashPage from './pages/TrashPage'
 // La carte charge MapLibre (environ 250 ko) : seulement à l'ouverture
 const MissionMapPage = lazy(() => import('./pages/MissionMapPage'))
 const InboxPage = lazy(() => import('./pages/InboxPage'))
+// CPRD : deuxième outil, chargé à la première visite (la grille pèse une centaine de ko)
+const CprdHome = lazy(() => import('./pages/cprd/CprdHome'))
+const CprdProject = lazy(() => import('./pages/cprd/CprdProject'))
+const CprdSheetPage = lazy(() => import('./pages/cprd/CprdSheetPage'))
+const CprdJoin = lazy(() => import('./pages/cprd/CprdJoin'))
+
+const lazyPage = (el: ReactNode, label?: string) => <Suspense fallback={<Loading label={label} />}>{el}</Suspense>
+
+/** Après connexion, retour au lien d'invitation CPRD ouvert avant */
+function CprdResume() {
+  const nav = useNavigate()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const t = pendingCprd.get()
+    if (t && !pathname.startsWith('/cprd/rejoindre/')) nav(`/cprd/rejoindre/${t}`, { replace: true })
+  }, [nav, pathname])
+  return null
+}
 import ProjectPage from './pages/ProjectPage'
 import JoinPage from './pages/JoinPage'
 import ConsultationLayout from './pages/ConsultationLayout'
@@ -43,7 +63,7 @@ function Logo() {
         <rect x="13.5" y="13" width="5" height="13" fill="var(--color-sheet)" />
         <rect x="21" y="8" width="5" height="18" fill="#F8E04E" />
       </svg>
-      <span className="font-title text-[1.4375rem] leading-none font-bold tracking-[0.01em]">Batimatch</span>
+      <span className="font-title text-[1.4375rem] leading-none font-bold tracking-[0.01em] max-[440px]:hidden">Batimatch</span>
     </Link>
   )
 }
@@ -146,6 +166,13 @@ function Shell() {
 
   // Pages accessibles sans compte : connexion et lien d'invitation
   if (!userId || !profile) {
+    if (loc.pathname.startsWith('/cprd/rejoindre/')) {
+      return (
+        <Routes>
+          <Route path="/cprd/rejoindre/:token" element={lazyPage(<CprdJoin />)} />
+        </Routes>
+      )
+    }
     if (loc.pathname.startsWith('/rejoindre/')) {
       return (
         <Routes>
@@ -157,6 +184,7 @@ function Shell() {
   }
 
   const isBuyer = mode === 'buyer'
+  const cprd = isCprdPath(loc.pathname)
   return (
     <div className="flex min-h-dvh flex-col">
       {api.kind === 'mock' && (
@@ -164,11 +192,12 @@ function Shell() {
           Mode démonstration : les données restent dans ce navigateur.
         </p>
       )}
-      <header className={cx('app-bar no-print', isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={mode}>
+      <CprdResume />
+      <header className={cx('app-bar no-print', cprd ? 'tool-cprd' : isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={cprd ? 'cprd' : mode}>
         <div className="mx-auto flex h-12 max-w-[1320px] sm:h-14 items-center justify-between gap-4 px-3 sm:px-6">
           <span className="flex min-w-0 items-center gap-2.5">
             <Logo />
-            <ModeBadge />
+            <ToolSwitch />
           </span>
           <UserMenu />
         </div>
@@ -195,6 +224,10 @@ function Shell() {
               </Suspense>
             }
           />
+          <Route path="/cprd" element={lazyPage(<CprdHome />, 'Ouverture du CPRD')} />
+          <Route path="/cprd/p/:pid" element={lazyPage(<CprdProject />, 'Ouverture du CPRD')} />
+          <Route path="/cprd/s/:sid" element={lazyPage(<CprdSheetPage />, 'Ouverture du CPRD')} />
+          <Route path="/cprd/rejoindre/:token" element={lazyPage(<CprdJoin />)} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/rejoindre/:code" element={<JoinPage />} />
           <Route path="/p/:pid" element={<ProjectPage />} />

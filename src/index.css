@@ -1475,3 +1475,124 @@ body {
   animation: mm-sweep 3.5s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .map-cta-radar { animation: none; } }
+
+/* ─── Outils : consultations et CPRD ─────────────────────────────────────────── */
+.tool-cprd { --mode: #0f766e; --mode-soft: #dcf2ee; --mode-ink: #0b5650; }
+:root[data-theme='dark'] .tool-cprd { --mode: #2cc2ae; --mode-soft: #0f2d2a; --mode-ink: #7fe0d2; }
+.tool-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 99px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-line-2);
+}
+.tool-switch a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border-radius: 99px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-ink-3);
+  transition: background-color 0.15s, color 0.15s;
+}
+.tool-switch a:hover { color: var(--color-ink); }
+.tool-switch a[aria-current='page'] {
+  background: var(--mode-soft);
+  color: var(--mode-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mode) 35%, transparent);
+}
+
+/* ─── Grille du CPRD (react-datasheet-grid) ─────────────────────────────────── */
+.cprd-grid {
+  --dsg-border-color: var(--color-line-2);
+  --dsg-selection-border-color: var(--color-plan);
+  --dsg-selection-border-radius: 3px;
+  --dsg-selection-border-width: 2px;
+  --dsg-selection-background-color: color-mix(in srgb, var(--color-plan) 8%, transparent);
+  --dsg-selection-disabled-border-color: var(--color-ink-3);
+  --dsg-selection-disabled-background-color: color-mix(in srgb, var(--color-ink) 4%, transparent);
+  --dsg-corner-indicator-width: 9px;
+  --dsg-header-text-color: var(--color-ink-3);
+  --dsg-header-active-text-color: var(--color-ink);
+  --dsg-cell-background-color: var(--color-sheet);
+  --dsg-cell-disabled-background-color: color-mix(in srgb, var(--color-paper) 70%, var(--color-sheet));
+  --dsg-transition-duration: 0.08s;
+  --dsg-expand-rows-indicator-width: 9px;
+  --dsg-scroll-shadow-width: 6px;
+  --dsg-scroll-shadow-color: rgb(0 0 0 / 0.18);
+  font-size: 0.8438rem;
+  color: var(--color-ink);
+}
+.cprd-grid .dsg-container {
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-1);
+}
+.cprd-grid .dsg-cell-header { background: var(--color-paper); }
+.cprd-grid .dsg-cell-gutter { color: var(--color-ink-3); font-size: 0.6875rem; background: var(--color-paper); }
+.cprd-grid .dsg-input { font-size: 0.8438rem; padding: 0 8px; color: var(--color-ink); background: transparent; }
+.cprd-grid .dsg-input::placeholder { color: var(--color-ink-3); }
+.cprd-head { display: block; padding: 0 6px; overflow: hidden; font-size: 0.7188rem; font-weight: 600; color: var(--color-ink-2); white-space: nowrap; text-overflow: ellipsis; }
+.cprd-visa-head .cprd-head { text-align: center; }
+.cprd-select {
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--color-ink);
+  appearance: none;
+  cursor: pointer;
+}
+.cprd-select.is-empty { color: var(--color-ink-3); }
+.cprd-select option { background: var(--color-sheet); color: var(--color-ink); }
+.cprd-mini {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 99px;
+  background: var(--color-sheet);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--color-ink-2);
+  cursor: pointer;
+}
+.cprd-mini:hover { border-color: var(--color-good); color: var(--color-good); }
+.cprd-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--color-ink-3);
+  cursor: pointer;
+}
+.cprd-open:hover, .cprd-open.has-notes { color: var(--color-plan); }
+.cprd-row-beyond .dsg-cell-gutter { box-shadow: inset 3px 0 0 var(--color-warn); }
+.cprd-grid .dsg-context-menu {
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-2, 0 8px 24px rgb(0 0 0 / 0.18));
+  font-size: 0.8125rem;
+}
+.cprd-grid .dsg-context-menu-item:hover { background: var(--color-paper); }
+.cprd-grid .dsg-add-row { color: var(--color-ink-2); font-size: 0.8125rem; }
+.cprd-grid .dsg-add-row-btn { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); padding: 2px 8px; }
+.cprd-grid .dsg-add-row-input { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); }

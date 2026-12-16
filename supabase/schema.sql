@@ -2101,3 +2101,319 @@ alter table public.notifications add constraint notifications_kind_check
   check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published',
                   'question_asked', 'question_answered', 'question_published',
                   'inbox_imported', 'inbox_questions', 'inbox_sender', 'inbox_error'));
+
+-- ─── CPRD : calendrier prévisionnel de remise des documents ─────────────────
+-- Deuxième outil de Batimatch. Sur un projet, l'acheteur ouvre une feuille par entreprise (sous-traitant) ;
+-- l'entreprise y liste ses documents (plans, notes de calcul, fiches techniques…) avec leur date de diffusion,
+-- les marque « diffusés » (la GED reste extérieure), et l'acheteur reporte les visas de chaque intervenant.
+create table if not exists public.cprd_sheets (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  lot_id uuid references public.lots (id) on delete set null,
+  company_name text not null check (char_length(company_name) between 1 and 160),
+  company_email text not null default '' check (char_length(company_email) <= 200),
+  -- Code émetteur (trigramme) proposé par défaut sur les nouvelles lignes
+  trigram text not null default '' check (char_length(trigram) <= 12),
+  -- Lien d'invitation de l'entreprise : …/#/cprd/rejoindre/<token>
+  token text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  status text not null default 'draft' check (status in ('draft', 'proposed', 'validated')),
+  -- Durée du circuit de visa, pour la date limite de diffusion (rétroplanning)
+  visa_weeks numeric not null default 6 check (visa_weeks between 0 and 52),
+  -- Intervenants qui visent : [{ key, label }], le dernier étant le visa chapeau de l'entreprise générale
+  parties jsonb not null default '[{"key":"ARC","label":"Architecte"},{"key":"BC","label":"Bureau de contrôle"},{"key":"ACO","label":"Acoustique"},{"key":"THE","label":"Thermique"},{"key":"MOEX","label":"Maître d''œuvre d''exécution"},{"key":"EG","label":"Entreprise générale (visa chapeau)"}]'::jsonb
+    check (jsonb_typeof(parties) = 'array'),
+  -- Lignes du calendrier (voir src/lib/cprd.ts) ; enregistrées par cprd_save, qui protège les visas
+  rows jsonb not null default '[]'::jsonb check (jsonb_typeof(rows) = 'array'),
+  version integer not null default 1,
+  updated_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists cprd_sheets_project_idx on public.cprd_sheets (project_id);
+
+create table if not exists public.cprd_members (
+  sheet_id uuid not null references public.cprd_sheets (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  joined_at timestamptz not null default now(),
+  primary key (sheet_id, user_id)
+);
+create index if not exists cprd_members_user_idx on public.cprd_members (user_id);
+
+-- Remarques sur un document (visa d'un intervenant ou échange général), avec captures collées
+create table if not exists public.cprd_notes (
+  id uuid primary key default gen_random_uuid(),
+  sheet_id uuid not null references public.cprd_sheets (id) on delete cascade,
+  row_id text not null check (char_length(row_id) between 1 and 64),
+  party text check (char_length(party) <= 12),
+  author_id uuid references auth.users (id) on delete set null default auth.uid(),
+  author_name text not null default '',
+  body text not null default '' check (char_length(body) <= 4000),
+  images jsonb not null default '[]'::jsonb check (jsonb_typeof(images) = 'array' and jsonb_array_length(images) <= 8),
+  created_at timestamptz not null default now()
+);
+create index if not exists cprd_notes_row_idx on public.cprd_notes (sheet_id, row_id, created_at);
+
+drop trigger if exists cprd_sheets_touch on public.cprd_sheets;
+create trigger cprd_sheets_touch before update on public.cprd_sheets
+  for each row execute function public.touch_updated_at();
+
+create or replace function public.cprd_is_owner(p_sheet uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.cprd_sheets s join public.projects p on p.id = s.project_id
+    where s.id = p_sheet and p.owner_id = auth.uid() and p.deleted_at is null
+  )
+$$;
+
+create or replace function public.cprd_can(p_sheet uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.cprd_is_owner(p_sheet)
+      or exists (select 1 from public.cprd_members m where m.sheet_id = p_sheet and m.user_id = auth.uid())
+$$;
+revoke all on function public.cprd_is_owner(uuid) from public, anon;
+revoke all on function public.cprd_can(uuid) from public, anon;
+grant execute on function public.cprd_is_owner(uuid) to authenticated;
+grant execute on function public.cprd_can(uuid) to authenticated;
+
+alter table public.cprd_sheets enable row level security;
+alter table public.cprd_members enable row level security;
+alter table public.cprd_notes enable row level security;
+revoke all on public.cprd_sheets, public.cprd_members, public.cprd_notes from anon, authenticated;
+-- Lignes, version, statut et lien : uniquement par les fonctions ci-dessous
+grant select, delete on public.cprd_sheets to authenticated;
+grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, parties, rows) on public.cprd_sheets to authenticated;
+grant update (lot_id, company_name, company_email, trigram, visa_weeks, parties) on public.cprd_sheets to authenticated;
+grant select, delete on public.cprd_members to authenticated;
+grant select, delete on public.cprd_notes to authenticated;
+grant insert (sheet_id, row_id, party, body, images) on public.cprd_notes to authenticated;
+
+drop policy if exists cprd_sheets_select on public.cprd_sheets;
+create policy cprd_sheets_select on public.cprd_sheets for select to authenticated
+  using (public.is_project_owner(project_id) or exists (select 1 from public.cprd_members m where m.sheet_id = id and m.user_id = auth.uid()));
+drop policy if exists cprd_sheets_insert on public.cprd_sheets;
+create policy cprd_sheets_insert on public.cprd_sheets for insert to authenticated with check (public.is_project_owner(project_id));
+drop policy if exists cprd_sheets_update on public.cprd_sheets;
+create policy cprd_sheets_update on public.cprd_sheets for update to authenticated
+  using (public.is_project_owner(project_id)) with check (public.is_project_owner(project_id));
+drop policy if exists cprd_sheets_delete on public.cprd_sheets;
+create policy cprd_sheets_delete on public.cprd_sheets for delete to authenticated using (public.is_project_owner(project_id));
+
+drop policy if exists cprd_members_select on public.cprd_members;
+create policy cprd_members_select on public.cprd_members for select to authenticated
+  using (user_id = auth.uid() or public.cprd_is_owner(sheet_id));
+drop policy if exists cprd_members_delete on public.cprd_members;
+create policy cprd_members_delete on public.cprd_members for delete to authenticated
+  using (user_id = auth.uid() or public.cprd_is_owner(sheet_id));
+
+drop policy if exists cprd_notes_select on public.cprd_notes;
+create policy cprd_notes_select on public.cprd_notes for select to authenticated using (public.cprd_can(sheet_id));
+drop policy if exists cprd_notes_insert on public.cprd_notes;
+create policy cprd_notes_insert on public.cprd_notes for insert to authenticated with check (public.cprd_can(sheet_id));
+drop policy if exists cprd_notes_delete on public.cprd_notes;
+create policy cprd_notes_delete on public.cprd_notes for delete to authenticated using (author_id = auth.uid());
+
+-- Auteur d'une remarque : posé par la base, jamais par l'appli
+create or replace function public.cprd_note_author()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  new.author_id := auth.uid();
+  select coalesce(nullif(trim(concat_ws(' ', p.first_name, p.last_name)), ''), nullif(p.company_name, ''), p.email, '')
+    into new.author_name from public.profiles p where p.id = auth.uid();
+  new.author_name := coalesce(new.author_name, '');
+  return new;
+end;
+$$;
+revoke all on function public.cprd_note_author() from public, authenticated, anon;
+drop trigger if exists cprd_notes_author on public.cprd_notes;
+create trigger cprd_notes_author before insert on public.cprd_notes
+  for each row execute function public.cprd_note_author();
+
+-- Toutes les feuilles visibles (ou une seule), avec le nom du projet que l'entreprise ne peut pas lire elle-même
+create or replace function public.cprd_list(p_sheet uuid default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(x order by x->>'project_name', x->>'company_name'), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', s.id, 'project_id', s.project_id, 'project_name', p.name,
+      'lot_id', s.lot_id, 'lot_name', nullif(trim(concat_ws(' ', l.code, l.name)), ''),
+      'company_name', s.company_name, 'company_email', s.company_email, 'trigram', s.trigram,
+      'status', s.status, 'visa_weeks', s.visa_weeks, 'parties', s.parties, 'rows', s.rows,
+      'version', s.version, 'updated_at', s.updated_at,
+      'role', case when p.owner_id = auth.uid() then 'owner' else 'company' end,
+      'token', case when p.owner_id = auth.uid() then s.token end,
+      'members', (select count(*) from public.cprd_members m where m.sheet_id = s.id)
+    ) as x
+    from public.cprd_sheets s
+    join public.projects p on p.id = s.project_id
+    left join public.lots l on l.id = s.lot_id
+    where (p_sheet is null or s.id = p_sheet)
+      and p.deleted_at is null
+      and (p.owner_id = auth.uid() or exists (select 1 from public.cprd_members m where m.sheet_id = s.id and m.user_id = auth.uid()))
+  ) t
+$$;
+revoke all on function public.cprd_list(uuid) from public, anon;
+grant execute on function public.cprd_list(uuid) to authenticated;
+
+-- Aperçu d'une invitation, avant connexion : entreprise et projet seulement
+create or replace function public.cprd_preview(p_token text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object('company_name', s.company_name, 'project_name', p.name)
+  from public.cprd_sheets s join public.projects p on p.id = s.project_id
+  where s.token = p_token and p.deleted_at is null
+$$;
+grant execute on function public.cprd_preview(text) to anon, authenticated;
+
+create or replace function public.cprd_join(p_token text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_owner uuid;
+  v_project text;
+  v_count integer;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  select s.* into v from public.cprd_sheets s where s.token = p_token;
+  if not found then raise exception 'cprd_link'; end if;
+  select p.owner_id, p.name into v_owner, v_project from public.projects p where p.id = v.project_id and p.deleted_at is null;
+  if v_owner is null then raise exception 'cprd_link'; end if;
+  if v_owner = auth.uid() then return v.id; end if;
+  insert into public.cprd_members (sheet_id, user_id) values (v.id, auth.uid()) on conflict do nothing;
+  get diagnostics v_count = row_count;
+  if v_count > 0 then
+    insert into public.notifications (user_id, kind, project_id, lot_id, data)
+    values (v_owner, 'cprd_joined', v.project_id, v.lot_id,
+            jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project));
+  end if;
+  return v.id;
+end;
+$$;
+revoke all on function public.cprd_join(text) from public, anon;
+grant execute on function public.cprd_join(text) to authenticated;
+
+-- Enregistrement des lignes : refusé si quelqu'un a enregistré entre-temps ; une entreprise ne touche pas aux visas
+create or replace function public.cprd_save(p_sheet uuid, p_rows jsonb, p_version integer)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_owner boolean;
+  v_rows jsonb := p_rows;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  select * into v from public.cprd_sheets where id = p_sheet for update;
+  if not found then raise exception 'cprd_missing'; end if;
+  v_owner := public.cprd_is_owner(p_sheet);
+  if not v_owner and not exists (select 1 from public.cprd_members m where m.sheet_id = p_sheet and m.user_id = auth.uid()) then
+    raise exception 'cprd_forbidden';
+  end if;
+  if v.version <> p_version then raise exception 'cprd_conflict'; end if;
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 2000 or pg_column_size(p_rows) > 3000000 then
+    raise exception 'cprd_too_big';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_rows) r where jsonb_typeof(r) <> 'object') then
+    raise exception 'cprd_rows';
+  end if;
+  if not v_owner then
+    select coalesce(jsonb_agg(
+             jsonb_set(e.r, '{visas}', coalesce((select o->'visas' from jsonb_array_elements(v.rows) o where o->>'id' = e.r->>'id' limit 1), '{}'::jsonb))
+             order by e.ord), '[]'::jsonb)
+      into v_rows
+      from jsonb_array_elements(p_rows) with ordinality as e(r, ord);
+  end if;
+  update public.cprd_sheets set rows = v_rows, version = v.version + 1, updated_by = auth.uid() where id = p_sheet;
+  return v.version + 1;
+end;
+$$;
+revoke all on function public.cprd_save(uuid, jsonb, integer) from public, anon;
+grant execute on function public.cprd_save(uuid, jsonb, integer) to authenticated;
+
+-- Statut : l'entreprise propose (ou reprend) son calendrier, l'acheteur le valide
+create or replace function public.cprd_set_status(p_sheet uuid, p_status text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_owner_id uuid;
+  v_project text;
+  v_is_owner boolean;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  if p_status not in ('draft', 'proposed', 'validated') then raise exception 'cprd_status'; end if;
+  select * into v from public.cprd_sheets where id = p_sheet for update;
+  if not found then raise exception 'cprd_missing'; end if;
+  select p.owner_id, p.name into v_owner_id, v_project from public.projects p where p.id = v.project_id;
+  v_is_owner := v_owner_id = auth.uid();
+  if not v_is_owner then
+    if not exists (select 1 from public.cprd_members m where m.sheet_id = p_sheet and m.user_id = auth.uid()) then
+      raise exception 'cprd_forbidden';
+    end if;
+    if p_status = 'validated' or v.status = 'validated' then raise exception 'cprd_forbidden'; end if;
+  end if;
+  if v.status = p_status then return; end if;
+  update public.cprd_sheets set status = p_status, updated_by = auth.uid() where id = p_sheet;
+  if p_status = 'proposed' and not v_is_owner then
+    insert into public.notifications (user_id, kind, project_id, lot_id, data)
+    values (v_owner_id, 'cprd_proposed', v.project_id, v.lot_id,
+            jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project));
+  elsif p_status = 'validated' then
+    insert into public.notifications (user_id, kind, project_id, lot_id, data)
+    select m.user_id, 'cprd_validated', v.project_id, v.lot_id,
+           jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project)
+    from public.cprd_members m where m.sheet_id = p_sheet;
+  end if;
+end;
+$$;
+revoke all on function public.cprd_set_status(uuid, text) from public, anon;
+grant execute on function public.cprd_set_status(uuid, text) to authenticated;
+
+-- Captures jointes aux remarques : <feuille>/<fichier>, lisibles et déposables par qui a accès à la feuille
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('cprd-files', 'cprd-files', false, 10485760, array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'])
+on conflict (id) do nothing;
+drop policy if exists cprd_files_read on storage.objects;
+create policy cprd_files_read on storage.objects for select to authenticated
+  using (bucket_id = 'cprd-files' and public.cprd_can(public.try_uuid((storage.foldername(name))[1])));
+drop policy if exists cprd_files_insert on storage.objects;
+create policy cprd_files_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'cprd-files' and public.cprd_can(public.try_uuid((storage.foldername(name))[1])));
+
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check
+  check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published',
+                  'question_asked', 'question_answered', 'question_published',
+                  'inbox_imported', 'inbox_questions', 'inbox_sender', 'inbox_error',
+                  'cprd_joined', 'cprd_proposed', 'cprd_validated'));

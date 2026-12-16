@@ -25,6 +25,7 @@
     "maplibre-gl": "^6.20.0",
     "pdf-lib": "^1.17.1",
     "react": "^19.3.1",
+    "react-datasheet-grid": "^4.11.6",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5",
     "tus-js-client": "^4.3.1",
@@ -45,6 +46,7 @@
   },
   "description": "Batimatch : DPGF, saisie rapide des offres et comparatif décisionnel pour le BTP",
   "overrides": {
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "react-resize-detector": "^12.3.0"
   }
 }
