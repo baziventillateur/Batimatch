@@ -1596,3 +1596,78 @@ body {
 .cprd-grid .dsg-add-row { color: var(--color-ink-2); font-size: 0.8125rem; }
 .cprd-grid .dsg-add-row-btn { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); padding: 2px 8px; }
 .cprd-grid .dsg-add-row-input { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); }
+
+/* Étiquette figée (N° + titre) portée par la gouttière : visible quand le titre est passé dessous */
+.cprd-grid .cprd-freeze {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: var(--cprd-freeze);
+  height: 100%;
+  padding: 0 6px;
+  border-right: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  box-shadow: 4px 0 6px -4px rgb(0 0 0 / 0.22);
+  font-size: 0.6563rem;
+  line-height: 1.18;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
+}
+.cprd-grid.is-frozen .cprd-freeze { opacity: 1; visibility: visible; transition: opacity 0.12s ease; }
+.cprd-grid .cprd-freeze-text { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.cprd-grid .cprd-freeze b { font-weight: 700; color: var(--color-ink-2); }
+.cprd-grid .cprd-freeze i { color: var(--color-ink-3); }
+.cprd-grid .cprd-freeze { padding: 0; }
+.cprd-grid .cprd-freeze-open { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; height: 100%; padding: 0 4px 0 6px; text-align: left; cursor: pointer; }
+.cprd-grid .cprd-freeze-chev { flex-shrink: 0; color: var(--color-ink-3); }
+.cprd-grid .cprd-freeze-link { display: grid; flex-shrink: 0; place-items: center; width: 24px; height: 100%; color: var(--color-plan); }
+.cprd-grid .cprd-freeze-open:hover .cprd-freeze-text, .cprd-grid .cprd-freeze-open:hover .cprd-freeze-chev { color: var(--color-plan); }
+.cprd-titlecell { position: relative; display: flex; width: 100%; height: 100%; }
+.cprd-titlecell.has-link .dsg-input { padding-right: 28px; }
+.cprd-titlelink { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 99px; color: var(--color-plan); transform: translateY(-50%); }
+.cprd-titlelink:hover { background: var(--color-plan-soft); }
+.cprd-grid .cprd-freeze-head { padding: 0 6px; background: var(--color-paper); font-size: 0.6875rem; font-weight: 600; color: var(--color-ink-2); cursor: default; }
+.cprd-grid .dsg-cell-gutter-active .cprd-freeze { background: color-mix(in srgb, var(--color-plan) 7%, var(--color-sheet)); }
+
+/* Poignée de largeur : zone de 16 px, trait de 2 px */
+.cprd-grip { position: absolute; top: 0; right: 0; z-index: 3; width: 16px; height: 100%; cursor: col-resize; touch-action: none; }
+.cprd-grip::after { content: ''; position: absolute; top: 25%; right: 3px; bottom: 25%; width: 2px; border-radius: 2px; background: var(--color-line); opacity: 0; transition: opacity 0.15s; }
+.dsg-cell-header:hover .cprd-grip::after { opacity: 1; }
+.cprd-grip.is-dragging::after, .cprd-grip:hover::after { opacity: 1; background: var(--color-plan); }
+@media (pointer: coarse) { .cprd-grip { width: 18px; } .cprd-grip::after { opacity: 0.8; } }
+body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
+
+/* Type en étiquette, et liste des types sous la case */
+.cprd-tag { display: inline-block; max-width: 100%; overflow: hidden; padding: 1px 7px; border: 1px solid var(--color-line-2); border-radius: 99px; background: var(--color-paper); font-size: 0.7188rem; font-weight: 600; line-height: 1.35; color: var(--color-ink-2); white-space: nowrap; text-overflow: ellipsis; }
+.cprd-kinds { position: fixed; z-index: 90; max-height: 220px; margin: 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-sheet); box-shadow: 0 10px 28px rgb(0 0 0 / 0.2); }
+.cprd-kinds button { display: flex; width: 100%; padding: 4px 6px; border-radius: 5px; text-align: left; cursor: pointer; }
+.cprd-kinds button:hover, .cprd-kinds button.is-hi { background: var(--color-paper); }
+.cprd-kinds button.is-hi .cprd-tag, .cprd-kinds button:hover .cprd-tag { border-color: var(--color-plan); color: var(--color-plan); }
+.cprd-kinds-new { padding: 4px 6px; font-size: 0.7188rem; color: var(--color-ink-3); }
+
+/* Lien d'une ligne : un tap sur la pastille l'ouvre, ailleurs la case se sélectionne */
+.cprd-linkcell { position: relative; display: flex; width: 100%; height: 100%; }
+.cprd-linkcell.has-link .dsg-input { color: transparent; }
+.cprd-linkcell-over { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 6px; pointer-events: none; }
+.cprd-link { display: inline-flex; max-width: 100%; height: 22px; align-items: center; gap: 2px; padding: 0 7px 0 5px; border-radius: 99px; background: var(--color-plan-soft); font-size: 0.7188rem; font-weight: 600; color: var(--color-plan); pointer-events: auto; }
+.cprd-link:hover { text-decoration: underline; }
+
+/* Filtres : une ligne, les étiquettes défilent sans retour à la ligne */
+.cprd-chips { display: flex; gap: 4px; margin: -3px 0; padding: 3px 14px 3px 3px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
+.cprd-chips::-webkit-scrollbar { display: none; }
+.cprd-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border: 1px solid var(--color-line-2); border-radius: 99px; background: var(--color-sheet); font-size: 0.75rem; font-weight: 500; color: var(--color-ink-2); white-space: nowrap; cursor: pointer; }
+.cprd-chip:hover { border-color: var(--color-line); color: var(--color-ink); }
+.cprd-chip:focus { outline: none; }
+.cprd-chip:focus-visible, .cprd-chip:has(select:focus-visible) { outline: 2px solid var(--color-plan); outline-offset: -2px; }
+.cprd-chip.is-on { border-color: color-mix(in srgb, var(--color-plan) 45%, transparent); background: var(--color-plan-soft); color: var(--color-plan); }
+.cprd-chip.is-muted:not(.is-on) { border-style: dashed; color: var(--color-ink-3); }
+.cprd-chip-n { font-size: 0.6875rem; font-weight: 600; color: var(--color-ink-3); }
+.cprd-chip.is-on .cprd-chip-n { color: inherit; opacity: 0.75; }
+@media (prefers-reduced-motion: reduce) { .cprd-grid .cprd-freeze, .cprd-grip::after { transition: none; } }

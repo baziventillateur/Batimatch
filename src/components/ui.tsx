@@ -254,6 +254,8 @@ export function Dialog({
   children,
   footer,
   wide = false,
+  sheet = false,
+  bar,
 }: {
   open: boolean
   onClose: () => void
@@ -261,6 +263,10 @@ export function Dialog({
   children: ReactNode
   footer?: ReactNode
   wide?: boolean
+  /** Plein écran sur téléphone */
+  sheet?: boolean
+  /** Bandeau fixe sous le titre (actions principales toujours visibles) */
+  bar?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -283,17 +289,19 @@ export function Dialog({
       className={cx(
         'm-auto max-h-[92dvh] w-[calc(100%-1.5rem)] rounded-lg border border-line bg-sheet p-0 text-ink shadow-2xl',
         wide ? 'max-w-3xl' : 'max-w-lg',
+        sheet && 'max-sm:m-0 max-sm:h-[100dvh] max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0',
       )}
     >
       {open && (
-        <div className="flex max-h-[92dvh] flex-col">
-          <header className="flex items-center justify-between gap-4 border-b border-line-2 px-5 py-3.5">
-            <h2 className="font-title text-[1.375rem] leading-tight font-semibold">{title}</h2>
+        <div className={cx('flex max-h-[92dvh] flex-col', sheet && 'max-sm:h-full max-sm:max-h-none')}>
+          <header className={cx('flex items-center justify-between gap-4 border-b border-line-2 px-5 py-3.5', sheet && 'max-sm:gap-2 max-sm:px-4 max-sm:py-2')}>
+            <h2 className={cx('font-title text-[1.375rem] leading-tight font-semibold', sheet && 'max-sm:truncate max-sm:text-[1.125rem]')}>{title}</h2>
             <IconButton label="Fermer" onClick={onClose}>
               <X size={18} />
             </IconButton>
           </header>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
+          {bar && <div className={cx('border-b border-line-2 bg-paper/60 px-5 py-2', sheet && 'max-sm:px-4')}>{bar}</div>}
+          <div className={cx('overflow-y-auto px-5 py-4', sheet && 'max-sm:flex-1 max-sm:px-4 max-sm:py-3')}>{children}</div>
           {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-line-2 px-5 py-3">{footer}</footer>}
         </div>
       )}

@@ -1,7 +1,13 @@
 // Export du CPRD en fichier Excel (exceljs, déjà utilisé par la visionneuse), chargé à la demande
-import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, isBlank, limitDate, type CprdSheet } from './cprd'
+import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, isBlank, limitDate, safeHref, type CprdSheet } from './cprd'
 
-const toDate = (iso: string | null) => (iso ? new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) : null)
+// Excel lit les dates en temps universel : on y range le jour (et l'heure) tels qu'affichés ici, sans décalage de fuseau
+const toDate = (iso: string | null) => (iso ? new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))) : null)
+const toStamp = (iso: string | null | undefined) => {
+  if (!iso || Number.isNaN(Date.parse(iso))) return null
+  const d = new Date(iso)
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()))
+}
 
 export async function exportCprd(sheet: CprdSheet) {
   const { default: ExcelJS } = await import('exceljs')
@@ -9,7 +15,7 @@ export async function exportCprd(sheet: CprdSheet) {
   wb.creator = 'Batimatch'
   const ws = wb.addWorksheet('CPRD', { views: [{ state: 'frozen', ySplit: 4 }] })
   const parties = sheet.parties
-  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Observations']
+  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Lien', 'Observations', 'Modifié le', 'Modifié par']
 
   ws.mergeCells(1, 1, 1, head.length)
   ws.getCell(1, 1).value = `CPRD : ${sheet.project_name}`
@@ -44,12 +50,16 @@ export async function exportCprd(sheet: CprdSheet) {
       toDate(r.need),
       r.supply,
       toDate(limitDate(r, sheet.visa_weeks)),
+      safeHref(r.link) ? { text: r.link, hyperlink: safeHref(r.link)! } : r.link,
       r.note,
+      toStamp(r.mod),
+      r.mod_by ?? '',
     ]
     values.forEach((v, i) => {
       const c = row.getCell(i + 1)
       c.value = v as never
-      if (v instanceof Date) c.numFmt = 'dd/mm/yyyy'
+      if (v instanceof Date) c.numFmt = i === head.length - 2 ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy'
+      if (v && typeof v === 'object' && 'hyperlink' in v) c.font = { color: { argb: 'FF0B63CE' }, underline: true }
       if (i >= 7 && i < 7 + parties.length) {
         c.alignment = { horizontal: 'center' }
         const cur = currentVisa(r, parties[i - 7].key)
@@ -59,7 +69,7 @@ export async function exportCprd(sheet: CprdSheet) {
     })
   })
 
-  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 40]
+  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 28, 40, 15, 18]
   widths.forEach((w, i) => (ws.getColumn(i + 1).width = w))
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + docs.length, column: head.length } }
 

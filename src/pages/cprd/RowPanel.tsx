@@ -1,8 +1,8 @@
 // Fiche d'un document du CPRD : diffusion, visa de chaque intervenant, remarques avec captures collées
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ExternalLink, FileText, ImagePlus, Paperclip, RotateCcw, Send, Trash2, X } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, Check, ExternalLink, FileText, ImagePlus, Link2, Paperclip, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
-import { VISA_LABEL, currentVisa, docState, fmtFr, nextIndice, type CprdNote, type CprdRow, type CprdSheet, type VisaCode } from '../../lib/cprd'
+import { VISA_LABEL, currentVisa, docState, fmtFr, fmtStamp, linkLabel, nextIndice, normalizeLink, safeHref, type CprdNote, type CprdRow, type CprdSheet, type VisaCode } from '../../lib/cprd'
 import { Button, Dialog, Spinner, cx } from '../../components/ui'
 import { notice } from '../../components/confirm'
 import { StatePill } from './parts'
@@ -43,6 +43,38 @@ const VISA_BTN: Record<Exclude<VisaCode, ''>, string> = {
   SO: 'border-line text-ink-2 bg-paper',
 }
 
+/** Date d'un visa : sur téléphone, une icône qui ouvre le calendrier ; sur ordinateur, le champ date */
+function VisaDate({ label, value, disabled, onChange }: { label: string; value: string; disabled: boolean; onChange: (d: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input type="date" aria-label={`Date du visa ${label}`} className="field h-7 w-[8.5rem] px-1.5 py-0 text-[0.75rem] max-sm:hidden" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <span className="relative sm:hidden">
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={`Date du visa ${label}${value ? ` : ${fmtFr(value)}` : ''}`}
+          title={value ? `Visa du ${fmtFr(value)}` : 'Date du visa'}
+          className={cx('grid size-7 place-items-center rounded-[5px] border border-line-2 text-ink-3 disabled:opacity-35', value && 'border-plan/40 text-plan')}
+          onClick={() => {
+            const el = ref.current
+            if (!el) return
+            try {
+              el.showPicker()
+            } catch {
+              el.focus()
+              el.click()
+            }
+          }}
+        >
+          <CalendarDays size={14} />
+        </button>
+        <input ref={ref} type="date" tabIndex={-1} aria-hidden className="pointer-events-none absolute inset-0 opacity-0" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      </span>
+    </>
+  )
+}
+
 export function RowPanel({
   row,
   sheet,
@@ -69,6 +101,14 @@ export function RowPanel({
   const [party, setParty] = useState('')
   const [images, setImages] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
+  const [link, setLink] = useState(row.link)
+  useEffect(() => setLink(row.link), [row.link])
+  const saveLink = () => {
+    const v = normalizeLink(link)
+    setLink(v)
+    if (v !== row.link) onChange({ ...row, link: v })
+  }
+  const href = safeHref(row.link)
   const fileRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const previews = useMemo(() => images.map((f) => URL.createObjectURL(f)), [images])
@@ -99,38 +139,75 @@ export function RowPanel({
 
   const byParty = (key: string) => notes.filter((n) => n.party === key).length
 
+  // Diffusion : toujours visible, en haut de la fiche
+  const bar = (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <StatePill state={state} extra={state === 'review' ? `${done}/${needed}` : undefined} />
+      {row.sent && <span className="text-[0.8125rem] font-medium">Diffusé le {fmtFr(row.sent)}</span>}
+      <span className="ml-auto flex flex-wrap gap-1.5">
+        {sheet.ged_url && !row.sent && (
+          <a href={sheet.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] border border-line bg-sheet px-2.5 text-[0.8438rem] font-medium text-ink hover:border-plan hover:text-plan">
+            <ExternalLink size={15} /> GED
+          </a>
+        )}
+        {!row.sent && (
+          <Button size="sm" variant="primary" icon={<Check size={15} />} onClick={() => onChange({ ...row, sent: today })}>
+            Marquer diffusé
+          </Button>
+        )}
+        {row.sent && (
+          <Button size="sm" icon={<RotateCcw size={15} />} title="Nouvel indice diffusé : les visas repartent de zéro" onClick={() => onChange({ ...row, sent: today, indice: nextIndice(row.indice) })}>
+            Rediffuser à l’indice {nextIndice(row.indice)}
+          </Button>
+        )}
+      </span>
+    </div>
+  )
+
   return (
-    <Dialog open onClose={onClose} wide title={[row.ref, row.title || 'Document sans titre'].filter(Boolean).join(' · ')}>
+    <Dialog open onClose={onClose} wide sheet bar={bar} title={[row.ref, row.title || 'Document sans titre'].filter(Boolean).join(' · ')}>
       <div className="grid gap-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.8125rem] text-ink-2">
-          <StatePill state={state} extra={state === 'review' ? `${done}/${needed}` : undefined} />
-          {row.kind && <span>{row.kind}</span>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-ink-2">
+          {row.kind && <span className="cprd-tag">{row.kind}</span>}
           {row.trigram && <span>Émetteur {row.trigram}</span>}
           {row.indice && <span>Indice {row.indice}</span>}
           {row.planned && <span>Prévu le {fmtFr(row.planned)}</span>}
-          {row.sent && <span className="font-medium text-ink">Diffusé le {fmtFr(row.sent)}</span>}
-          <span className="ml-auto flex flex-wrap gap-1.5">
-            {sheet.ged_url && !row.sent && (
-              <a href={sheet.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] border border-line px-2.5 text-[0.8438rem] font-medium text-ink hover:border-plan hover:text-plan">
-                <ExternalLink size={15} /> Diffuser dans la GED
+          {row.mod && (
+            <span className="text-ink-3">
+              Modifié le {fmtStamp(row.mod, true).replace(' ', ' à ')}
+              {row.mod_by ? ` par ${row.mod_by}` : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-1">
+          <label htmlFor="rp-link" className="flex items-center gap-1 text-[0.8125rem] font-semibold">
+            <Link2 size={14} className="text-ink-3" /> Lien du document <span className="font-normal text-ink-3">(GED, dossier partagé…)</span>
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              id="rp-link"
+              type="url"
+              inputMode="url"
+              className="field h-8 min-w-0 flex-1 py-0 text-[0.8438rem]"
+              placeholder="https://…"
+              maxLength={1000}
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              onBlur={saveLink}
+              onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+            />
+            {href && (
+              <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex h-8 max-w-[45%] shrink-0 items-center gap-1 rounded-[5px] border border-line px-2.5 text-[0.8438rem] font-medium text-ink hover:border-plan hover:text-plan" title={href}>
+                <ArrowUpRight size={15} className="shrink-0" /> <span className="truncate">{linkLabel(href)}</span>
               </a>
             )}
-            {!row.sent && (
-              <Button size="sm" variant="primary" icon={<Check size={15} />} onClick={() => onChange({ ...row, sent: today })}>
-                Marquer diffusé
-              </Button>
-            )}
-            {row.sent && (
-              <Button size="sm" icon={<RotateCcw size={15} />} title="Nouvel indice diffusé : les visas repartent de zéro" onClick={() => onChange({ ...row, sent: today, indice: nextIndice(row.indice) })}>
-                Rediffuser à l’indice {nextIndice(row.indice)}
-              </Button>
-            )}
-          </span>
+          </div>
         </div>
 
         <section aria-labelledby="rp-visas" className="grid gap-1">
           <h3 id="rp-visas" className="text-[0.8125rem] font-semibold">
-            Retours de visa <span className="font-normal text-ink-3">(cliquez le statut, puis joignez le retour ou une capture)</span>
+            Retours de visa <span className="font-normal text-ink-3">(touchez le statut ; 📎 pour joindre le retour)</span>
           </h3>
           <ul className="divide-y divide-line-2 rounded-[8px] border border-line-2">
             {sheet.parties.map((p) => {
@@ -139,53 +216,54 @@ export function RowPanel({
               const outdated = !!v?.s && !cur
               const n = byParty(p.key)
               return (
-                <li key={p.key} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
-                  <span className="w-12 shrink-0 text-[0.75rem] font-bold text-ink-3">{p.key}</span>
-                  <span className="min-w-0 flex-1 truncate text-[0.8438rem]">
-                    {p.label}
-                    {n > 0 && (
-                      <button type="button" className="ml-1.5 text-[0.75rem] text-plan hover:underline" onClick={() => setParty(p.key)}>
-                        {n} remarque{n > 1 ? 's' : ''}
-                      </button>
-                    )}
-                  </span>
-                  {
-                    <span className="flex items-center gap-1">
-                      {(['VSO', 'VAO', 'REF', 'SO'] as const).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          title={VISA_LABEL[s]}
-                          aria-pressed={v?.s === s}
-                          className={cx('h-6 rounded-[4px] border px-1.5 text-[0.7188rem] font-bold', v?.s === s ? VISA_BTN[s] : 'border-line-2 text-ink-3 hover:border-line hover:text-ink')}
-                          onClick={() => onChange(setVisa(row, p.key, v?.s === s ? '' : s, today))}
-                        >
-                          {s}
-                        </button>
-                      ))}
-                      <input
-                        type="date"
-                        aria-label={`Date du visa ${p.label}`}
-                        className="field h-6 w-[8.5rem] px-1.5 py-0 text-[0.75rem]"
-                        value={v?.d ?? ''}
-                        disabled={!v?.s}
-                        onChange={(e) => v?.s && onChange({ ...row, visas: { ...row.visas, [p.key]: { s: v.s, d: e.target.value || null } } })}
-                      />
-                      <button
-                        type="button"
-                        title={`Joindre le retour de visa ${p.label} (document ou capture)`}
-                        aria-label={`Joindre le retour de visa ${p.label}`}
-                        className="grid size-6 place-items-center rounded-[4px] border border-line-2 text-ink-3 hover:border-plan hover:text-plan"
-                        onClick={() => {
-                          setParty(p.key)
-                          fileRef.current?.click()
-                        }}
-                      >
-                        <Paperclip size={13} />
-                      </button>
+                <li key={p.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5">
+                  <span className="w-16 min-w-0 shrink-0 sm:w-auto sm:flex-1" title={p.label}>
+                    <span className="block text-[0.75rem] font-bold text-ink-2">
+                      {p.key}
+                      {v?.d && <span className="ml-1 font-medium text-ink-3 sm:hidden">{fmtFr(v.d).slice(0, 5)}</span>}
                     </span>
-                  }
-                  {outdated && <span className="w-full pl-14 text-[0.7188rem] text-ink-3">Visa de l’indice précédent : à reposer pour la nouvelle diffusion.</span>}
+                    <span className="block truncate text-[0.6875rem] text-ink-3 sm:text-[0.8125rem] sm:text-ink">
+                      {p.label}
+                      {n > 0 && (
+                        <button type="button" className="ml-1.5 text-plan hover:underline" onClick={() => setParty(p.key)}>
+                          {n} remarque{n > 1 ? 's' : ''}
+                        </button>
+                      )}
+                    </span>
+                  </span>
+                  <span className="ml-auto flex items-center gap-1">
+                    {(['VSO', 'VAO', 'REF', 'SO'] as const).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        title={VISA_LABEL[s]}
+                        aria-pressed={v?.s === s}
+                        className={cx('h-7 min-w-9 rounded-[5px] border px-1.5 text-[0.75rem] font-bold', v?.s === s ? VISA_BTN[s] : 'border-line-2 text-ink-3 hover:border-line hover:text-ink')}
+                        onClick={() => onChange(setVisa(row, p.key, v?.s === s ? '' : s, today))}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                    <VisaDate
+                      label={p.label}
+                      value={v?.d ?? ''}
+                      disabled={!v?.s}
+                      onChange={(d) => v?.s && onChange({ ...row, visas: { ...row.visas, [p.key]: { s: v.s, d: d || null } } })}
+                    />
+                    <button
+                      type="button"
+                      title={`Joindre le retour de visa ${p.label} (document ou capture)`}
+                      aria-label={`Joindre le retour de visa ${p.label}`}
+                      className="grid size-7 place-items-center rounded-[5px] border border-line-2 text-ink-3 hover:border-plan hover:text-plan"
+                      onClick={() => {
+                        setParty(p.key)
+                        fileRef.current?.click()
+                      }}
+                    >
+                      <Paperclip size={14} />
+                    </button>
+                  </span>
+                  {outdated && <span className="w-full text-[0.7188rem] text-ink-3">Visa de l’indice précédent : à reposer pour la nouvelle diffusion.</span>}
                 </li>
               )
             })}

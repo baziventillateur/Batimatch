@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, kpis, limitDate, newRow, normalizeRows, parseDate, partyKey } from './cprd'
+import { DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -56,5 +56,55 @@ describe('CPRD', () => {
   it('donne une clé courte et unique aux intervenants ajoutés', () => {
     expect(partyKey('Bureau d’études structure', [])).toBe('BDS')
     expect(partyKey('Bureau de contrôle', ['BDC'])).toBe('BDC2')
+  })
+
+  it('reporte dans la liste complète ce qui change dans la grille filtrée', () => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => row({ id, title: id }))
+    const all = [a, b, c, d]
+    const before = [b, d] // filtre actif : b et d visibles
+    const n1 = row({ id: 'n1' })
+    const n0 = row({ id: 'n0' })
+    // b modifié, d supprimé, n1 ajouté après b, n0 ajouté en tête
+    const after = [n0, { ...b, title: 'B' }, n1]
+    expect(mergeVisible(all, before, after).map((r) => `${r.id}:${r.title}`)).toEqual(['a:a', 'n0:Plan', 'b:B', 'n1:Plan', 'c:c'])
+    // Rien de visible : les nouvelles lignes vont à la fin
+    expect(mergeVisible(all, [], [n1]).map((r) => r.id)).toEqual(['a', 'b', 'c', 'd', 'n1'])
+  })
+
+  it('date et signe les lignes modifiées seulement', () => {
+    const a = row({ id: 'a' })
+    const b = row({ id: 'b' })
+    const blank = { ...newRow(), id: 'z' }
+    const out = stampRows([a, b], [a, { ...b, sent: '2027-01-02' }, blank, row({ id: 'c' })], 'Ideup', '2027-01-02T10:00:00.000Z')
+    expect(out[0]).toBe(a)
+    expect(out[1].mod).toBe('2027-01-02T10:00:00.000Z')
+    expect(out[1].mod_by).toBe('Ideup')
+    expect(out[2].mod).toBeUndefined()
+    expect(out[3].mod_by).toBe('Ideup')
+    // Même contenu dans un nouvel objet : pas de nouvelle date
+    expect(stampRows([out[1]], [{ ...out[1] }], 'EG', '2027-02-01T00:00:00.000Z')[0].mod).toBe('2027-01-02T10:00:00.000Z')
+  })
+
+  it('filtre par période', () => {
+    const t = '2027-03-10'
+    expect(inPeriod('2027-03-10', 'today', t)).toBe(true)
+    expect(inPeriod('2027-03-04', 'last7', t)).toBe(true)
+    expect(inPeriod('2027-03-03', 'last7', t)).toBe(false)
+    expect(inPeriod('2027-03-16', 'next7', t)).toBe(true)
+    expect(inPeriod('2027-02-09', 'last30', t)).toBe(true)
+    expect(inPeriod('2027-02-08', 'last30', t)).toBe(false)
+    expect(inPeriod('2027-03-17', 'next7', t)).toBe(false)
+    expect(inPeriod(null, 'today', t)).toBe(false)
+  })
+
+  it('ne rend cliquables que les liens http(s)', () => {
+    expect(normalizeLink('www.idcapture.fr/doc/12')).toBe('https://www.idcapture.fr/doc/12')
+    expect(normalizeLink(' https://x.fr ')).toBe('https://x.fr')
+    expect(normalizeLink('voir GED')).toBe('voir GED')
+    expect(safeHref('javascript:alert(1)')).toBeNull()
+    expect(safeHref('voir GED')).toBeNull()
+    expect(safeHref('https://x.fr/a b')).toBe('https://x.fr/a%20b')
+    expect(normalizeRows([{ id: 'a', link: 'https://x.fr', mod: '2027-01-01T10:00:00Z', mod_by: 'EG' }])[0]).toMatchObject({ link: 'https://x.fr', mod: '2027-01-01T10:00:00Z', mod_by: 'EG' })
+    expect(normalizeRows([{ id: 'a', mod: 'hier' }])[0].mod).toBeNull()
   })
 })

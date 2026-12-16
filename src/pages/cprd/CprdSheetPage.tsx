@@ -1,7 +1,7 @@
 // CPRD d'une entreprise : la grille de ses documents, partagée entre l'entreprise et l'entreprise générale
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, ChevronLeft, CloudOff, Copy, Download, ExternalLink, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
+import { Check, ChevronLeft, CloudOff, Copy, Download, ExternalLink, Info, MoreHorizontal, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import {
@@ -9,8 +9,10 @@ import {
   inviteUrl,
   isBlank,
   kpis,
+  mergeVisible,
   newRow,
   partyKey,
+  stampRows,
   todayIso,
   type CprdNote,
   type CprdParty,
@@ -18,9 +20,10 @@ import {
   type CprdSheet,
   type CprdStatus,
 } from '../../lib/cprd'
-import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../../components/ui'
+import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
-import { CprdGrid, type GridCtx } from './CprdGrid'
+import { CprdGrid, useColumnWidths, type GridCtx } from './CprdGrid'
+import { FilterBar, FilterResult, NO_FILTER, ViewMenu, isFiltered, kindCounts, matchRow, type CprdFilter } from './Filters'
 import { RowPanel } from './RowPanel'
 import { KpiStrip, StatusChip } from './parts'
 import { copyText } from './CprdProject'
@@ -36,12 +39,8 @@ const readCols = (): { visas: boolean; planning: boolean } => {
   }
 }
 
-/** Lignes vides laissées en fin de grille : pas enregistrées */
-const trimEnd = (rows: CprdRow[]) => {
-  let n = rows.length
-  while (n > 0 && isBlank(rows[n - 1]) && !Object.keys(rows[n - 1].visas).length) n--
-  return rows.slice(0, n)
-}
+/** Lignes vides (sans visa) : pas enregistrées, où qu'elles soient dans la grille */
+const withoutBlank = (rows: CprdRow[]) => rows.filter((r) => !isBlank(r) || Object.keys(r.visas).length > 0)
 
 const withBlankRows = (rows: CprdRow[], trigram: string) => (rows.length ? rows : Array.from({ length: 6 }, () => newRow(trigram)))
 
@@ -60,7 +59,24 @@ export default function CprdSheetPage() {
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [height, setHeight] = useState(480)
+  const [filter, setFilterState] = useState<CprdFilter>(NO_FILTER)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(null), 2600)
+    return () => window.clearTimeout(t)
+  }, [toast])
+  const { widths, resize, reset: resetWidths } = useColumnWidths()
   const gridBox = useRef<HTMLDivElement>(null)
+  // Lignes ajoutées ou modifiées sous un filtre : elles restent affichées jusqu'au prochain changement de filtre
+  const keep = useRef(new Set<string>())
+  const setFilter = useCallback((f: CprdFilter) => {
+    keep.current = new Set()
+    setFilterState(f)
+  }, [])
+  // Qui modifie : l'entreprise, ou l'entreprise générale
+  const author = useRef('')
 
   // État d'enregistrement gardé hors du rendu : les minuteries et les rechargements le lisent à jour
   const live = useRef({ rows: [] as CprdRow[], version: 1, dirty: false, saving: false, blocked: false, timer: 0 })
@@ -100,7 +116,7 @@ export default function CprdSheetPage() {
     setSaveState('saving')
     let ok = false
     try {
-      l.version = await api.saveCprdRows(sid, trimEnd(l.rows), l.version)
+      l.version = await api.saveCprdRows(sid, withoutBlank(l.rows), l.version)
       ok = true
       setSaveState(l.dirty ? 'dirty' : 'saved')
     } catch (e) {
@@ -117,9 +133,10 @@ export default function CprdSheetPage() {
   }, [sid])
 
   const change = useCallback(
-    (next: CprdRow[]) => {
-      setRows(next)
+    (raw: CprdRow[]) => {
       const l = live.current
+      const next = stampRows(l.rows, raw, author.current)
+      setRows(next)
       l.rows = next
       l.dirty = true
       if (l.blocked) return
@@ -171,7 +188,7 @@ export default function CprdSheetPage() {
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [sheet?.id, sheet?.status])
+  }, [sheet?.id, sheet?.status, helpOpen, filter])
 
   const notesByRow = useMemo(() => {
     const m: Record<string, number> = {}
@@ -179,14 +196,45 @@ export default function CprdSheetPage() {
     return m
   }, [notes])
   const onOpen = useCallback((id: string) => setOpenRow(id), [])
+  // Types employés (et type donné aux nouvelles lignes sous un filtre de type) : stables tant que la liste ne change pas
+  const kindList = kindCounts(rows).kinds
+  const kindsKey = kindList.map((x) => x.label).join('\n')
+  const kinds = useMemo(() => (kindsKey ? kindsKey.split('\n') : []), [kindsKey])
+  const defaultKind = filter.kinds.length === 1 && filter.kinds[0] ? (kindList.find((x) => x.key === filter.kinds[0])?.label ?? '') : ''
   const ctx: GridCtx | null = useMemo(
     () =>
       sheet
-        ? { parties: sheet.parties, visaWeeks: sheet.visa_weeks, owner: sheet.role === 'owner', today, trigram: sheet.trigram, notes: notesByRow, showVisas: cols.visas, showPlanning: cols.planning, onOpen }
+        ? {
+            parties: sheet.parties,
+            visaWeeks: sheet.visa_weeks,
+            owner: sheet.role === 'owner',
+            today,
+            trigram: sheet.trigram,
+            notes: notesByRow,
+            showVisas: cols.visas,
+            showPlanning: cols.planning,
+            kinds,
+            defaultKind,
+            onOpen,
+          }
         : null,
-    [sheet, today, notesByRow, cols, onOpen],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
+  const filtered = isFiltered(filter)
+  const visible = useMemo(
+    () => (sheet && filtered ? rows.filter((r) => keep.current.has(r.id) || matchRow(r, filter, sheet.parties, sheet.visa_weeks, today)) : rows),
+    [rows, filter, filtered, sheet, today],
+  )
+  const onGridChange = useCallback(
+    (after: CprdRow[]) => {
+      if (!filtered) return change(after)
+      const before = new Map(visible.map((r) => [r.id, r]))
+      for (const r of after) if (before.get(r.id) !== r) keep.current.add(r.id)
+      change(mergeVisible(live.current.rows, visible, after))
+    },
+    [filtered, visible, change],
+  )
 
   if (error) return <ErrorBox message={error} onRetry={load} />
   if (sheet === null)
@@ -198,6 +246,7 @@ export default function CprdSheetPage() {
   if (sheet === undefined || !ctx || !k) return <Loading label="Chargement du CPRD" />
   const s = sheet
   const owner = s.role === 'owner'
+  author.current = owner ? 'Entreprise générale' : s.company_name
 
   const setStatus = async (status: CprdStatus, confirmText?: string, ok?: string) => {
     if (confirmText && !(await ask(confirmText, { danger: false, ok }))) return
@@ -244,7 +293,7 @@ export default function CprdSheetPage() {
               </>
             ),
           }
-        : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>Rouvrir</Button> }
+        : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft', `Rouvrir le CPRD de ${s.company_name} ? Il repasse en préparation : l’entreprise pourra modifier sa liste et devra la renvoyer.`, 'Rouvrir')}>Rouvrir le CPRD</Button> }
     : s.status === 'draft'
       ? {
           text: 'Listez vos documents (vous pouvez coller depuis Excel) avec leur trigramme et leur date de diffusion prévue, puis envoyez-les pour validation.',
@@ -273,7 +322,7 @@ export default function CprdSheetPage() {
         <ChevronLeft size={15} /> {owner ? `CPRD ${s.project_name}` : 'Mes CPRD'}
       </Link>
 
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+      <div className="flex items-end justify-between gap-x-4 gap-y-2 sm:flex-wrap">
         <div className="min-w-0">
           <p className="truncate text-[0.75rem] font-semibold text-ink-3">
             CPRD · {s.project_name}
@@ -285,7 +334,59 @@ export default function CprdSheetPage() {
             <SaveBadge state={saveState} onRetry={flush} onReload={load} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Téléphone : les actions secondaires dans un menu, pour laisser la place à la grille */}
+        <div className="-mr-1.5 sm:hidden">
+          <Menu label="Actions du CPRD" icon={<MoreHorizontal size={20} />}>
+            {(close) => (
+              <>
+                {s.ged_url && (
+                  <MenuItem
+                    icon={<ExternalLink />}
+                    onClick={() => {
+                      window.open(s.ged_url, '_blank', 'noopener,noreferrer')
+                      close()
+                    }}
+                  >
+                    Ouvrir la GED
+                  </MenuItem>
+                )}
+                {owner && s.token && (
+                  <MenuItem
+                    icon={<Copy />}
+                    onClick={async () => {
+                      close()
+                      if (await copyText(inviteUrl(s.token!))) setToast('Lien de l’entreprise copié : envoyez-le-lui.')
+                    }}
+                  >
+                    Copier le lien de l’entreprise
+                  </MenuItem>
+                )}
+                {owner && (
+                  <MenuItem
+                    icon={<Settings2 />}
+                    onClick={() => {
+                      close()
+                      setSettings(true)
+                    }}
+                  >
+                    Réglages
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={<Download />}
+                  onClick={async () => {
+                    close()
+                    const { exportCprd } = await import('../../lib/cprdExport')
+                    exportCprd({ ...s, rows }).catch((e) => notice(errorMessage(e)))
+                  }}
+                >
+                  Exporter en Excel
+                </MenuItem>
+              </>
+            )}
+          </Menu>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:hidden">
           {s.ged_url && (
             <a href={s.ged_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-[5px] px-2.5 text-[0.8438rem] font-medium text-ink-2 hover:bg-paper hover:text-ink" title="Ouvrir la GED (ID Capture) pour diffuser les documents">
               <ExternalLink size={15} /> GED
@@ -325,30 +426,27 @@ export default function CprdSheetPage() {
         </div>
       </div>
 
-      <div className={cx('flex flex-wrap items-center gap-2 rounded-[8px] border px-3 py-2 text-[0.8438rem]', guide.tone === 'warn' ? 'border-warn/30 bg-warn-soft/70' : guide.tone === 'good' ? 'border-good/25 bg-good-soft/60' : guide.tone === 'plan' ? 'border-plan/25 bg-plan-soft/60' : 'border-line-2 bg-sheet')}>
-        <span className="min-w-0 flex-1">{guide.text}</span>
+      {/* Sur téléphone, l'aide tient sur une ligne : le « i » la déplie */}
+      <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[8px] border px-2.5 py-1.5 text-[0.8125rem] sm:px-3 sm:py-2 sm:text-[0.8438rem]', guide.tone === 'warn' ? 'border-warn/30 bg-warn-soft/70' : guide.tone === 'good' ? 'border-good/25 bg-good-soft/60' : guide.tone === 'plan' ? 'border-plan/25 bg-plan-soft/60' : 'border-line-2 bg-sheet')}>
+        <span className={cx('min-w-0 flex-1', !helpOpen && 'max-sm:truncate')}>{guide.text}</span>
+        <button type="button" className="grid size-6 shrink-0 place-items-center rounded-full text-ink-3 hover:text-ink sm:hidden" aria-label={helpOpen ? 'Replier l’aide' : 'Lire l’aide en entier'} aria-expanded={helpOpen} onClick={() => setHelpOpen((o) => !o)}>
+          <Info size={15} />
+        </button>
         {guide.action && <span className="flex flex-wrap gap-1.5">{guide.action}</span>}
       </div>
 
-      <KpiStrip k={k} />
+      <KpiStrip k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter(NO_FILTER)} />
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-[0.75rem] text-ink-3">Colonnes :</span>
-        {(
-          [
-            ['visas', 'Visas'],
-            ['planning', 'Rétroplanning'],
-          ] as const
-        ).map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={cols[key]} onClick={() => toggleCol(key)} className={cx('inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[0.75rem] font-medium', cols[key] ? 'border-plan/40 bg-plan-soft text-plan' : 'border-line-2 text-ink-3 hover:text-ink')}>
-            {cols[key] ? <Check size={12} strokeWidth={3} /> : <Plus size={12} />} {label}
-          </button>
-        ))}
-        <span className="ml-auto hidden text-[0.75rem] text-ink-3 md:inline">Collez depuis Excel avec Ctrl+V · Entrée pour modifier une case · clic droit pour insérer ou supprimer une ligne</span>
-      </div>
+      <FilterBar
+        rows={rows}
+        filter={filter}
+        onFilter={setFilter}
+        menu={<ViewMenu cols={cols} onToggle={toggleCol} customWidths={Object.keys(widths).length > 0} onResetWidths={resetWidths} />}
+      />
+      {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
 
       <div ref={gridBox}>
-        <CprdGrid rows={rows} onChange={change} ctx={ctx} height={height} />
+        <CprdGrid rows={visible} onChange={onGridChange} ctx={ctx} height={height} widths={widths} onResize={resize} />
       </div>
 
       {open && (
@@ -358,7 +456,10 @@ export default function CprdSheetPage() {
           today={today}
           meId={userId ?? undefined}
           notes={notes.filter((n) => n.row_id === open.id)}
-          onChange={(r) => change(rows.map((x) => (x.id === r.id ? r : x)))}
+          onChange={(r) => {
+            if (filtered) keep.current.add(r.id)
+            change(live.current.rows.map((x) => (x.id === r.id ? r : x)))
+          }}
           onNote={(n) => setNotes((xs) => [...xs, n])}
           onDeleteNote={async (id) => {
             try {
@@ -372,6 +473,11 @@ export default function CprdSheetPage() {
         />
       )}
       {settings && owner && <SettingsDialog sheet={s} onClose={() => setSettings(false)} onSaved={load} />}
+      {toast && (
+        <div role="status" className="anim-rise fixed inset-x-3 bottom-4 z-50 mx-auto flex max-w-sm items-center gap-2 rounded-lg bg-night px-3.5 py-2.5 text-[0.875rem] text-white shadow-[var(--shadow-3)]">
+          <Check size={16} className="shrink-0 text-good" /> {toast}
+        </div>
+      )}
     </div>
   )
 }

@@ -37,25 +37,36 @@ export function DocBar({ k, className }: { k: CprdKpis; className?: string }) {
   )
 }
 
-export function Kpi({ label, value, tone, hint }: { label: string; value: ReactNode; tone?: 'bad' | 'warn' | 'good'; hint?: string }) {
+type Pick = 'sent' | 'ok' | 'late' | 'beyond' | 'refused'
+
+export function Kpi({ label, value, tone, hint, pressed, onClick }: { label: string; value: ReactNode; tone?: 'bad' | 'warn' | 'good'; hint?: string; pressed?: boolean; onClick?: () => void }) {
+  const body = (
+    <>
+      <p className="truncate text-[0.625rem] text-ink-3 sm:text-[0.6875rem]">{label}</p>
+      <p className={cx('num text-[0.9375rem] leading-tight font-bold sm:text-[1rem]', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : tone === 'good' ? 'text-good' : 'text-ink')}>{value}</p>
+    </>
+  )
+  const cls = 'min-w-0 rounded-[7px] border bg-sheet px-1.5 py-0.5 text-left sm:px-2.5 sm:py-1'
+  if (!onClick) return <div className={cx(cls, 'border-line-2')} title={hint}>{body}</div>
   return (
-    <div className="min-w-0 rounded-[8px] border border-line-2 bg-sheet px-2.5 py-1" title={hint}>
-      <p className="truncate text-[0.6875rem] text-ink-3">{label}</p>
-      <p className={cx('num text-[1rem] leading-tight font-bold', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : tone === 'good' ? 'text-good' : 'text-ink')}>{value}</p>
-    </div>
+    <button type="button" aria-pressed={pressed} title={hint} onClick={onClick} className={cx(cls, 'transition-colors', pressed ? 'border-plan bg-plan-soft ring-1 ring-plan' : 'border-line-2 hover:border-line')}>
+      {body}
+    </button>
   )
 }
 
-export function KpiStrip({ k, companies }: { k: CprdKpis; companies?: number }) {
+export function KpiStrip({ k, companies, active, onPick, onAll }: { k: CprdKpis; companies?: number; active?: Pick | null; onPick?: (s: Pick | null) => void; onAll?: () => void }) {
+  // Une tuile cliquée filtre la grille sur ces documents ; « Documents » ou un second clic montre tout
+  const pick = (s: Pick) => onPick && (() => onPick(active === s ? null : s))
   return (
-    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+    <div className="grid grid-cols-6 gap-1 sm:gap-1.5">
       {companies != null && <Kpi label="Entreprises" value={companies} />}
-      <Kpi label="Documents" value={k.total} />
-      <Kpi label="Diffusés" value={k.sent} />
-      <Kpi label="Visés" value={k.ok} tone={k.ok && k.ok === k.total ? 'good' : undefined} />
-      <Kpi label="En retard" value={k.late} tone={k.late ? 'bad' : undefined} hint="Date de diffusion prévue dépassée, document non diffusé" />
-      <Kpi label="Hors délai" value={k.beyond} tone={k.beyond ? 'warn' : undefined} hint="Diffusion prévue après la date limite du rétroplanning" />
-      {companies == null && <Kpi label="Refusés" value={k.refused} tone={k.refused ? 'bad' : undefined} />}
+      <Kpi label="Documents" value={k.total} onClick={onAll} hint={onAll ? 'Tout afficher' : undefined} />
+      <Kpi label="Diffusés" value={k.sent} onClick={pick('sent')} pressed={active === 'sent'} hint={onPick ? 'Voir les documents diffusés' : undefined} />
+      <Kpi label="Visés" value={k.ok} tone={k.ok && k.ok === k.total ? 'good' : undefined} onClick={pick('ok')} pressed={active === 'ok'} hint={onPick ? 'Voir les documents visés' : undefined} />
+      <Kpi label="En retard" value={k.late} tone={k.late ? 'bad' : undefined} onClick={pick('late')} pressed={active === 'late'} hint="Date de diffusion prévue dépassée, document non diffusé" />
+      <Kpi label="Hors délai" value={k.beyond} tone={k.beyond ? 'warn' : undefined} onClick={pick('beyond')} pressed={active === 'beyond'} hint="Diffusion prévue après la date limite du rétroplanning" />
+      {companies == null && <Kpi label="Refusés" value={k.refused} tone={k.refused ? 'bad' : undefined} onClick={pick('refused')} pressed={active === 'refused'} hint={onPick ? 'Voir les documents refusés' : undefined} />}
     </div>
   )
 }
