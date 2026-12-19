@@ -50,5 +50,27 @@ on conflict (id) do update set
 insert into public.example_template (id, data, updated_at)
 values (1, $exemple$${json}$exemple$::jsonb, now())
 on conflict (id) do update set data = excluded.data, updated_at = now();
+
+-- Exemples déjà ouverts avant l'arrivée des CPRD : on leur ajoute ceux du modèle (une seule fois),
+-- au nom de l'acheteur propriétaire pour que les remarques soient signées par lui.
+do $cprd$
+declare
+  r record;
+  t jsonb;
+begin
+  select data into t from public.example_template where id = 1;
+  if t is null or jsonb_array_length(coalesce(t -> 'cprd', '[]'::jsonb)) = 0 then
+    return;
+  end if;
+  for r in
+    select p.id, p.owner_id from public.projects p
+    where p.is_example and not exists (select 1 from public.cprd_sheets s where s.project_id = p.id)
+  loop
+    perform set_config('request.jwt.claim.sub', r.owner_id::text, true);
+    perform public.example_add_cprd(r.id, t, (now() at time zone 'Europe/Paris')::date, now());
+  end loop;
+  perform set_config('request.jwt.claim.sub', '', true);
+end
+$cprd$;
 `
 }

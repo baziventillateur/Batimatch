@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, ChevronLeft, ChevronRight, Copy, Mail, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import type { ProjectListItem } from '../../data/backend'
-import { fmtShort, inviteUrl, kpis, type CprdSheet } from '../../lib/cprd'
+import { fmtShort, inviteUrl, kpis, type CprdSheet, lotText } from '../../lib/cprd'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
 import { DocBar, KpiStrip, StatusChip, sumKpis } from './parts'
@@ -111,7 +111,7 @@ export default function CprdProject() {
                       <StatusChip status={s.status} />
                     </span>
                     <span className="block truncate text-[0.7812rem] text-ink-3">
-                      {[s.lot_name && `Lot ${s.lot_name}`, `${sk.total} document${sk.total > 1 ? 's' : ''}`, `${sk.sent} diffusé${sk.sent > 1 ? 's' : ''}`, `${sk.ok} visé${sk.ok > 1 ? 's' : ''}`, sk.next && `prochaine diffusion le ${fmtShort(sk.next)}`, !s.members && 'lien pas encore ouvert']
+                      {[s.lot_name && lotText(s.lot_name), `${sk.total} document${sk.total > 1 ? 's' : ''}`, `${sk.sent} diffusé${sk.sent > 1 ? 's' : ''}`, `${sk.ok} visé${sk.ok > 1 ? 's' : ''}`, sk.next && `prochaine diffusion le ${fmtShort(sk.next)}`, !s.members && 'lien pas encore ouvert']
                         .filter(Boolean)
                         .join(', ')}
                     </span>

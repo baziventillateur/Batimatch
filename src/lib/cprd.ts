@@ -199,6 +199,9 @@ export function normalizeRows(raw: unknown): CprdRow[] {
     })
 }
 
+/** « Lot 05 – Menuiseries » : on n'ajoute « Lot » que si le code ne le porte pas déjà */
+export const lotText = (lotName: string) => (/^lot\b/i.test(lotName.trim()) ? lotName.trim() : `Lot ${lotName.trim()}`)
+
 // ─── Lien d'une ligne ────────────────────────────────────────────────────────
 /** Lien saisi ou collé : « www.site.fr/x » devient « https://www.site.fr/x » ; un texte qui n'est pas une adresse reste tel quel */
 export function normalizeLink(v: string): string {

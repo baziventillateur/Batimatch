@@ -442,6 +442,11 @@ export function createMockBackend(): Backend {
       db.offers.push(...r.offers)
       db.reviews.push(...r.reviews)
       db.comments.push(...r.comments)
+      db.cprd = [...(db.cprd ?? []), ...r.cprd]
+      db.cprdMembers = [...(db.cprdMembers ?? []), ...r.cprdMembers]
+      const meP = db.profiles.find((p) => p.id === uidMe)
+      const author = (meP && ([meP.first_name, meP.last_name].filter(Boolean).join(' ') || meP.company_name || meP.email)) || ''
+      db.cprdNotes = [...(db.cprdNotes ?? []), ...r.cprdNotes.map((n) => ({ ...n, author_name: author }))]
       save()
       return delay(r.project.id)
     },
@@ -893,7 +898,7 @@ export function createMockBackend(): Backend {
           ...clone(s),
           ged_url: s.ged_url ?? '',
           project_name: p.name,
-          lot_name: l ? [l.code, l.name].filter(Boolean).join(' ') : null,
+          lot_name: l ? (!l.name || (l.code ?? '').toLowerCase().includes(l.name.toLowerCase()) ? l.code : l.code ? `${l.code} – ${l.name}` : l.name) || null : null,
           role: owner ? 'owner' : 'company',
           token: owner ? s.token : null,
           members: members.filter((m) => m.sheet_id === s.id).length,

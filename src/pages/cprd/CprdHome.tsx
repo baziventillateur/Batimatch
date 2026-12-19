@@ -5,7 +5,7 @@ import { ChevronRight, FolderKanban, Plus } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { fmtShort, kpis, type CprdSheet } from '../../lib/cprd'
+import { fmtShort, kpis, type CprdSheet, lotText } from '../../lib/cprd'
 import { Button, Dialog, ErrorBox, Field, Loading, Spinner, cx } from '../../components/ui'
 import { DocBar, StatusChip, sumKpis } from './parts'
 
@@ -122,7 +122,7 @@ export default function CprdHome() {
                       <span className="block truncate font-semibold">{s.project_name}</span>
                       <span className="block truncate text-[0.7812rem] text-ink-3">
                         {s.company_name}
-                        {s.lot_name ? `, lot ${s.lot_name}` : ''} : {k.total} document{k.total > 1 ? 's' : ''}, {k.sent} diffusé{k.sent > 1 ? 's' : ''}
+                        {s.lot_name ? `, ${lotText(s.lot_name).replace(/^Lot/, 'lot')}` : ''} : {k.total} document{k.total > 1 ? 's' : ''}, {k.sent} diffusé{k.sent > 1 ? 's' : ''}
                       </span>
                     </span>
                     {k.late > 0 && <span className="shrink-0 rounded-full bg-bad-soft px-2 py-0.5 text-[0.75rem] font-semibold text-bad">{k.late} en retard</span>}

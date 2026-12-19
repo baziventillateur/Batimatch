@@ -401,6 +401,23 @@ assert.ok((await as(B, `select * from public.offer_reviews where lot_id = any($1
 assert.ok((await as(B, `select * from public.offer_comments where lot_id = any($1)`, [exIds])).rows.length > 0)
 const exMembers = (await as(B, `select m.user_id, p.logo_url from public.project_members m join public.profiles p on p.id = m.user_id where m.project_id = $1`, [ex])).rows
 assert.ok(exMembers.length >= 10 && exMembers.every((m) => m.logo_url?.startsWith('exemple/logos/')), 'entreprises visibles avec leur logo')
+// CPRD de l'exemple : visibles de l'acheteur, dates calculées au jour de la copie, remarques signées par lui
+const exCprd = (await as(B, `select public.cprd_list() as l`)).rows[0].l.filter((x) => x.project_id === ex)
+assert.ok(exCprd.length >= 5, 'CPRD de l’exemple')
+assert.deepEqual([...new Set(exCprd.map((x) => x.status))].sort(), ['draft', 'proposed', 'validated'])
+assert.ok(exCprd.every((x) => x.lot_id && x.role === 'owner'))
+const goSheet = exCprd.find((x) => x.trigram === 'BDO')
+assert.ok(goSheet.rows.length >= 15 && /^\d{4}-\d{2}-\d{2}$/.test(goSheet.rows[0].planned) && /Z$/.test(goSheet.rows[0].mod), 'lignes datées')
+assert.ok(goSheet.members >= 1, 'entreprise fictive rattachée')
+const exNotes = (await as(B, `select author_id from public.cprd_notes where sheet_id = $1`, [goSheet.id])).rows
+assert.ok(exNotes.length >= 2 && exNotes.every((n) => n.author_id === B), 'remarques signées par l’acheteur')
+assert.equal((await as(C1, `select * from public.cprd_sheets where project_id = $1`, [ex])).rows.length, 0)
+// Un exemple ouvert avant les CPRD les reçoit en relançant example.sql, une seule fois
+await db.exec(`delete from public.cprd_sheets where project_id = '${ex}'`)
+await db.exec(example)
+await db.exec(example)
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_sheets where project_id = $1`, [ex])).rows[0].n, exCprd.length, 'CPRD ajoutés à un exemple existant')
+assert.ok((await db.query(`select count(*)::int as n from public.cprd_notes n join public.cprd_sheets s on s.id = n.sheet_id where s.project_id = $1 and n.author_id = $2`, [ex, B])).rows[0].n >= 2)
 // Accepter la demande en attente ne crée ni alerte ni e-mail
 const pendingRow = (await as(B, `select lot_id, user_id from public.lot_access where lot_id = any($1) and status = 'pending'`, [exIds])).rows[0]
 await as(B, `update public.lot_access set status = 'approved', decided_at = now() where lot_id = $1 and user_id = $2`, [pendingRow.lot_id, pendingRow.user_id])
@@ -534,7 +551,7 @@ await fails(C1, `select public.cprd_set_status('${sheet.id}', 'draft')`, 'l’en
 const note = await as(C1, `insert into public.cprd_notes (sheet_id, row_id, party, body, images) values ($1, 'r1', 'BC', 'Indice B diffusé', '[]') returning author_id, author_name`, [sheet.id])
 assert.equal(note.rows[0].author_id, C1)
 assert.ok(note.rows[0].author_name)
-assert.equal((await as(B, `select * from public.cprd_notes`)).rows.length, 1)
+assert.equal((await as(B, `select * from public.cprd_notes where sheet_id = $1`, [sheet.id])).rows.length, 1)
 assert.equal((await as(C2, `select * from public.cprd_notes`)).rows.length, 0)
 await fails(C2, `insert into public.cprd_notes (sheet_id, row_id, body) values ('${sheet.id}', 'r1', 'intrus')`, 'remarque sur un CPRD étranger')
 await as(C1, `insert into storage.objects (bucket_id, name) values ('cprd-files', '${sheet.id}/capture.png')`)

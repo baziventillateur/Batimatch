@@ -1877,6 +1877,1760 @@ values (1, $exemple${
    "reviews": [],
    "comments": []
   }
+ ],
+ "cprd": [
+  {
+   "key": "go",
+   "lot": "go",
+   "company_name": "Bâtisseurs de l’Oise",
+   "company_email": "nathalie.garnier@batisseurs-oise.example",
+   "trigram": "BDO",
+   "status": "validated",
+   "visa_weeks": 6,
+   "ged_url": "https://example.com/ged/clos-des-lilas",
+   "member": "e0e0e0e0-0000-4000-8000-000000000004",
+   "joined": -65,
+   "created": -66,
+   "rows": [
+    {
+     "id": "go-01",
+     "ref": "GO-001",
+     "title": "Note d’hypothèses et descente de charges",
+     "kind": "Note de calcul",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -62,
+     "sent": -60,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/GO-001",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -52
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -48
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -49
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -46
+      }
+     },
+     "mod": -45.5833,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-02",
+     "ref": "GO-002",
+     "title": "Plan d’installation de chantier (PIC)",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -58,
+     "sent": -58,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -52
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -51
+      }
+     },
+     "mod": -50.2812,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-03",
+     "ref": "GO-003",
+     "title": "Méthodologie de levage et plan de rotation de grue",
+     "kind": "Méthodologie",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -45,
+     "sent": -44,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -36
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -38
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -35
+      }
+     },
+     "mod": -34.3958,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-04",
+     "ref": "GO-010",
+     "title": "Note de calcul des fondations (semelles et longrines)",
+     "kind": "Note de calcul",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -50,
+     "sent": -49,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/GO-010",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -38
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -40
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -36
+      }
+     },
+     "mod": -35.5104,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-05",
+     "ref": "GO-011",
+     "title": "Plan de fondations et longrines",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "B",
+     "planned": -48,
+     "sent": -30,
+     "need": null,
+     "supply": null,
+     "note": "Indice B : ferraillage des longrines repris après le refus du BC",
+     "link": "https://example.com/ged/clos-des-lilas/GO-011",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -25
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -22
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -24
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -21
+      }
+     },
+     "mod": -20.6667,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-06",
+     "ref": "GO-012",
+     "title": "Fiche technique béton C25/30 XC1 (fondations)",
+     "kind": "Fiche technique",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -40,
+     "sent": -40,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -33
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -35
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -32
+      }
+     },
+     "mod": -31.3646,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-07",
+     "ref": "GO-013",
+     "title": "PV d’essais d’écrasement béton (fondations)",
+     "kind": "PV d’essai",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -14,
+     "sent": -12,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -6
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -7
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -5
+      }
+     },
+     "mod": -4.4792,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-08",
+     "ref": "GO-020",
+     "title": "Plan de coffrage du sous-sol",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -35,
+     "sent": -33,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/GO-020",
+     "visas": {
+      "ARC": {
+       "s": "VAO",
+       "d": -20
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -22
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -21
+      }
+     },
+     "mod": -19.5937,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-09",
+     "ref": "GO-021",
+     "title": "Plan d’armatures des voiles du sous-sol",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -33,
+     "sent": -31,
+     "need": null,
+     "supply": null,
+     "note": "Refus BC : rediffusion à l’indice B attendue",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "REF",
+       "d": -18
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VAO",
+       "d": -20
+      }
+     },
+     "mod": -17.3333,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-10",
+     "ref": "GO-022",
+     "title": "Plan de réservations du sous-sol (synthèse des lots techniques)",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -20,
+     "sent": -19,
+     "need": 30,
+     "supply": 0,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -10
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "VSO",
+       "d": -9
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -12
+      }
+     },
+     "mod": -8.4479,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-11",
+     "ref": "GO-023",
+     "title": "Plan des traitements acoustiques (désolidarisation des escaliers)",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -9,
+     "sent": -8,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -3
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "VAO",
+       "d": -2
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      }
+     },
+     "mod": -1.5625,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "go-12",
+     "ref": "GO-030",
+     "title": "Plan de coffrage du RDC",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -6,
+     "sent": null,
+     "need": 45,
+     "supply": 1,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.2604,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-13",
+     "ref": "GO-031",
+     "title": "Plan d’armatures du RDC",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -2,
+     "sent": null,
+     "need": 40,
+     "supply": 2,
+     "note": "Attente du retour BC sur GO-021",
+     "link": "",
+     "visas": {},
+     "mod": -63.4167,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-14",
+     "ref": "GO-032",
+     "title": "Note de calcul des prédalles et dalles",
+     "kind": "Note de calcul",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": 3,
+     "sent": null,
+     "need": 45,
+     "supply": 3,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.5312,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-15",
+     "ref": "GO-033",
+     "title": "Plan de calepinage des prédalles (fournisseur)",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": 12,
+     "sent": null,
+     "need": 60,
+     "supply": 4,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.6458,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-16",
+     "ref": "GO-034",
+     "title": "Plan de coffrage du R+1",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": 10,
+     "sent": null,
+     "need": 70,
+     "supply": 1,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.3437,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-17",
+     "ref": "GO-035",
+     "title": "Plans de coffrage du R+2 et du R+3",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": 24,
+     "sent": null,
+     "need": 95,
+     "supply": 1,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.5,
+     "mod_by": "Bâtisseurs de l’Oise"
+    },
+    {
+     "id": "go-18",
+     "ref": "GO-040",
+     "title": "Carnet de détails acrotères et relevés d’étanchéité",
+     "kind": "Carnet de détails",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": 18,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -63.6146,
+     "mod_by": "Bâtisseurs de l’Oise"
+    }
+   ],
+   "notes": [
+    {
+     "row": "go-05",
+     "party": "BC",
+     "body": "Refus BC sur l’indice A : ferraillage des longrines insuffisant entre les axes 3 et 5.",
+     "at": -40
+    },
+    {
+     "row": "go-05",
+     "party": null,
+     "body": "Indice B reçu et visé par le BC : on peut lancer le coulage des longrines.",
+     "at": -21
+    },
+    {
+     "row": "go-09",
+     "party": "BC",
+     "body": "Refus BC : recouvrements insuffisants en pied de voile (axe C). Reprendre et rediffuser à l’indice B.",
+     "at": -18
+    },
+    {
+     "row": "go-12",
+     "party": null,
+     "body": "Relancé par téléphone : diffusion promise pour la fin de semaine.",
+     "at": -1
+    }
+   ]
+  },
+  {
+   "key": "vrd",
+   "lot": "vrd",
+   "company_name": "Vexin TP",
+   "company_email": "claire.morel@vexin-tp.example",
+   "trigram": "VTP",
+   "status": "validated",
+   "visa_weeks": 6,
+   "ged_url": "https://example.com/ged/clos-des-lilas",
+   "member": "e0e0e0e0-0000-4000-8000-000000000001",
+   "joined": -73,
+   "created": -74,
+   "rows": [
+    {
+     "id": "vrd-01",
+     "ref": "VRD-001",
+     "title": "Plan d’implantation et de nivellement",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -70,
+     "sent": -69,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/VRD-001",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -60
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -61
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -58
+      }
+     },
+     "mod": -57.5417,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-02",
+     "ref": "VRD-002",
+     "title": "Plan des réseaux EU / EP",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -60,
+     "sent": -58,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/VRD-002",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -49
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VAO",
+       "d": -50
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -47
+      }
+     },
+     "mod": -46.6562,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-03",
+     "ref": "VRD-003",
+     "title": "Note de calcul du bassin de rétention",
+     "kind": "Note de calcul",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -55,
+     "sent": -55,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -44
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -46
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -43
+      }
+     },
+     "mod": -42.3542,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-04",
+     "ref": "VRD-004",
+     "title": "Fiche technique des structures alvéolaires (bassin)",
+     "kind": "Fiche technique",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -50,
+     "sent": -47,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -40
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -41
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -39
+      }
+     },
+     "mod": -38.4687,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-05",
+     "ref": "VRD-005",
+     "title": "Plan des réseaux secs (Enedis, télécom, éclairage)",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "B",
+     "planned": -40,
+     "sent": -20,
+     "need": null,
+     "supply": null,
+     "note": "Indice B : tracé Enedis repris selon la convention de raccordement",
+     "link": "https://example.com/ged/clos-des-lilas/VRD-005",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -15
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -12
+      }
+     },
+     "mod": -11.625,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-06",
+     "ref": "VRD-006",
+     "title": "PV d’essais de compactage (plaque)",
+     "kind": "PV d’essai",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -10,
+     "sent": -9,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -5
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -6
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -4
+      }
+     },
+     "mod": -3.3229,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "vrd-07",
+     "ref": "VRD-007",
+     "title": "Plan de voirie et du parking (structure de chaussée)",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -15,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "Attente des cotes de seuil de l’architecte",
+     "link": "",
+     "visas": {},
+     "mod": -71.4375,
+     "mod_by": "Vexin TP"
+    },
+    {
+     "id": "vrd-08",
+     "ref": "VRD-008",
+     "title": "Carnet de détails bordures, caniveaux et regards",
+     "kind": "Carnet de détails",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -5,
+     "sent": -4,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.5521,
+     "mod_by": "Vexin TP"
+    },
+    {
+     "id": "vrd-09",
+     "ref": "VRD-009",
+     "title": "Plan des espaces verts et des clôtures",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": 12,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -71.2917,
+     "mod_by": "Vexin TP"
+    },
+    {
+     "id": "vrd-10",
+     "ref": "VRD-010",
+     "title": "Fiche technique des enrobés BB 0/10",
+     "kind": "Fiche technique",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": 20,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -71.4062,
+     "mod_by": "Vexin TP"
+    }
+   ],
+   "notes": [
+    {
+     "row": "vrd-05",
+     "party": "MOEX",
+     "body": "Refus de l’indice A : tracé Enedis à reprendre selon la convention de raccordement.",
+     "at": -30
+    },
+    {
+     "row": "vrd-07",
+     "party": null,
+     "body": "Retard : attente des cotes de seuil de l’architecte. Relance envoyée.",
+     "at": -13
+    }
+   ]
+  },
+  {
+   "key": "mex",
+   "lot": "mex",
+   "company_name": "Alu Concept Menuiseries",
+   "company_email": "ines.haddad@alu-concept.example",
+   "trigram": "ACM",
+   "status": "validated",
+   "visa_weeks": 6,
+   "ged_url": "https://example.com/ged/clos-des-lilas",
+   "member": "e0e0e0e0-0000-4000-8000-000000000012",
+   "joined": -31,
+   "created": -32,
+   "rows": [
+    {
+     "id": "mex-01",
+     "ref": "MEX-001",
+     "title": "Plan de repérage et nomenclature des menuiseries",
+     "kind": "Plan",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -25,
+     "sent": -24,
+     "need": 60,
+     "supply": 8,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/MEX-001",
+     "visas": {
+      "ARC": {
+       "s": "VAO",
+       "d": -10
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "VSO",
+       "d": -12
+      },
+      "THE": {
+       "s": "VSO",
+       "d": -11
+      }
+     },
+     "mod": -9.5417,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "mex-02",
+     "ref": "MEX-002",
+     "title": "Note de calcul au vent (Eurocode 1)",
+     "kind": "Note de calcul",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -20,
+     "sent": -20,
+     "need": 60,
+     "supply": 8,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -8
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      }
+     },
+     "mod": -7.6562,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "mex-03",
+     "ref": "MEX-003",
+     "title": "Carnet de détails : coupes et liaisons avec le gros œuvre",
+     "kind": "Carnet de détails",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -10,
+     "sent": -9,
+     "need": 60,
+     "supply": 8,
+     "note": "Refus architecte sur l’appui de baie",
+     "link": "https://example.com/ged/clos-des-lilas/MEX-003",
+     "visas": {
+      "ARC": {
+       "s": "REF",
+       "d": -2
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -4
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "VSO",
+       "d": -5
+      }
+     },
+     "mod": -1.3542,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "mex-04",
+     "ref": "MEX-004",
+     "title": "Fiche technique profilés aluminium à rupture de pont thermique",
+     "kind": "Fiche technique",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -18,
+     "sent": -18,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -11
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "VSO",
+       "d": -12
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -10
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -9
+      }
+     },
+     "mod": -8.4687,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "mex-05",
+     "ref": "MEX-005",
+     "title": "Fiche technique des vitrages (feuilletés et acoustiques)",
+     "kind": "Fiche technique",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -12,
+     "sent": null,
+     "need": 60,
+     "supply": 8,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -29.625,
+     "mod_by": "Alu Concept Menuiseries"
+    },
+    {
+     "id": "mex-06",
+     "ref": "MEX-006",
+     "title": "Fiche technique des volets roulants motorisés",
+     "kind": "Fiche technique",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": 5,
+     "sent": null,
+     "need": 75,
+     "supply": 6,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -29.3229,
+     "mod_by": "Alu Concept Menuiseries"
+    },
+    {
+     "id": "mex-07",
+     "ref": "MEX-007",
+     "title": "Échantillon de teinte RAL (châssis et volets)",
+     "kind": "Échantillon",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": -8,
+     "sent": -8,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -6
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "SO",
+       "d": null
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -5
+      }
+     },
+     "mod": -4.4375,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "mex-08",
+     "ref": "MEX-008",
+     "title": "PV d’essais AEV (air, eau, vent)",
+     "kind": "PV d’essai",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": 14,
+     "sent": null,
+     "need": 90,
+     "supply": 2,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -29.5521,
+     "mod_by": "Alu Concept Menuiseries"
+    },
+    {
+     "id": "mex-09",
+     "ref": "MEX-009",
+     "title": "Plan de pose des garde-corps vitrés",
+     "kind": "Plan",
+     "trigram": "ACM",
+     "indice": "A",
+     "planned": 21,
+     "sent": null,
+     "need": 110,
+     "supply": 6,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -29.2917,
+     "mod_by": "Alu Concept Menuiseries"
+    }
+   ],
+   "notes": [
+    {
+     "row": "mex-03",
+     "party": "ARC",
+     "body": "Architecte : appui de baie non conforme au carnet de détails façade, voir la coupe 4.",
+     "at": -2
+    },
+    {
+     "row": "mex-05",
+     "party": null,
+     "body": "Délai de fabrication des vitrages : 8 semaines. La diffusion est déjà après la date limite.",
+     "at": -6
+    }
+   ]
+  },
+  {
+   "key": "ele",
+   "lot": "ele",
+   "company_name": "Elec Lumière Services",
+   "company_email": "romain.girard@elec-lumiere.example",
+   "trigram": "ELS",
+   "status": "validated",
+   "visa_weeks": 6,
+   "ged_url": "https://example.com/ged/clos-des-lilas",
+   "member": "e0e0e0e0-0000-4000-8000-000000000015",
+   "joined": -35,
+   "created": -36,
+   "rows": [
+    {
+     "id": "ele-01",
+     "ref": "ELE-001",
+     "title": "Note de calcul des sections et bilan de puissance",
+     "kind": "Note de calcul",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -30,
+     "sent": -29,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/ELE-001",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -20
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -21
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -19
+      }
+     },
+     "mod": -18.5417,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "ele-02",
+     "ref": "ELE-002",
+     "title": "Schémas unifilaires du TGBT et des tableaux",
+     "kind": "Plan",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -26,
+     "sent": -25,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -14
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      }
+     },
+     "mod": -13.6562,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "ele-03",
+     "ref": "ELE-003",
+     "title": "Plan des réservations électriques (dalle du RDC)",
+     "kind": "Plan",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -16,
+     "sent": -15,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": -9
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -10
+      },
+      "EG": {
+       "s": "VSO",
+       "d": -8
+      }
+     },
+     "mod": -7.3542,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "ele-04",
+     "ref": "ELE-004",
+     "title": "Plan de la colonne montante et des gaines palières",
+     "kind": "Plan",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -11,
+     "sent": -10,
+     "need": null,
+     "supply": null,
+     "note": "Gaines palières à recaler sur la synthèse",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -4
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "REF",
+       "d": -3
+      }
+     },
+     "mod": -2.4687,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "ele-05",
+     "ref": "ELE-005",
+     "title": "Fiche technique éclairage de sécurité (BAES)",
+     "kind": "Fiche technique",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -7,
+     "sent": -7,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {
+      "ARC": {
+       "s": "SO",
+       "d": null
+      },
+      "BC": {
+       "s": "VSO",
+       "d": 0
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      }
+     },
+     "mod": 0.375,
+     "mod_by": "Entreprise générale"
+    },
+    {
+     "id": "ele-06",
+     "ref": "ELE-006",
+     "title": "Plans d’implantation des appareillages (logements)",
+     "kind": "Plan",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": -3,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -33.3229,
+     "mod_by": "Elec Lumière Services"
+    },
+    {
+     "id": "ele-07",
+     "ref": "ELE-007",
+     "title": "Fiche technique interphonie et contrôle d’accès",
+     "kind": "Fiche technique",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": 7,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -33.4375,
+     "mod_by": "Elec Lumière Services"
+    },
+    {
+     "id": "ele-08",
+     "ref": "ELE-008",
+     "title": "Note d’éclairage des parties communes",
+     "kind": "Note de calcul",
+     "trigram": "ELS",
+     "indice": "A",
+     "planned": 14,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -33.5521,
+     "mod_by": "Elec Lumière Services"
+    }
+   ],
+   "notes": [
+    {
+     "row": "ele-04",
+     "party": "MOEX",
+     "body": "MOEX : gaines palières en conflit avec la colonne EU, à recaler sur la synthèse.",
+     "at": -3
+    }
+   ]
+  },
+  {
+   "key": "eta",
+   "lot": "eta",
+   "company_name": "Toits & Terrasses",
+   "company_email": "sophie.marchand@toits-terrasses.example",
+   "trigram": "TET",
+   "status": "proposed",
+   "visa_weeks": 6,
+   "ged_url": "https://example.com/ged/clos-des-lilas",
+   "member": "e0e0e0e0-0000-4000-8000-000000000009",
+   "joined": -5,
+   "created": -6,
+   "rows": [
+    {
+     "id": "eta-01",
+     "ref": "ETA-001",
+     "title": "Note de calcul de l’isolation thermique des terrasses",
+     "kind": "Note de calcul",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 8,
+     "sent": null,
+     "need": 80,
+     "supply": 3,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.5417,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-02",
+     "ref": "ETA-002",
+     "title": "Fiche technique membrane bitume élastomère (avis technique)",
+     "kind": "Fiche technique",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 10,
+     "sent": null,
+     "need": 80,
+     "supply": 3,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.6562,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-03",
+     "ref": "ETA-003",
+     "title": "Fiche technique isolant PIR",
+     "kind": "Fiche technique",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 10,
+     "sent": null,
+     "need": 80,
+     "supply": 3,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.3542,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-04",
+     "ref": "ETA-004",
+     "title": "Note de calcul des évacuations pluviales",
+     "kind": "Note de calcul",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 12,
+     "sent": null,
+     "need": 85,
+     "supply": 2,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.4687,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-05",
+     "ref": "ETA-005",
+     "title": "Plan de calepinage des terrasses inaccessibles",
+     "kind": "Plan",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 15,
+     "sent": null,
+     "need": 85,
+     "supply": 2,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.625,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-06",
+     "ref": "ETA-006",
+     "title": "Carnet de détails relevés, acrotères et entrées d’eau pluviale",
+     "kind": "Carnet de détails",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 15,
+     "sent": null,
+     "need": 85,
+     "supply": 2,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.3229,
+     "mod_by": "Toits & Terrasses"
+    },
+    {
+     "id": "eta-07",
+     "ref": "ETA-007",
+     "title": "Méthodologie de mise en œuvre et de protection des ouvrages",
+     "kind": "Méthodologie",
+     "trigram": "TET",
+     "indice": "A",
+     "planned": 21,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -3.4375,
+     "mod_by": "Toits & Terrasses"
+    }
+   ],
+   "notes": []
+  },
+  {
+   "key": "pla",
+   "lot": "pla",
+   "company_name": "Plâtrerie Francilienne",
+   "company_email": "mehdi.saidi@platrerie-francilienne.example",
+   "trigram": "PFR",
+   "status": "draft",
+   "visa_weeks": 6,
+   "ged_url": "",
+   "member": "e0e0e0e0-0000-4000-8000-000000000013",
+   "joined": -2,
+   "created": -3,
+   "rows": [
+    {
+     "id": "pla-01",
+     "ref": "PLA-001",
+     "title": "Fiche technique cloisons 72/48 et 98/48",
+     "kind": "Fiche technique",
+     "trigram": "PFR",
+     "indice": "A",
+     "planned": 25,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -0.5417,
+     "mod_by": "Plâtrerie Francilienne"
+    },
+    {
+     "id": "pla-02",
+     "ref": "PLA-002",
+     "title": "Note acoustique (indices d’affaiblissement des cloisons)",
+     "kind": "Note de calcul",
+     "trigram": "PFR",
+     "indice": "A",
+     "planned": 28,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -0.6562,
+     "mod_by": "Plâtrerie Francilienne"
+    },
+    {
+     "id": "pla-03",
+     "ref": "PLA-003",
+     "title": "Plan de cloisonnement par niveau",
+     "kind": "Plan",
+     "trigram": "PFR",
+     "indice": "A",
+     "planned": 30,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -0.3542,
+     "mod_by": "Plâtrerie Francilienne"
+    },
+    {
+     "id": "pla-04",
+     "ref": "PLA-004",
+     "title": "Carnet de détails jonctions, trémies et gaines",
+     "kind": "Carnet de détails",
+     "trigram": "PFR",
+     "indice": "A",
+     "planned": 35,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -0.4687,
+     "mod_by": "Plâtrerie Francilienne"
+    },
+    {
+     "id": "pla-05",
+     "ref": "PLA-005",
+     "title": "Plan des faux plafonds et des trappes de visite",
+     "kind": "Plan",
+     "trigram": "PFR",
+     "indice": "A",
+     "planned": 40,
+     "sent": null,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "",
+     "visas": {},
+     "mod": -0.625,
+     "mod_by": "Plâtrerie Francilienne"
+    }
+   ],
+   "notes": []
+  }
  ]
 }$exemple$::jsonb, now())
 on conflict (id) do update set data = excluded.data, updated_at = now();
+
+-- Exemples déjà ouverts avant l'arrivée des CPRD : on leur ajoute ceux du modèle (une seule fois),
+-- au nom de l'acheteur propriétaire pour que les remarques soient signées par lui.
+do $cprd$
+declare
+  r record;
+  t jsonb;
+begin
+  select data into t from public.example_template where id = 1;
+  if t is null or jsonb_array_length(coalesce(t -> 'cprd', '[]'::jsonb)) = 0 then
+    return;
+  end if;
+  for r in
+    select p.id, p.owner_id from public.projects p
+    where p.is_example and not exists (select 1 from public.cprd_sheets s where s.project_id = p.id)
+  loop
+    perform set_config('request.jwt.claim.sub', r.owner_id::text, true);
+    perform public.example_add_cprd(r.id, t, (now() at time zone 'Europe/Paris')::date, now());
+  end loop;
+  perform set_config('request.jwt.claim.sub', '', true);
+end
+$cprd$;

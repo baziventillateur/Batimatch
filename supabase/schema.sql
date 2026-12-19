@@ -780,6 +780,9 @@ begin
     from jsonb_array_elements(l -> 'comments') c;
   end loop;
 
+  -- Calendriers de remise des documents (CPRD) des entreprises de l'exemple
+  perform public.example_add_cprd(v_project, t, v_today, v_now);
+
   return v_project;
 end;
 $$;
@@ -2256,7 +2259,10 @@ as $$
   from (
     select jsonb_build_object(
       'id', s.id, 'project_id', s.project_id, 'project_name', p.name,
-      'lot_id', s.lot_id, 'lot_name', nullif(trim(concat_ws(' ', l.code, l.name)), ''),
+      'lot_id', s.lot_id,
+      -- « Lot 05 – Menuiseries » plutôt que « Lot 05 – Menuiseries Menuiseries » quand le code contient déjà le nom
+      'lot_name', nullif(trim(case when coalesce(l.name, '') = '' or position(lower(l.name) in lower(coalesce(l.code, ''))) > 0 then l.code
+                                   when coalesce(l.code, '') = '' then l.name else l.code || ' – ' || l.name end), ''),
       'company_name', s.company_name, 'company_email', s.company_email, 'trigram', s.trigram,
       'status', s.status, 'visa_weeks', s.visa_weeks, 'ged_url', s.ged_url, 'parties', s.parties, 'rows', s.rows,
       'version', s.version, 'updated_at', s.updated_at,
@@ -2408,3 +2414,65 @@ alter table public.notifications add constraint notifications_kind_check
                   'question_asked', 'question_answered', 'question_published',
                   'inbox_imported', 'inbox_questions', 'inbox_sender', 'inbox_error',
                   'cprd_joined', 'cprd_proposed', 'cprd_validated'));
+
+-- ─── CPRD du projet exemple ─────────────────────────────────────────────────
+-- Les lignes du modèle portent des jours relatifs (0 = jour de la copie) : on les change en dates.
+-- La date de modification (partie décimale = heure, à Paris) ne dépasse jamais l'instant de la copie.
+create or replace function public.example_cprd_rows(p_rows jsonb, p_today date, p_now timestamptz)
+returns jsonb
+language sql
+stable
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(
+    (x.r - 'planned' - 'sent' - 'need' - 'visas' - 'mod') || jsonb_build_object(
+      'planned', case when jsonb_typeof(x.r -> 'planned') = 'number' then to_jsonb((p_today + (x.r ->> 'planned')::int)::text) else 'null'::jsonb end,
+      'sent', case when jsonb_typeof(x.r -> 'sent') = 'number' then to_jsonb((p_today + (x.r ->> 'sent')::int)::text) else 'null'::jsonb end,
+      'need', case when jsonb_typeof(x.r -> 'need') = 'number' then to_jsonb((p_today + (x.r ->> 'need')::int)::text) else 'null'::jsonb end,
+      'visas', coalesce((
+        select jsonb_object_agg(e.key, jsonb_build_object(
+          's', e.value ->> 's',
+          'd', case when jsonb_typeof(e.value -> 'd') = 'number' then to_jsonb((p_today + (e.value ->> 'd')::int)::text) else 'null'::jsonb end))
+        from jsonb_each(coalesce(x.r -> 'visas', '{}'::jsonb)) e), '{}'::jsonb),
+      'mod', case when jsonb_typeof(x.r -> 'mod') = 'number' then to_jsonb(to_char(
+        least(p_now, ((p_today + floor((x.r ->> 'mod')::numeric)::int)::timestamp
+                      + ((x.r ->> 'mod')::numeric - floor((x.r ->> 'mod')::numeric)) * interval '1 day') at time zone 'Europe/Paris')
+        at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) else 'null'::jsonb end
+    ) order by x.ord), '[]'::jsonb)
+  from jsonb_array_elements(coalesce(p_rows, '[]'::jsonb)) with ordinality as x(r, ord)
+$$;
+
+-- Ajoute les CPRD du modèle à un projet exemple (à son ouverture, ou après coup pour un exemple déjà ouvert).
+-- Les remarques sont signées par le compte courant (déclencheur cprd_notes_author) : l'acheteur.
+create or replace function public.example_add_cprd(p_project uuid, t jsonb, p_today date, p_now timestamptz)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c jsonb;
+  v_sheet uuid;
+  v_lot uuid;
+begin
+  for c in select * from jsonb_array_elements(coalesce(t -> 'cprd', '[]'::jsonb)) loop
+    v_lot := null;
+    select id into v_lot from public.lots where id = md5(p_project::text || ':lot:' || (c ->> 'lot'))::uuid and project_id = p_project;
+    insert into public.cprd_sheets (project_id, lot_id, company_name, company_email, trigram, status, visa_weeks, ged_url, rows, created_at, updated_at)
+    values (p_project, v_lot, c ->> 'company_name', coalesce(c ->> 'company_email', ''), coalesce(c ->> 'trigram', ''), c ->> 'status',
+            (c ->> 'visa_weeks')::numeric, coalesce(c ->> 'ged_url', ''), public.example_cprd_rows(c -> 'rows', p_today, p_now),
+            p_now + make_interval(days => (c ->> 'created')::int), p_now)
+    returning id into v_sheet;
+    if c ->> 'member' is not null and exists (select 1 from auth.users u where u.id = (c ->> 'member')::uuid) then
+      insert into public.cprd_members (sheet_id, user_id, joined_at)
+      values (v_sheet, (c ->> 'member')::uuid, p_now + make_interval(days => (c ->> 'joined')::int))
+      on conflict do nothing;
+    end if;
+    insert into public.cprd_notes (sheet_id, row_id, party, body, created_at)
+    select v_sheet, n ->> 'row', n ->> 'party', n ->> 'body', p_now + make_interval(days => (n ->> 'at')::int)
+    from jsonb_array_elements(coalesce(c -> 'notes', '[]'::jsonb)) n;
+  end loop;
+end;
+$$;
+revoke all on function public.example_add_cprd(uuid, jsonb, date, timestamptz) from public, authenticated, anon;
+revoke all on function public.example_cprd_rows(jsonb, date, timestamptz) from public, authenticated, anon;

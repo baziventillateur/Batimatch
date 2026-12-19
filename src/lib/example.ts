@@ -9,6 +9,8 @@
 // Les dates sont des décalages en jours par rapport au jour où l'acheteur ouvre l'exemple.
 import type { CompareSettings, DpgfItem, Extra, PriceValue, Verdict } from './types'
 import type { CommentRow, LotAccessRow, LotPrivateRow, LotRow, MemberRow, OfferRow, ProjectRow, ReviewRow } from '../data/rows'
+import { EXAMPLE_CPRD_PARTIES, buildExampleCprd, materializeCprdRows, type ExampleCprd } from './example-cprd'
+import type { CprdNote, CprdParty, CprdRow, CprdStatus } from './cprd'
 
 /** Dossier des logos fictifs (public/exemple/logos), en chemin relatif à l'application */
 export const EXAMPLE_LOGOS = 'exemple/logos/'
@@ -81,6 +83,8 @@ export interface ExampleTemplate {
   /** Entreprises qui ont rejoint le projet avec son code */
   members: { user_id: string; joined: number }[]
   lots: ExampleLot[]
+  /** Calendriers de remise des documents (outil CPRD) */
+  cprd: ExampleCprd[]
 }
 
 // ————————————————————————— Entreprises —————————————————————————
@@ -568,6 +572,7 @@ export function buildExampleTemplate(): ExampleTemplate {
     },
     members: [...joined].map(([user_id, d]) => ({ user_id, joined: d })),
     lots,
+    cprd: buildExampleCprd(EXAMPLE_COMPANIES),
   }
 }
 
@@ -584,6 +589,26 @@ export interface ExampleRows {
   offers: OfferRow[]
   reviews: ReviewRow[]
   comments: CommentRow[]
+  cprd: ExampleCprdSheet[]
+  cprdMembers: { sheet_id: string; user_id: string }[]
+  cprdNotes: CprdNote[]
+}
+
+export interface ExampleCprdSheet {
+  id: string
+  project_id: string
+  lot_id: string | null
+  company_name: string
+  company_email: string
+  trigram: string
+  token: string
+  status: CprdStatus
+  visa_weeks: number
+  ged_url: string
+  parties: CprdParty[]
+  rows: CprdRow[]
+  version: number
+  updated_at: string
 }
 
 export function materializeExample(
@@ -607,6 +632,9 @@ export function materializeExample(
     offers: [],
     reviews: [],
     comments: [],
+    cprd: [],
+    cprdMembers: [],
+    cprdNotes: [],
   }
   for (const l of t.lots) {
     const lotId = ctx.id(`lot:${l.key}`)
@@ -628,6 +656,18 @@ export function materializeExample(
     }
     for (const r of l.reviews) rows.reviews.push({ offer_id: oid(r.offer), lot_id: lotId, scores: r.scores, verdict: r.verdict })
     for (const c of l.comments) rows.comments.push({ id: ctx.id(`comment:${l.key}:${c.offer}:${c.at}`), offer_id: oid(c.offer), lot_id: lotId, author_id: ctx.ownerId, body: c.body, created_at: ts(c.at) })
+  }
+  for (const c of t.cprd) {
+    const id = ctx.id(`cprd:${c.key}`)
+    rows.cprd.push({
+      id, project_id: ctx.projectId, lot_id: ctx.id(`lot:${c.lot}`), company_name: c.company_name, company_email: c.company_email, trigram: c.trigram,
+      token: ctx.id(`cprd-token:${c.key}`).replace(/-/g, ''), status: c.status, visa_weeks: c.visa_weeks, ged_url: c.ged_url,
+      parties: EXAMPLE_CPRD_PARTIES, rows: materializeCprdRows(c.rows, now), version: 1, updated_at: ts(0),
+    })
+    if (c.member) rows.cprdMembers.push({ sheet_id: id, user_id: c.member })
+    for (const n of c.notes) {
+      rows.cprdNotes.push({ id: ctx.id(`cprd-note:${c.key}:${n.row}:${n.at}`), sheet_id: id, row_id: n.row, party: n.party, author_id: ctx.ownerId, author_name: '', body: n.body, images: [], created_at: ts(n.at) })
+    }
   }
   return rows
 }

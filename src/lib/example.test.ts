@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from './example'
+import { docState, kpis, DEFAULT_PARTIES } from './cprd'
 import { exampleSql } from './example-sql'
 import { toConsultation, toReview } from '../data/rows'
 import { analyze } from './calc'
@@ -55,5 +56,27 @@ describe('projet exemple', () => {
       const best = scoreOffers(analyze(c), c.settings.criteria, reviews).sort((a, b) => (b.global ?? 0) - (a.global ?? 0))[0]
       expect(best.result.offer.id).toBe(priv.awarded_offer_id)
     }
+  })
+
+  test('CPRD de l’exemple : lots existants, remarques sur des lignes réelles, tous les états représentés', () => {
+    const lots = new Set(t.lots.map((l) => l.key))
+    const members = new Set(t.members.map((m) => m.user_id))
+    expect(t.cprd.length).toBeGreaterThanOrEqual(5)
+    for (const c of t.cprd) {
+      expect(lots.has(c.lot)).toBe(true)
+      if (c.member) expect(members.has(c.member)).toBe(true)
+      const ids = new Set(c.rows.map((r) => r.id))
+      expect(ids.size).toBe(c.rows.length)
+      for (const n of c.notes) expect(ids.has(n.row)).toBe(true)
+    }
+    const r = materializeExample(t, { ownerId: 'b', projectId: 'p', accessCode: 'X', now: new Date(2027, 2, 10, 15, 0), id: (k) => k })
+    const states = new Set(r.cprd.flatMap((s) => s.rows.map((row) => docState(row, DEFAULT_PARTIES, '2027-03-10').state)))
+    for (const st of ['todo', 'late', 'review', 'refused', 'ok']) expect(states.has(st as never)).toBe(true)
+    expect(r.cprd.some((s) => kpis(s.rows, DEFAULT_PARTIES, 6, '2027-03-10').beyond > 0)).toBe(true)
+    expect(new Set(r.cprd.map((s) => s.status))).toEqual(new Set(['validated', 'proposed', 'draft']))
+    // Dates à jour au jour de la copie, modification jamais dans le futur
+    const go = r.cprd.find((s) => s.company_name === 'Bâtisseurs de l’Oise')!
+    expect(go.rows[0].planned).toBe('2027-01-07')
+    for (const s of r.cprd) for (const row of s.rows) expect(Date.parse(row.mod!)).toBeLessThanOrEqual(new Date(2027, 2, 10, 15, 0).getTime())
   })
 })
