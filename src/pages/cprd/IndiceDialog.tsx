@@ -231,6 +231,12 @@ function SingleDrop({
     else if (action === 'create') onSubmit({ type: 'create', ref: ref.trim(), title: title.trim() || 'Document', indice: newIndice, sent: now ? today : null }, file)
   }
 
+  // Indice choisi librement (les indices sautent parfois : A → C) ; il doit seulement venir après l'indice en cours
+  const order = t && action === 'new' && t.indice ? cmpIndice(newIndice, t.indice) : null
+  const tooLow = order != null && order <= 0
+  const choices = t ? [...new Set([nextIndice(t.indice), nextIndice(nextIndice(t.indice)), nextIndice(nextIndice(nextIndice(t.indice)))])].filter((x) => x !== t.indice) : []
+  const skipped = t && action === 'new' && !tooLow && order != null && newIndice !== nextIndice(t.indice)
+
   const primary =
     action === 'new' ? `Créer l’indice ${newIndice}` : action === 'attach' ? `Joindre à l’indice ${t?.indice || 'en cours'}` : action === 'replace' ? 'Remplacer le PDF' : action === 'create' ? 'Ajouter le document' : null
 
@@ -255,7 +261,7 @@ function SingleDrop({
             Annuler
           </Button>
           {primary && (
-            <Button variant="primary" disabled={busy || (action === 'create' && !title.trim() && !ref.trim())} icon={busy ? <Spinner /> : undefined} onClick={submit}>
+            <Button variant="primary" disabled={busy || tooLow || (action === 'create' && !title.trim() && !ref.trim())} icon={busy ? <Spinner /> : undefined} onClick={submit}>
               {primary}
             </Button>
           )}
@@ -367,10 +373,32 @@ function SingleDrop({
                 🔴 À lever : {toLift(t, sheet.parties).map(([k, v]) => `${k} (${v})`).join(' · ')}
               </p>
             )}
-            <label className="grid w-28 gap-0.5 text-[0.75rem] text-ink-3">
-              Indice
-              <input className="field h-8 py-0 text-[0.875rem] font-semibold uppercase" value={indice} maxLength={8} onChange={(e) => setIndice(e.target.value)} />
-            </label>
+            <div className="grid gap-1">
+              <span className="text-[0.75rem] text-ink-3" id="ind-label">
+                Indice
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {choices.map((c) => (
+                  <button key={c} type="button" className={cx('cprd-chip px-2.5 font-semibold', newIndice === c && 'is-on')} aria-pressed={newIndice === c} onClick={() => setIndice(c)}>
+                    {c}
+                  </button>
+                ))}
+                <input
+                  className={cx('field h-8 w-20 py-0 text-[0.875rem] font-semibold uppercase placeholder:font-normal placeholder:normal-case', tooLow && 'border-bad')}
+                  aria-labelledby="ind-label"
+                  aria-invalid={tooLow}
+                  placeholder="Autre"
+                  value={choices.includes(newIndice) ? '' : indice}
+                  maxLength={8}
+                  onChange={(e) => setIndice(e.target.value)}
+                />
+              </div>
+              {tooLow ? (
+                <span className="text-[0.75rem] text-bad">Choisissez un indice après {t.indice}.</span>
+              ) : (
+                skipped && <span className="text-[0.75rem] text-ink-3">Saut d’indice : {t.indice} → {newIndice}.</span>
+              )}
+            </div>
           </>
         )}
 
