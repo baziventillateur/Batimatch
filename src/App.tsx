@@ -25,6 +25,7 @@ const CprdHome = lazy(() => import('./pages/cprd/CprdHome'))
 const CprdProject = lazy(() => import('./pages/cprd/CprdProject'))
 const CprdSheetPage = lazy(() => import('./pages/cprd/CprdSheetPage'))
 const CprdJoin = lazy(() => import('./pages/cprd/CprdJoin'))
+const CprdTeamJoin = lazy(() => import('./pages/cprd/CprdTeamJoin'))
 
 const lazyPage = (el: ReactNode, label?: string) => <Suspense fallback={<Loading label={label} />}>{el}</Suspense>
 
@@ -35,6 +36,13 @@ function CprdResume() {
   useEffect(() => {
     const t = pendingCprd.get()
     if (t && !pathname.startsWith('/cprd/rejoindre/')) nav(`/cprd/rejoindre/${t}`, { replace: true })
+    let team: string | null = null
+    try {
+      team = sessionStorage.getItem('batimatch:cprd-team')
+    } catch {
+      /* ignoré */
+    }
+    if (!t && team && !pathname.startsWith('/cprd/equipe/')) nav(`/cprd/equipe/${team}`, { replace: true })
   }, [nav, pathname])
   return null
 }
@@ -173,6 +181,13 @@ function Shell() {
         </Routes>
       )
     }
+    if (loc.pathname.startsWith('/cprd/equipe/')) {
+      return (
+        <Routes>
+          <Route path="/cprd/equipe/:token" element={lazyPage(<CprdTeamJoin />)} />
+        </Routes>
+      )
+    }
     if (loc.pathname.startsWith('/rejoindre/')) {
       return (
         <Routes>
@@ -228,6 +243,7 @@ function Shell() {
           <Route path="/cprd/p/:pid" element={lazyPage(<CprdProject />, 'Ouverture du CPRD')} />
           <Route path="/cprd/s/:sid" element={lazyPage(<CprdSheetPage />, 'Ouverture du CPRD')} />
           <Route path="/cprd/rejoindre/:token" element={lazyPage(<CprdJoin />)} />
+          <Route path="/cprd/equipe/:token" element={lazyPage(<CprdTeamJoin />)} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/rejoindre/:code" element={<JoinPage />} />
           <Route path="/p/:pid" element={<ProjectPage />} />

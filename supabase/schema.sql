@@ -2478,3 +2478,1050 @@ end;
 $$;
 revoke all on function public.example_add_cprd(uuid, jsonb, date, timestamptz) from public, authenticated, anon;
 revoke all on function public.example_cprd_rows(jsonb, date, timestamptz) from public, authenticated, anon;
+
+-- ─── CPRD : équipe de l'entreprise générale, responsable, envois et relances ───────────────
+-- (appliqué à la suite de schema.sql ; relançable)
+-- Équipe CPRD d'un projet : le propriétaire (administrateur qu'on ne retire pas), des administrateurs
+-- (tous les CPRD, l'équipe, les réglages) et des collaborateurs (les CPRD dont ils sont responsables).
+-- Les droits de l'équipe s'arrêtent au module CPRD : ni DPGF, ni offres, ni budgets.
+create table if not exists public.cprd_team (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  email text not null check (char_length(email) between 3 and 200),
+  user_id uuid references auth.users (id) on delete cascade,
+  role text not null default 'member' check (role in ('admin', 'member')),
+  is_owner boolean not null default false,
+  token text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  invited_by uuid references auth.users (id) on delete set null,
+  joined_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (project_id, email)
+);
+create unique index if not exists cprd_team_project_user_idx on public.cprd_team (project_id, user_id) where user_id is not null;
+create index if not exists cprd_team_user_idx on public.cprd_team (user_id);
+
+-- Responsable du CPRD d'une entreprise (un seul : l'interlocuteur nommé dans les e-mails), contacts de l'entreprise,
+-- date de remise du CPRD, relance hebdomadaire, dernière action de l'entreprise (pour arrêter les relances sans effet)
+alter table public.cprd_sheets add column if not exists lead_id uuid references public.cprd_team (id) on delete set null;
+alter table public.cprd_sheets add column if not exists contacts text[] not null default '{}';
+alter table public.cprd_sheets add column if not exists due_date date;
+alter table public.cprd_sheets add column if not exists weekly boolean not null default true;
+alter table public.cprd_sheets add column if not exists company_seen_at timestamptz;
+alter table public.cprd_sheets drop constraint if exists cprd_sheets_contacts_check;
+alter table public.cprd_sheets add constraint cprd_sheets_contacts_check check (cardinality(contacts) <= 10);
+
+create table if not exists public.cprd_settings (
+  project_id uuid primary key references public.projects (id) on delete cascade,
+  weekly boolean not null default true,
+  paused_until date,
+  updated_at timestamptz not null default now()
+);
+
+-- E-mails du CPRD : file d'envoi et journal à la fois (en attente → envoyé, sauté ou en échec)
+create table if not exists public.cprd_mails (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  sheet_id uuid references public.cprd_sheets (id) on delete cascade,
+  kind text not null check (kind in ('invite', 'point', 'weekly', 'validated', 'rework', 'refused', 'team', 'assigned', 'to_validate', 'joined')),
+  -- Destinataire d'équipe ; pour l'entreprise, contacts et comptes calculés au moment de l'envoi
+  to_member uuid references public.cprd_team (id) on delete cascade,
+  message text not null default '' check (char_length(message) <= 2000),
+  data jsonb not null default '{}'::jsonb,
+  sent_by uuid references auth.users (id) on delete set null,
+  status text not null default 'queued' check (status in ('queued', 'sending', 'sent', 'skipped', 'failed')),
+  send_after timestamptz not null default now(),
+  attempts integer not null default 0,
+  to_emails text[] not null default '{}',
+  error text,
+  created_at timestamptz not null default now(),
+  emailed_at timestamptz
+);
+create index if not exists cprd_mails_sheet_idx on public.cprd_mails (sheet_id, created_at desc);
+create index if not exists cprd_mails_queue_idx on public.cprd_mails (send_after) where status = 'queued';
+
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check
+  check (kind in ('access_requested', 'access_approved', 'access_refused', 'lot_declined', 'lot_intent', 'sso_requested', 'offer_reminder', 'lot_published',
+                  'question_asked', 'question_answered', 'question_published',
+                  'inbox_imported', 'inbox_questions', 'inbox_sender', 'inbox_error',
+                  'cprd_joined', 'cprd_proposed', 'cprd_validated',
+                  'cprd_team', 'cprd_assigned', 'cprd_rework', 'cprd_refused', 'cprd_diffused', 'cprd_call', 'cprd_remark'));
+
+-- ─── Rôles ───────────────────────────────────────────────────────────────────
+-- Rôle CPRD du compte courant sur un projet : 'admin', 'member' ou null
+create or replace function public.cprd_role(p_project uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select case
+    when exists (select 1 from public.projects p where p.id = p_project and p.owner_id = auth.uid() and p.deleted_at is null) then 'admin'
+    else (select t.role from public.cprd_team t join public.projects p on p.id = t.project_id
+          where t.project_id = p_project and t.user_id = auth.uid() and p.deleted_at is null)
+  end
+$$;
+revoke all on function public.cprd_role(uuid) from public, anon;
+grant execute on function public.cprd_role(uuid) to authenticated;
+
+-- Côté entreprise générale sur une feuille : administrateur du projet, ou collaborateur qui en est responsable.
+-- (Nom historique : il désignait le seul propriétaire ; les politiques, le stockage et cprd_can s'appuient dessus.)
+create or replace function public.cprd_is_owner(p_sheet uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.cprd_sheets s
+    where s.id = p_sheet
+      and (public.cprd_role(s.project_id) = 'admin'
+           or (public.cprd_role(s.project_id) = 'member'
+               and exists (select 1 from public.cprd_team t where t.id = s.lead_id and t.user_id = auth.uid())))
+  )
+$$;
+
+-- Même règle à partir des colonnes de la feuille (politiques : la ligne qu'on insère n'est pas encore relisible)
+create or replace function public.cprd_staff_row(p_project uuid, p_lead uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.cprd_role(p_project) = 'admin'
+      or (public.cprd_role(p_project) = 'member' and exists (select 1 from public.cprd_team t where t.id = p_lead and t.user_id = auth.uid()))
+$$;
+revoke all on function public.cprd_staff_row(uuid, uuid) from public, anon;
+grant execute on function public.cprd_staff_row(uuid, uuid) to authenticated;
+
+-- Ligne d'équipe du propriétaire : créée à la demande (administrateur qu'on ne retire pas)
+create or replace function public.cprd_team_owner(p_project uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+  v_owner uuid;
+  v_email text;
+begin
+  select id into v_id from public.cprd_team where project_id = p_project and is_owner;
+  if v_id is not null then return v_id; end if;
+  select owner_id into v_owner from public.projects where id = p_project;
+  if v_owner is null then return null; end if;
+  select lower(coalesce(email, '')) into v_email from auth.users where id = v_owner;
+  if coalesce(v_email, '') = '' then v_email := v_owner::text || '@compte'; end if;
+  insert into public.cprd_team (project_id, email, user_id, role, is_owner, joined_at)
+  values (p_project, v_email, v_owner, 'admin', true, now())
+  on conflict (project_id, email) do update set user_id = excluded.user_id, role = 'admin', is_owner = true, joined_at = coalesce(public.cprd_team.joined_at, now())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.cprd_team_owner(uuid) from public, anon, authenticated;
+
+-- Comptes de l'entreprise générale à prévenir pour une feuille : son responsable s'il a un compte, sinon les administrateurs
+create or replace function public.cprd_eg_members(p_sheet uuid)
+returns setof public.cprd_team
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with s as (select project_id, lead_id from public.cprd_sheets where id = p_sheet),
+  lead as (select t.* from public.cprd_team t, s where t.id = s.lead_id and t.user_id is not null)
+  select * from lead
+  union all
+  select t.* from public.cprd_team t, s
+  where not exists (select 1 from lead) and t.project_id = s.project_id and t.role = 'admin' and t.user_id is not null
+$$;
+revoke all on function public.cprd_eg_members(uuid) from public, anon, authenticated;
+
+-- Alerte de cloche regroupée : une alerte non lue de moins de 20 minutes, même type et même feuille, est complétée
+create or replace function public.cprd_notify(p_user uuid, p_kind text, p_project uuid, p_lot uuid, p_data jsonb, p_refs text[] default '{}')
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  if p_user is null then return; end if;
+  if p_data ? 'sheet' then
+    select id into v_id from public.notifications
+    where user_id = p_user and kind = p_kind and read_at is null and data ->> 'sheet' = p_data ->> 'sheet' and created_at > now() - interval '20 minutes'
+    order by created_at desc limit 1;
+  end if;
+  if v_id is not null then
+    update public.notifications
+    set data = data || jsonb_build_object('refs', (select coalesce(jsonb_agg(distinct x), '[]'::jsonb)
+                                                   from (select jsonb_array_elements_text(coalesce(data -> 'refs', '[]'::jsonb)) x
+                                                         union select unnest(p_refs)) u)),
+        created_at = now()
+    where id = v_id;
+  else
+    insert into public.notifications (user_id, kind, project_id, lot_id, data)
+    values (p_user, p_kind, p_project, p_lot, p_data || case when cardinality(p_refs) > 0 then jsonb_build_object('refs', to_jsonb(p_refs)) else '{}'::jsonb end);
+  end if;
+end;
+$$;
+revoke all on function public.cprd_notify(uuid, text, uuid, uuid, jsonb, text[]) from public, anon, authenticated;
+
+-- ─── File d'envoi ─────────────────────────────────────────────────────────────
+-- Met un e-mail en file ; « regroupé » : complète un e-mail du même type encore en attente (même feuille ou même destinataire)
+create or replace function public.cprd_mail_queue(p_project uuid, p_sheet uuid, p_kind text, p_member uuid, p_message text, p_data jsonb,
+                                                  p_after timestamptz default now(), p_merge boolean default false)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  if exists (select 1 from public.projects where id = p_project and is_example) then return null; end if;
+  if p_merge then
+    select id into v_id from public.cprd_mails
+    where status = 'queued' and kind = p_kind and project_id = p_project
+      and sheet_id is not distinct from p_sheet and to_member is not distinct from p_member
+    order by created_at desc limit 1;
+  end if;
+  if v_id is not null then
+    update public.cprd_mails
+    set data = data || jsonb_build_object(
+          'refs', (select coalesce(jsonb_agg(distinct x), '[]'::jsonb) from (
+                     select jsonb_array_elements_text(coalesce(data -> 'refs', '[]'::jsonb)) x
+                     union select jsonb_array_elements_text(coalesce(p_data -> 'refs', '[]'::jsonb))) u),
+          'sheets', (select coalesce(jsonb_agg(distinct x), '[]'::jsonb) from (
+                     select jsonb_array_elements_text(coalesce(data -> 'sheets', '[]'::jsonb)) x
+                     union select jsonb_array_elements_text(coalesce(p_data -> 'sheets', '[]'::jsonb))) u))
+    where id = v_id;
+    return v_id;
+  end if;
+  insert into public.cprd_mails (project_id, sheet_id, kind, to_member, message, data, sent_by, send_after)
+  values (p_project, p_sheet, p_kind, p_member, coalesce(p_message, ''), coalesce(p_data, '{}'::jsonb), auth.uid(), p_after)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.cprd_mail_queue(uuid, uuid, text, uuid, text, jsonb, timestamptz, boolean) from public, anon, authenticated;
+
+-- Un e-mail prêt part tout de suite vers la fonction d'envoi (qui le relit et le verrouille)
+create or replace function public.cprd_mail_kick()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status = 'queued' and new.send_after <= now() and exists (select 1 from pg_extension where extname = 'pg_net') then
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/notify-email',
+      body := jsonb_build_object('cprd_mail', new.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+  end if;
+  return new;
+exception when others then
+  return new;
+end;
+$$;
+drop trigger if exists cprd_mails_kick on public.cprd_mails;
+create trigger cprd_mails_kick after insert on public.cprd_mails for each row execute function public.cprd_mail_kick();
+
+-- Chaque minute : les e-mails différés arrivés à échéance (10 à la fois), et ceux restés bloqués en cours d'envoi
+create or replace function public.cprd_mail_flush()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  rec record;
+  n integer := 0;
+begin
+  update public.cprd_mails set status = 'queued' where status = 'sending' and emailed_at is null and send_after < now() - interval '10 minutes';
+  update public.cprd_mails set status = 'failed', error = coalesce(error, 'trop de tentatives')
+  where status = 'queued' and (attempts >= 5 or created_at < now() - interval '1 day');
+  if not exists (select 1 from pg_extension where extname = 'pg_net') then return 0; end if;
+  for rec in select id from public.cprd_mails where status = 'queued' and send_after <= now() order by send_after limit 10 loop
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/notify-email',
+      body := jsonb_build_object('cprd_mail', rec.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.cprd_mail_flush() from public, anon, authenticated;
+
+-- Prochain 17 h (Paris) : l'avis « entreprises qui ont ouvert leur lien » part une fois par jour
+create or replace function public.cprd_next_17h()
+returns timestamptz
+language sql
+stable
+as $$
+  select case when t > now() then t else t + interval '1 day' end
+  from (select (date_trunc('day', now() at time zone 'Europe/Paris') + interval '17 hours') at time zone 'Europe/Paris' as t) x
+$$;
+
+-- ─── Garde-fous de la feuille ─────────────────────────────────────────────────
+-- Contacts nettoyés (e-mails valides, sans doublon), le premier recopié dans company_email ; responsable par défaut :
+-- celui qui ajoute l'entreprise ; seul un administrateur change le responsable, et le nouveau est prévenu.
+create or replace function public.cprd_sheets_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_role text := public.cprd_role(new.project_id);
+  v_me uuid;
+  v_lead public.cprd_team;
+  v_project text;
+begin
+  if tg_op = 'INSERT' and coalesce(cardinality(new.contacts), 0) = 0 and coalesce(new.company_email, '') <> '' then
+    new.contacts := array[new.company_email];
+  end if;
+  if tg_op = 'UPDATE' and new.contacts is not distinct from old.contacts and new.company_email is distinct from old.company_email then
+    new.contacts := case when coalesce(new.company_email, '') = '' then '{}' else array[new.company_email] || coalesce(new.contacts[2:], '{}') end;
+  end if;
+  new.contacts := coalesce((
+    select array_agg(e order by min_ord) from (
+      select lower(trim(x)) as e, min(o) as min_ord from unnest(coalesce(new.contacts, '{}')) with ordinality u(x, o)
+      where lower(trim(x)) ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' and char_length(trim(x)) <= 200
+      group by lower(trim(x))
+    ) c), '{}');
+  if cardinality(new.contacts) > 10 then raise exception 'cprd_contacts'; end if;
+  new.company_email := coalesce(new.contacts[1], '');
+
+  if auth.uid() is null then return new; end if; -- base de données (exemples, maintenance)
+  if tg_op = 'INSERT' then
+    if v_role is null then raise exception 'cprd_forbidden'; end if;
+    select id into v_me from public.cprd_team where project_id = new.project_id and user_id = auth.uid();
+    if v_me is null then v_me := public.cprd_team_owner(new.project_id); end if;
+    if v_role = 'member' or new.lead_id is null then new.lead_id := v_me; end if;
+    if new.due_date is null then new.due_date := (now() at time zone 'Europe/Paris')::date + 14; end if;
+  elsif new.lead_id is distinct from old.lead_id then
+    if v_role is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  end if;
+  if new.lead_id is not null then
+    select * into v_lead from public.cprd_team where id = new.lead_id;
+    if v_lead.project_id is distinct from new.project_id then raise exception 'cprd_lead'; end if;
+    if (tg_op = 'INSERT' or new.lead_id is distinct from old.lead_id) and v_lead.user_id is distinct from auth.uid() then
+      select name into v_project from public.projects where id = new.project_id;
+      perform public.cprd_notify(v_lead.user_id, 'cprd_assigned', new.project_id, new.lot_id,
+        jsonb_build_object('sheet', new.id, 'company', new.company_name, 'project', v_project));
+      perform public.cprd_mail_queue(new.project_id, null, 'assigned', v_lead.id, '', jsonb_build_object('sheets', jsonb_build_array(new.id)),
+        now() + interval '2 minutes', true);
+    end if;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.cprd_sheets_guard() from public, anon, authenticated;
+drop trigger if exists cprd_sheets_guard on public.cprd_sheets;
+create trigger cprd_sheets_guard before insert or update on public.cprd_sheets
+  for each row execute function public.cprd_sheets_guard();
+
+grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
+grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
+
+drop policy if exists cprd_sheets_select on public.cprd_sheets;
+create policy cprd_sheets_select on public.cprd_sheets for select to authenticated
+  using (public.cprd_staff_row(project_id, lead_id) or exists (select 1 from public.cprd_members m where m.sheet_id = id and m.user_id = auth.uid()));
+drop policy if exists cprd_sheets_insert on public.cprd_sheets;
+create policy cprd_sheets_insert on public.cprd_sheets for insert to authenticated with check (public.cprd_role(project_id) is not null);
+drop policy if exists cprd_sheets_update on public.cprd_sheets;
+create policy cprd_sheets_update on public.cprd_sheets for update to authenticated
+  using (public.cprd_staff_row(project_id, lead_id)) with check (public.cprd_role(project_id) is not null);
+drop policy if exists cprd_sheets_delete on public.cprd_sheets;
+create policy cprd_sheets_delete on public.cprd_sheets for delete to authenticated using (public.cprd_role(project_id) = 'admin');
+
+alter table public.cprd_team enable row level security;
+alter table public.cprd_settings enable row level security;
+alter table public.cprd_mails enable row level security;
+revoke all on public.cprd_team, public.cprd_settings, public.cprd_mails from anon, authenticated;
+grant select on public.cprd_settings to authenticated;
+drop policy if exists cprd_settings_select on public.cprd_settings;
+create policy cprd_settings_select on public.cprd_settings for select to authenticated using (public.cprd_role(project_id) is not null);
+
+-- ─── Lecture ─────────────────────────────────────────────────────────────────
+create or replace function public.cprd_list(p_sheet uuid default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(x order by x->>'project_name', x->>'company_name'), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', s.id, 'project_id', s.project_id, 'project_name', p.name,
+      'lot_id', s.lot_id,
+      'lot_name', nullif(trim(case when coalesce(l.name, '') = '' or position(lower(l.name) in lower(coalesce(l.code, ''))) > 0 then l.code
+                                   when coalesce(l.code, '') = '' then l.name else l.code || ' – ' || l.name end), ''),
+      'company_name', s.company_name, 'company_email', s.company_email, 'trigram', s.trigram,
+      'status', s.status, 'visa_weeks', s.visa_weeks, 'ged_url', s.ged_url, 'parties', s.parties, 'rows', s.rows,
+      'version', s.version, 'updated_at', s.updated_at, 'created_at', s.created_at,
+      'role', case when eg then 'owner' else 'company' end,
+      'access', case when not eg then 'company' else public.cprd_role(s.project_id) end,
+      'token', case when eg then s.token end,
+      'members', (select count(*) from public.cprd_members m where m.sheet_id = s.id),
+      'due_date', s.due_date,
+      'contacts', case when eg then to_jsonb(s.contacts) else '[]'::jsonb end,
+      'weekly', s.weekly,
+      'company_seen_at', case when eg then s.company_seen_at end,
+      'lead', (select jsonb_build_object('id', t.id, 'email', t.email, 'user_id', t.user_id,
+                 'name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), t.email),
+                 'phone', case when eg or t.user_id is not null then coalesce(pr.phone, '') end)
+               from public.cprd_team t left join public.profiles pr on pr.id = t.user_id where t.id = s.lead_id),
+      'last_mail', case when eg then (select jsonb_build_object('at', coalesce(m.emailed_at, m.created_at), 'kind', m.kind, 'status', m.status,
+                   'by', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), case when m.sent_by is null then 'auto' end, ''))
+                 from public.cprd_mails m left join public.profiles pr on pr.id = m.sent_by
+                 where m.sheet_id = s.id and m.kind in ('invite', 'point', 'weekly', 'validated', 'rework') and m.status in ('queued', 'sending', 'sent')
+                 order by m.created_at desc limit 1) end,
+      -- Motif du dernier renvoi « à reprendre », tant que le CPRD est en préparation
+      'rework', case when s.status = 'draft' then (select jsonb_build_object('message', m.message, 'at', m.created_at,
+                   'by', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), ''))
+                 from public.cprd_mails m left join public.profiles pr on pr.id = m.sent_by
+                 where m.sheet_id = s.id and m.kind = 'rework' order by m.created_at desc limit 1) end,
+      'nudges', case when eg then (select count(*) from public.cprd_mails m where m.sheet_id = s.id and m.kind = 'weekly'
+                 and m.status = 'sent' and m.created_at > coalesce(s.company_seen_at, s.created_at)) end
+    ) as x
+    from public.cprd_sheets s
+    join public.projects p on p.id = s.project_id
+    left join public.lots l on l.id = s.lot_id
+    cross join lateral (select public.cprd_is_owner(s.id) as eg) a
+    where (p_sheet is null or s.id = p_sheet)
+      and p.deleted_at is null
+      and (a.eg or exists (select 1 from public.cprd_members m where m.sheet_id = s.id and m.user_id = auth.uid()))
+  ) t
+$$;
+revoke all on function public.cprd_list(uuid) from public, anon;
+grant execute on function public.cprd_list(uuid) to authenticated;
+
+-- Projets où l'on fait partie de l'équipe CPRD (avec son rôle) : accueil du CPRD
+create or replace function public.cprd_projects()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'is_example', p.is_example, 'role', public.cprd_role(p.id),
+           'owner', p.owner_id = auth.uid(), 'weekly', coalesce(st.weekly, true), 'paused_until', st.paused_until) order by p.name), '[]'::jsonb)
+  from public.projects p
+  left join public.cprd_settings st on st.project_id = p.id
+  where p.deleted_at is null
+    and ((p.owner_id = auth.uid() and (exists (select 1 from public.cprd_sheets s where s.project_id = p.id)
+                                        or exists (select 1 from public.cprd_team t where t.project_id = p.id)))
+         or exists (select 1 from public.cprd_team t where t.project_id = p.id and t.user_id = auth.uid()))
+$$;
+revoke all on function public.cprd_projects() from public, anon;
+grant execute on function public.cprd_projects() to authenticated;
+
+-- Équipe d'un projet : visible de toute l'équipe (noms des responsables), modifiable par les administrateurs
+create or replace function public.cprd_team_list(p_project uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.cprd_role(p_project) is null then raise exception 'cprd_forbidden'; end if;
+  perform public.cprd_team_owner(p_project);
+  return (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', t.id, 'email', t.email, 'user_id', t.user_id, 'role', t.role, 'is_owner', t.is_owner,
+      'name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), ''),
+      'phone', coalesce(pr.phone, ''),
+      'joined_at', t.joined_at, 'created_at', t.created_at,
+      'sheets', (select count(*) from public.cprd_sheets s where s.lead_id = t.id),
+      'token', case when public.cprd_role(p_project) = 'admin' and t.user_id is null then t.token end
+    ) order by t.is_owner desc, t.role, t.created_at), '[]'::jsonb)
+    from public.cprd_team t left join public.profiles pr on pr.id = t.user_id
+    where t.project_id = p_project);
+end;
+$$;
+revoke all on function public.cprd_team_list(uuid) from public, anon;
+grant execute on function public.cprd_team_list(uuid) to authenticated;
+
+-- ─── Équipe : inviter, rôle, retirer, rejoindre ───────────────────────────────
+create or replace function public.cprd_team_invite(p_project uuid, p_email text, p_role text default 'member')
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_id uuid;
+  v_user uuid;
+  v_project text;
+begin
+  if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  if p_role not in ('admin', 'member') then raise exception 'cprd_role'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or char_length(v_email) > 200 then raise exception 'cprd_email'; end if;
+  if (select count(*) from public.cprd_team where invited_by = auth.uid() and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'cprd_limit';
+  end if;
+  perform public.cprd_team_owner(p_project);
+  if exists (select 1 from public.cprd_team where project_id = p_project and email = v_email and is_owner) then raise exception 'cprd_self'; end if;
+  select id into v_user from auth.users where lower(email) = v_email and email_confirmed_at is not null limit 1;
+  insert into public.cprd_team (project_id, email, user_id, role, invited_by, joined_at)
+  values (p_project, v_email, v_user, p_role, auth.uid(), case when v_user is not null then now() end)
+  on conflict (project_id, email) do update set role = excluded.role, invited_by = excluded.invited_by
+  returning id into v_id;
+  select name into v_project from public.projects where id = p_project;
+  if exists (select 1 from public.cprd_mails where to_member = v_id and kind = 'team' and created_at > now() - interval '10 minutes') then
+    raise exception 'cprd_recent';
+  end if;
+  if v_user is not null then
+    perform public.cprd_notify(v_user, 'cprd_team', p_project, null, jsonb_build_object('project', v_project, 'role', p_role));
+  end if;
+  perform public.cprd_mail_queue(p_project, null, 'team', v_id, '', jsonb_build_object('role', p_role));
+  return v_id;
+end;
+$$;
+revoke all on function public.cprd_team_invite(uuid, text, text) from public, anon;
+grant execute on function public.cprd_team_invite(uuid, text, text) to authenticated;
+
+create or replace function public.cprd_team_set_role(p_member uuid, p_role text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.cprd_team;
+begin
+  select * into t from public.cprd_team where id = p_member;
+  if not found or public.cprd_role(t.project_id) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  if t.is_owner then raise exception 'cprd_owner'; end if;
+  if p_role not in ('admin', 'member') then raise exception 'cprd_role'; end if;
+  update public.cprd_team set role = p_role where id = p_member;
+end;
+$$;
+revoke all on function public.cprd_team_set_role(uuid, text) from public, anon;
+grant execute on function public.cprd_team_set_role(uuid, text) to authenticated;
+
+-- Retirer un collègue : ses CPRD passent à un autre membre de l'équipe (ou restent sans responsable)
+create or replace function public.cprd_team_remove(p_member uuid, p_transfer uuid default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.cprd_team;
+begin
+  select * into t from public.cprd_team where id = p_member;
+  if not found or public.cprd_role(t.project_id) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  if t.is_owner then raise exception 'cprd_owner'; end if;
+  if p_transfer is not null and not exists (select 1 from public.cprd_team where id = p_transfer and project_id = t.project_id and id <> p_member) then
+    raise exception 'cprd_lead';
+  end if;
+  update public.cprd_sheets set lead_id = p_transfer where lead_id = p_member;
+  delete from public.cprd_team where id = p_member;
+end;
+$$;
+revoke all on function public.cprd_team_remove(uuid, uuid) from public, anon;
+grant execute on function public.cprd_team_remove(uuid, uuid) to authenticated;
+
+-- Lien d'invitation d'équipe : réservé au compte qui porte l'adresse invitée
+create or replace function public.cprd_team_join(p_token text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.cprd_team;
+  v_email text;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  select * into t from public.cprd_team where token = p_token;
+  if not found or not exists (select 1 from public.projects where id = t.project_id and deleted_at is null) then raise exception 'cprd_link'; end if;
+  if t.user_id = auth.uid() then return t.project_id; end if;
+  if t.user_id is not null then raise exception 'cprd_link'; end if;
+  select lower(email) into v_email from auth.users where id = auth.uid();
+  if v_email is distinct from t.email then raise exception 'cprd_team_email:%', t.email; end if;
+  if exists (select 1 from public.cprd_team where project_id = t.project_id and user_id = auth.uid()) then return t.project_id; end if;
+  update public.cprd_team set user_id = auth.uid(), joined_at = now() where id = t.id;
+  return t.project_id;
+end;
+$$;
+revoke all on function public.cprd_team_join(text) from public, anon;
+grant execute on function public.cprd_team_join(text) to authenticated;
+
+-- Invitations d'équipe à l'adresse du compte (créé après l'invitation) : rattachées à l'ouverture du CPRD
+create or replace function public.cprd_team_claim()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text;
+  n integer;
+begin
+  if auth.uid() is null then return 0; end if;
+  select lower(email) into v_email from auth.users where id = auth.uid() and email_confirmed_at is not null;
+  if v_email is null then return 0; end if;
+  update public.cprd_team t set user_id = auth.uid(), joined_at = now()
+  where t.email = v_email and t.user_id is null
+    and not exists (select 1 from public.cprd_team o where o.project_id = t.project_id and o.user_id = auth.uid());
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+revoke all on function public.cprd_team_claim() from public, anon;
+grant execute on function public.cprd_team_claim() to authenticated;
+
+-- Aperçu d'une invitation d'équipe avant connexion
+create or replace function public.cprd_team_preview(p_token text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object('project_name', p.name, 'email', t.email, 'role', t.role, 'taken', t.user_id is not null)
+  from public.cprd_team t join public.projects p on p.id = t.project_id
+  where t.token = p_token and p.deleted_at is null
+$$;
+grant execute on function public.cprd_team_preview(text) to anon, authenticated;
+
+-- Réglages des relances d'un projet (administrateurs)
+create or replace function public.cprd_settings_set(p_project uuid, p_weekly boolean, p_paused_until date)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  insert into public.cprd_settings (project_id, weekly, paused_until, updated_at) values (p_project, p_weekly, p_paused_until, now())
+  on conflict (project_id) do update set weekly = excluded.weekly, paused_until = excluded.paused_until, updated_at = now();
+end;
+$$;
+revoke all on function public.cprd_settings_set(uuid, boolean, date) from public, anon;
+grant execute on function public.cprd_settings_set(uuid, boolean, date) to authenticated;
+
+-- Journal des e-mails d'une feuille (équipe)
+create or replace function public.cprd_mail_log(p_sheet uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'kind', m.kind, 'status', m.status, 'message', m.message,
+           'at', coalesce(m.emailed_at, m.created_at), 'to', m.to_emails,
+           'by', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), case when m.sent_by is null then 'auto' end, ''))
+           order by m.created_at desc), '[]'::jsonb)
+  from (select * from public.cprd_mails where sheet_id = p_sheet and public.cprd_is_owner(p_sheet) order by created_at desc limit 30) m
+  left join public.profiles pr on pr.id = m.sent_by
+$$;
+revoke all on function public.cprd_mail_log(uuid) from public, anon;
+grant execute on function public.cprd_mail_log(uuid) to authenticated;
+
+-- ─── Envoi à une ou plusieurs entreprises ─────────────────────────────────────
+-- Invitation si l'entreprise n'a pas encore ouvert son lien, sinon point d'avancement ; le contenu est
+-- calculé à l'envoi. Garde-fous : 30 minutes entre deux envois à la même entreprise, 80 envois par heure et par projet.
+create or replace function public.cprd_send(p_sheets uuid[], p_message text default '')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  s record;
+  v_sent integer := 0;
+  v_skipped jsonb := '[]'::jsonb;
+  v_left integer;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  if char_length(coalesce(p_message, '')) > 2000 then raise exception 'cprd_too_big'; end if;
+  for s in select sh.*, p.is_example from public.cprd_sheets sh join public.projects p on p.id = sh.project_id
+           where sh.id = any(p_sheets) and p.deleted_at is null loop
+    if not public.cprd_is_owner(s.id) then
+      v_skipped := v_skipped || jsonb_build_object('id', s.id, 'reason', 'forbidden');
+      continue;
+    end if;
+    if s.status = 'proposed' then
+      v_skipped := v_skipped || jsonb_build_object('id', s.id, 'reason', 'proposed');
+      continue;
+    end if;
+    if cardinality(s.contacts) = 0 and not exists (select 1 from public.cprd_members m where m.sheet_id = s.id) then
+      v_skipped := v_skipped || jsonb_build_object('id', s.id, 'reason', 'no_contact');
+      continue;
+    end if;
+    if exists (select 1 from public.cprd_mails m where m.sheet_id = s.id and m.kind in ('invite', 'point', 'weekly')
+               and m.status in ('queued', 'sending', 'sent') and m.created_at > now() - interval '30 minutes') then
+      v_skipped := v_skipped || jsonb_build_object('id', s.id, 'reason', 'recent');
+      continue;
+    end if;
+    select 80 - count(*) into v_left from public.cprd_mails m
+    where m.project_id = s.project_id and m.kind in ('invite', 'point') and m.created_at > now() - interval '1 hour';
+    if v_left <= 0 then
+      v_skipped := v_skipped || jsonb_build_object('id', s.id, 'reason', 'limit');
+      continue;
+    end if;
+    if s.is_example then
+      -- Projet exemple : rien ne part, mais le journal montre l'envoi
+      insert into public.cprd_mails (project_id, sheet_id, kind, message, sent_by, status, emailed_at, to_emails)
+      values (s.project_id, s.id, case when exists (select 1 from public.cprd_members m where m.sheet_id = s.id) then 'point' else 'invite' end,
+              coalesce(p_message, ''), auth.uid(), 'sent', now(), s.contacts);
+    else
+      insert into public.cprd_mails (project_id, sheet_id, kind, message, sent_by)
+      values (s.project_id, s.id, case when exists (select 1 from public.cprd_members m where m.sheet_id = s.id) then 'point' else 'invite' end,
+              coalesce(p_message, ''), auth.uid());
+    end if;
+    v_sent := v_sent + 1;
+  end loop;
+  return jsonb_build_object('sent', v_sent, 'skipped', v_skipped);
+end;
+$$;
+revoke all on function public.cprd_send(uuid[], text) from public, anon;
+grant execute on function public.cprd_send(uuid[], text) to authenticated;
+
+-- ─── Lien de l'entreprise, enregistrement, statut ────────────────────────────
+-- L'équipe qui ouvre le lien d'une entreprise garde sa vue d'entreprise générale (elle ne devient pas l'entreprise)
+create or replace function public.cprd_join(p_token text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_project text;
+  v_count integer;
+  rec public.cprd_team;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  select s.* into v from public.cprd_sheets s where s.token = p_token;
+  if not found then raise exception 'cprd_link'; end if;
+  select p.name into v_project from public.projects p where p.id = v.project_id and p.deleted_at is null;
+  if v_project is null then raise exception 'cprd_link'; end if;
+  if public.cprd_role(v.project_id) is not null then return v.id; end if;
+  insert into public.cprd_members (sheet_id, user_id) values (v.id, auth.uid()) on conflict do nothing;
+  get diagnostics v_count = row_count;
+  if v_count > 0 then
+    update public.cprd_sheets set company_seen_at = now() where id = v.id;
+    for rec in select * from public.cprd_eg_members(v.id) loop
+      perform public.cprd_notify(rec.user_id, 'cprd_joined', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project));
+      perform public.cprd_mail_queue(v.project_id, null, 'joined', rec.id, '', jsonb_build_object('sheets', jsonb_build_array(v.id)),
+        public.cprd_next_17h(), true);
+    end loop;
+  end if;
+  return v.id;
+end;
+$$;
+revoke all on function public.cprd_join(text) from public, anon;
+grant execute on function public.cprd_join(text) to authenticated;
+
+-- Enregistrement des lignes ; repère les nouveaux refus (prévenir l'entreprise, regroupés sur 20 minutes)
+-- et les nouvelles diffusions de l'entreprise (cloche de son responsable). Date de référence figée à la validation.
+create or replace function public.cprd_save(p_sheet uuid, p_rows jsonb, p_version integer)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_eg boolean;
+  v_refused text[];
+  v_sent text[];
+  v_project text;
+  rec record;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  select * into v from public.cprd_sheets where id = p_sheet for update;
+  if not found then raise exception 'cprd_missing'; end if;
+  if not public.cprd_can(p_sheet) then raise exception 'cprd_forbidden'; end if;
+  if v.version <> p_version then raise exception 'cprd_conflict'; end if;
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 2000 or pg_column_size(p_rows) > 3000000 then
+    raise exception 'cprd_too_big';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_rows) r where jsonb_typeof(r) <> 'object') then
+    raise exception 'cprd_rows';
+  end if;
+  v_eg := public.cprd_is_owner(p_sheet);
+  -- La date de référence d'une ligne existante ne bouge plus
+  p_rows := (select coalesce(jsonb_agg(case when o.r ? 'base' then (n.r - 'base') || jsonb_build_object('base', o.r -> 'base') else n.r end order by n.ord), '[]'::jsonb)
+             from jsonb_array_elements(p_rows) with ordinality n(r, ord)
+             left join lateral (select x.r from jsonb_array_elements(v.rows) x(r) where x.r ->> 'id' = n.r ->> 'id' limit 1) o on true);
+  -- Visas passés à REF, documents passés à « diffusé »
+  select array_agg(distinct trim(concat_ws(' ', n.r ->> 'ref', n.r ->> 'indice'))) filter (where refused),
+         array_agg(distinct trim(concat_ws(' ', n.r ->> 'ref', n.r ->> 'indice'))) filter (where sent)
+    into v_refused, v_sent
+  from jsonb_array_elements(p_rows) n(r)
+  left join lateral (select x.r from jsonb_array_elements(v.rows) x(r) where x.r ->> 'id' = n.r ->> 'id' limit 1) o on true
+  cross join lateral (select
+      exists (select 1 from jsonb_each(coalesce(n.r -> 'visas', '{}'::jsonb)) e
+              where e.value ->> 's' = 'REF' and coalesce(o.r -> 'visas' -> e.key ->> 's', '') <> 'REF') as refused,
+      coalesce(n.r ->> 'sent', '') <> '' and coalesce(o.r ->> 'sent', '') = '' as sent) c;
+  update public.cprd_sheets set rows = p_rows, version = v.version + 1, updated_by = auth.uid(),
+         company_seen_at = case when v_eg then company_seen_at else now() end
+  where id = p_sheet;
+  select name into v_project from public.projects where id = v.project_id;
+  if v_eg and cardinality(v_refused) > 0 then
+    for rec in select user_id from public.cprd_members where sheet_id = p_sheet loop
+      perform public.cprd_notify(rec.user_id, 'cprd_refused', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project), v_refused);
+    end loop;
+    perform public.cprd_mail_queue(v.project_id, p_sheet, 'refused', null, '', jsonb_build_object('refs', to_jsonb(v_refused)),
+      now() + interval '20 minutes', true);
+  end if;
+  if not v_eg and cardinality(v_sent) > 0 then
+    for rec in select * from public.cprd_eg_members(p_sheet) loop
+      perform public.cprd_notify(rec.user_id, 'cprd_diffused', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project), v_sent);
+    end loop;
+  end if;
+  return v.version + 1;
+end;
+$$;
+revoke all on function public.cprd_save(uuid, jsonb, integer) from public, anon;
+grant execute on function public.cprd_save(uuid, jsonb, integer) to authenticated;
+
+-- Statut : l'entreprise propose son calendrier ; l'équipe le valide (dates de référence figées) ou le renvoie
+-- « à reprendre » avec un motif. Chaque étape prévient l'autre partie (cloche + e-mail).
+drop function if exists public.cprd_set_status(uuid, text);
+create or replace function public.cprd_set_status(p_sheet uuid, p_status text, p_reason text default '')
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_project text;
+  v_eg boolean;
+  rec record;
+begin
+  if auth.uid() is null then raise exception 'cprd_auth'; end if;
+  if p_status not in ('draft', 'proposed', 'validated') then raise exception 'cprd_status'; end if;
+  select * into v from public.cprd_sheets where id = p_sheet for update;
+  if not found then raise exception 'cprd_missing'; end if;
+  select p.name into v_project from public.projects p where p.id = v.project_id;
+  v_eg := public.cprd_is_owner(p_sheet);
+  if not v_eg then
+    if not exists (select 1 from public.cprd_members m where m.sheet_id = p_sheet and m.user_id = auth.uid()) then
+      raise exception 'cprd_forbidden';
+    end if;
+    if p_status = 'validated' or v.status = 'validated' then raise exception 'cprd_forbidden'; end if;
+  end if;
+  if v.status = p_status then return; end if;
+  if v_eg and p_status = 'draft' and char_length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'cprd_reason'; end if;
+  update public.cprd_sheets
+  set status = p_status, updated_by = auth.uid(),
+      company_seen_at = case when v_eg then company_seen_at else now() end,
+      rows = case when p_status = 'validated' then
+        (select coalesce(jsonb_agg(case when coalesce(r ->> 'base', '') = '' and coalesce(r ->> 'planned', '') <> ''
+                                        then r || jsonb_build_object('base', r -> 'planned') else r end order by ord), '[]'::jsonb)
+         from jsonb_array_elements(rows) with ordinality x(r, ord))
+        else rows end,
+      version = case when p_status = 'validated' then version + 1 else version end
+  where id = p_sheet;
+  if p_status = 'proposed' and not v_eg then
+    for rec in select * from public.cprd_eg_members(p_sheet) loop
+      perform public.cprd_notify(rec.user_id, 'cprd_proposed', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project));
+      perform public.cprd_mail_queue(v.project_id, p_sheet, 'to_validate', rec.id, '', '{}'::jsonb);
+    end loop;
+  elsif p_status = 'validated' then
+    for rec in select user_id from public.cprd_members where sheet_id = p_sheet loop
+      perform public.cprd_notify(rec.user_id, 'cprd_validated', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project));
+    end loop;
+    perform public.cprd_mail_queue(v.project_id, p_sheet, 'validated', null, '', '{}'::jsonb);
+  elsif p_status = 'draft' and v_eg then
+    for rec in select user_id from public.cprd_members where sheet_id = p_sheet loop
+      perform public.cprd_notify(rec.user_id, 'cprd_rework', v.project_id, v.lot_id,
+        jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project, 'reason', left(trim(p_reason), 300)));
+    end loop;
+    perform public.cprd_mail_queue(v.project_id, p_sheet, 'rework', null, left(trim(p_reason), 2000), '{}'::jsonb);
+  end if;
+end;
+$$;
+revoke all on function public.cprd_set_status(uuid, text, text) from public, anon;
+grant execute on function public.cprd_set_status(uuid, text, text) to authenticated;
+
+-- Remarque de l'entreprise : cloche de son responsable (regroupée sur 20 minutes)
+create or replace function public.cprd_note_notify()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.cprd_sheets;
+  v_project text;
+  rec record;
+  v_ref text;
+begin
+  if auth.uid() is null or public.cprd_is_owner(new.sheet_id) then return new; end if;
+  select * into v from public.cprd_sheets where id = new.sheet_id;
+  select name into v_project from public.projects where id = v.project_id;
+  select trim(concat_ws(' ', r ->> 'ref', r ->> 'indice')) into v_ref from jsonb_array_elements(v.rows) r where r ->> 'id' = new.row_id limit 1;
+  for rec in select * from public.cprd_eg_members(new.sheet_id) loop
+    perform public.cprd_notify(rec.user_id, 'cprd_remark', v.project_id, v.lot_id,
+      jsonb_build_object('sheet', v.id, 'company', v.company_name, 'project', v_project), case when coalesce(v_ref, '') <> '' then array[v_ref] else '{}' end);
+  end loop;
+  update public.cprd_sheets set company_seen_at = now() where id = new.sheet_id;
+  return new;
+exception when others then
+  return new;
+end;
+$$;
+revoke all on function public.cprd_note_notify() from public, anon, authenticated;
+drop trigger if exists cprd_notes_notify on public.cprd_notes;
+create trigger cprd_notes_notify after insert on public.cprd_notes for each row execute function public.cprd_note_notify();
+
+-- ─── Relance du lundi ─────────────────────────────────────────────────────────
+-- Chaque lundi : un point aux entreprises déjà contactées (invitation envoyée ou lien ouvert) dont la relance
+-- est active, sauf envoi depuis moins de 3 jours ou relances en pause. L'e-mail n'part que s'il y a quelque
+-- chose à faire (calculé à l'envoi). Après 3 relances sans réaction : arrêt et alerte « appeler » au responsable.
+create or replace function public.cprd_weekly(p_force boolean default false)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  s record;
+  rec record;
+  n integer := 0;
+  v_today date := (now() at time zone 'Europe/Paris')::date;
+begin
+  -- Lundi 8 h à Paris (la tâche tourne à 6 h et 7 h UTC pour suivre l'heure d'été)
+  if not p_force and extract(hour from now() at time zone 'Europe/Paris') <> 8 then return 0; end if;
+  for s in
+    select sh.*, p.name as project_name
+    from public.cprd_sheets sh
+    join public.projects p on p.id = sh.project_id
+    left join public.cprd_settings st on st.project_id = sh.project_id
+    where p.deleted_at is null and not p.is_example and sh.weekly
+      and coalesce(st.weekly, true) and (st.paused_until is null or st.paused_until < v_today)
+      and (exists (select 1 from public.cprd_members cm where cm.sheet_id = sh.id)
+           or exists (select 1 from public.cprd_mails cm where cm.sheet_id = sh.id and cm.kind in ('invite', 'point') and cm.status = 'sent'))
+      and not exists (select 1 from public.cprd_mails cm where cm.sheet_id = sh.id and cm.kind in ('invite', 'point', 'weekly', 'validated', 'rework')
+                      and cm.status in ('queued', 'sending', 'sent') and cm.created_at > now() - interval '3 days')
+  loop
+    if (select count(*) from public.cprd_mails cm where cm.sheet_id = s.id and cm.kind = 'weekly' and cm.status = 'sent'
+        and cm.created_at > coalesce(s.company_seen_at, s.created_at)) >= 3 then
+      if not exists (select 1 from public.notifications nt where nt.kind = 'cprd_call' and nt.data ->> 'sheet' = s.id::text
+                     and nt.created_at > coalesce(s.company_seen_at, s.created_at)) then
+        for rec in select * from public.cprd_eg_members(s.id) loop
+          perform public.cprd_notify(rec.user_id, 'cprd_call', s.project_id, s.lot_id,
+            jsonb_build_object('sheet', s.id, 'company', s.company_name, 'project', s.project_name));
+        end loop;
+      end if;
+      continue;
+    end if;
+    -- Étalés de 3 secondes : le fournisseur d'e-mails n'aime pas les rafales
+    insert into public.cprd_mails (project_id, sheet_id, kind, send_after) values (s.project_id, s.id, 'weekly', now() + make_interval(secs => n * 3));
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.cprd_weekly(boolean) from public, anon, authenticated;
+
+-- Tâches planifiées (si pg_cron est disponible) : relance le lundi 8 h (Paris), file d'envoi chaque minute (10 e-mails)
+do $cron$
+begin
+  begin
+    create extension if not exists pg_cron;
+  exception when others then null;
+  end;
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('cprd-weekly', '0 6,7 * * 1', 'select public.cprd_weekly()');
+    perform cron.schedule('cprd-mail-flush', '* * * * *', 'select public.cprd_mail_flush()');
+  end if;
+end
+$cron$;
+
+-- Équipe des projets qui ont déjà des CPRD : le propriétaire devient responsable des feuilles sans responsable
+do $backfill$
+declare
+  r record;
+  v_id uuid;
+begin
+  for r in select distinct project_id from public.cprd_sheets loop
+    v_id := public.cprd_team_owner(r.project_id);
+    update public.cprd_sheets set lead_id = v_id where project_id = r.project_id and lead_id is null;
+  end loop;
+  update public.cprd_sheets set contacts = array[company_email] where cardinality(contacts) = 0 and company_email <> '';
+end
+$backfill$;
+
+-- CPRD du projet exemple : équipe (invitations fictives en attente), responsables et journal des e-mails
+create or replace function public.example_add_cprd(p_project uuid, t jsonb, p_today date, p_now timestamptz)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c jsonb;
+  m jsonb;
+  v_sheet uuid;
+  v_lot uuid;
+  v_owner_row uuid;
+  v_owner uuid;
+  v_team jsonb := '{}'::jsonb;
+  v_id uuid;
+begin
+  select owner_id into v_owner from public.projects where id = p_project;
+  v_owner_row := public.cprd_team_owner(p_project);
+  for m in select * from jsonb_array_elements(coalesce(t -> 'cprdTeam', '[]'::jsonb)) loop
+    v_id := null;
+    insert into public.cprd_team (project_id, email, role, invited_by, created_at)
+    values (p_project, m ->> 'email', m ->> 'role', v_owner, p_now - interval '70 days')
+    on conflict (project_id, email) do nothing
+    returning id into v_id;
+    if v_id is null then select id into v_id from public.cprd_team where project_id = p_project and email = m ->> 'email'; end if;
+    v_team := v_team || jsonb_build_object(m ->> 'key', v_id);
+  end loop;
+  for c in select * from jsonb_array_elements(coalesce(t -> 'cprd', '[]'::jsonb)) loop
+    v_lot := null;
+    select id into v_lot from public.lots where id = md5(p_project::text || ':lot:' || (c ->> 'lot'))::uuid and project_id = p_project;
+    insert into public.cprd_sheets (project_id, lot_id, company_name, company_email, contacts, trigram, status, visa_weeks, ged_url, rows,
+                                    lead_id, due_date, created_at, updated_at, company_seen_at)
+    values (p_project, v_lot, c ->> 'company_name', coalesce(c ->> 'company_email', ''), array[coalesce(c ->> 'company_email', '')], coalesce(c ->> 'trigram', ''), c ->> 'status',
+            (c ->> 'visa_weeks')::numeric, coalesce(c ->> 'ged_url', ''), public.example_cprd_rows(c -> 'rows', p_today, p_now),
+            coalesce((v_team ->> (c ->> 'lead'))::uuid, v_owner_row), p_today + (c ->> 'created')::int + 14,
+            p_now + make_interval(days => (c ->> 'created')::int), p_now,
+            case when c ->> 'member' is not null then p_now + make_interval(days => (c ->> 'joined')::int) end)
+    returning id into v_sheet;
+    if c ->> 'member' is not null and exists (select 1 from auth.users u where u.id = (c ->> 'member')::uuid) then
+      insert into public.cprd_members (sheet_id, user_id, joined_at)
+      values (v_sheet, (c ->> 'member')::uuid, p_now + make_interval(days => (c ->> 'joined')::int))
+      on conflict do nothing;
+    end if;
+    insert into public.cprd_notes (sheet_id, row_id, party, body, created_at)
+    select v_sheet, n ->> 'row', n ->> 'party', n ->> 'body', p_now + make_interval(days => (n ->> 'at')::int)
+    from jsonb_array_elements(coalesce(c -> 'notes', '[]'::jsonb)) n;
+    -- Journal : envois déjà faits (rien ne part pour un projet exemple)
+    insert into public.cprd_mails (project_id, sheet_id, kind, message, sent_by, status, to_emails, created_at, emailed_at)
+    select p_project, v_sheet, x ->> 'kind', coalesce(x ->> 'message', ''),
+           case when coalesce((x ->> 'auto')::boolean, false) then null else v_owner end, 'sent', array[coalesce(c ->> 'company_email', '')],
+           p_now + make_interval(days => (x ->> 'at')::int), p_now + make_interval(days => (x ->> 'at')::int)
+    from jsonb_array_elements(coalesce(c -> 'mails', '[]'::jsonb)) x;
+  end loop;
+end;
+$$;
+revoke all on function public.example_add_cprd(uuid, jsonb, date, timestamptz) from public, authenticated, anon;

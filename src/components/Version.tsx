@@ -74,7 +74,7 @@ export function Version() {
       <button
         type="button"
         onClick={() => (setNote(null), setOpen(true))}
-        className={`no-print fixed bottom-1 left-1.5 z-30 rounded px-1 py-0.5 text-[0.6875rem] leading-none tabular-nums transition-colors ${stale ? 'bg-warn-soft font-semibold text-warn' : 'text-ink-3/70 hover:text-ink-2'}`}
+        className={`no-print fixed bottom-1 left-1.5 rounded px-1 py-0.5 text-[0.6875rem] leading-none tabular-nums transition-colors ${stale ? 'z-30 bg-warn-soft font-semibold text-warn' : 'z-30 text-ink-3/70 hover:text-ink-2 max-sm:-z-10'}`}
         aria-label={`Version ${VERSION.numero} de Batimatch`}
       >
         v{VERSION.numero}

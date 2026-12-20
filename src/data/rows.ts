@@ -67,7 +67,7 @@ export interface LotAccessRow {
   intent_at?: string | null
 }
 
-export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published' | 'question_asked' | 'question_answered' | 'question_published' | 'inbox_imported' | 'inbox_questions' | 'inbox_sender' | 'inbox_error' | 'cprd_joined' | 'cprd_proposed' | 'cprd_validated'
+export type NotificationKind = 'access_requested' | 'access_approved' | 'access_refused' | 'lot_declined' | 'lot_intent' | 'sso_requested' | 'offer_reminder' | 'lot_published' | 'question_asked' | 'question_answered' | 'question_published' | 'inbox_imported' | 'inbox_questions' | 'inbox_sender' | 'inbox_error' | 'cprd_joined' | 'cprd_proposed' | 'cprd_validated' | 'cprd_team' | 'cprd_assigned' | 'cprd_rework' | 'cprd_refused' | 'cprd_diffused' | 'cprd_call' | 'cprd_remark'
 
 /** Question d'une entreprise sur un lot, et la réponse de l'acheteur */
 export interface QuestionRow {
@@ -106,7 +106,7 @@ export interface NotificationRow {
   lot_id: string | null
   /** Celui qui a provoqué l'alerte */
   actor_id: string | null
-  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string; answer?: string; public?: boolean; item?: string; subject?: string; sheet?: string }
+  data: { project?: string; lot?: string; company?: string; contact?: string; comment?: string | null; request?: string; email?: string; users?: string; buyer?: string; due?: string; answer?: string; public?: boolean; item?: string; subject?: string; sheet?: string; refs?: string[]; reason?: string; role?: string }
   read_at: string | null
   created_at: string
 }

@@ -107,6 +107,7 @@ export function Bell() {
     }
     if (sso) return nav('/admin')
     if (mail) return nav(`/offres-recues${n.data.item ? `?i=${n.data.item}` : ''}`)
+    if (n.kind === 'cprd_team') return nav(`/cprd/p/${n.project_id}`)
     if (n.kind.startsWith('cprd_')) return nav(n.data.sheet ? `/cprd/s/${n.data.sheet}` : '/cprd')
     if (n.kind === 'question_asked' && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}/questions`)
     if ((n.kind === 'question_answered' || n.kind === 'question_published') && n.lot_id) return nav(`/p/${n.project_id}/l/${n.lot_id}#questions`)
@@ -137,7 +138,7 @@ export function Bell() {
             </p>
           )}
           {items.length === 0 ? (
-            <p className="px-3.5 py-8 text-center text-[0.875rem] text-ink-2">Aucune notification pour l’instant. Les demandes d’accès et les réponses apparaîtront ici.</p>
+            <p className="px-3.5 py-8 text-center text-[0.875rem] text-ink-2">Aucune notification pour l’instant. Les demandes d’accès, les réponses et les alertes CPRD apparaîtront ici.</p>
           ) : (
             <ul className="overflow-y-auto">
               {items.map((n) => (
@@ -170,9 +171,16 @@ function Item({ n, busy, onOpen, onDecide }: { n: NotificationRow; busy: boolean
     inbox_imported: { icon: <MailCheck size={16} />, tone: 'bg-good-soft text-good', text: <>Offre de <strong className="font-semibold">{company}</strong> importée dans le lot <strong className="font-semibold">{lot}</strong></> },
     inbox_questions: { icon: <MailQuestionMark size={16} />, tone: 'bg-warn-soft text-warn', text: <>Offre reçue par e-mail{d.company ? <> de <strong className="font-semibold">{d.company}</strong></> : null} : quelques questions avant de la classer</> },
     inbox_sender: { icon: <MailWarning size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{d.email || 'Une adresse inconnue'}</strong> a écrit à votre adresse d’import : à autoriser ou ignorer</> },
-    cprd_joined: { icon: <FileUser size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> a rejoint son CPRD sur <strong className="font-semibold">{d.project}</strong></> },
-    cprd_proposed: { icon: <FileClock size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{company}</strong> propose son CPRD pour <strong className="font-semibold">{d.project}</strong> : à valider</> },
-    cprd_validated: { icon: <FileCheck2 size={16} />, tone: 'bg-good-soft text-good', text: <>Votre CPRD pour <strong className="font-semibold">{d.project}</strong> est validé</> },
+    cprd_joined: { icon: <FileUser size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> a ouvert son CPRD</> },
+    cprd_proposed: { icon: <FileClock size={16} />, tone: 'bg-warn-soft text-warn', text: <><strong className="font-semibold">{company}</strong> envoie son CPRD : à valider</> },
+    cprd_validated: { icon: <FileCheck2 size={16} />, tone: 'bg-good-soft text-good', text: <>Votre CPRD est validé</> },
+    cprd_team: { icon: <UserPlus size={16} />, tone: 'bg-plan-soft text-plan', text: <>Vous rejoignez l’équipe CPRD{d.role === 'admin' ? ' (administrateur)' : ''}</> },
+    cprd_assigned: { icon: <FileUser size={16} />, tone: 'bg-plan-soft text-plan', text: <>Le CPRD de <strong className="font-semibold">{company}</strong> vous est attribué</> },
+    cprd_rework: { icon: <FileClock size={16} />, tone: 'bg-warn-soft text-warn', text: <>Votre CPRD est à reprendre{d.reason ? <> : « {d.reason} »</> : null}</> },
+    cprd_refused: { icon: <X size={16} />, tone: 'bg-bad-soft text-bad', text: <>{d.refs && d.refs.length > 1 ? `${d.refs.length} documents refusés` : 'Document refusé'}{d.refs?.length ? <> : {d.refs.slice(0, 3).join(', ')}{d.refs.length > 3 ? '…' : ''}</> : null}</> },
+    cprd_diffused: { icon: <Send size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> a diffusé {d.refs && d.refs.length > 1 ? `${d.refs.length} documents` : 'un document'}{d.refs?.length ? <> : {d.refs.slice(0, 3).join(', ')}{d.refs.length > 3 ? '…' : ''}</> : null}</> },
+    cprd_remark: { icon: <MessageCircleQuestionMark size={16} />, tone: 'bg-plan-soft text-plan', text: <><strong className="font-semibold">{company}</strong> a laissé une remarque{d.refs?.length ? <> sur {d.refs.slice(0, 3).join(', ')}</> : null}</> },
+    cprd_call: { icon: <BellRing size={16} />, tone: 'bg-warn-soft text-warn', text: <>📞 <strong className="font-semibold">{company}</strong> ne réagit pas à 3 relances : appelez l’entreprise</> },
     inbox_error: { icon: <MailX size={16} />, tone: 'bg-bad-soft text-bad', text: <>Le mail « {d.subject || 'sans objet'} » n’a pas pu être lu</> },
   }[n.kind]
   return (

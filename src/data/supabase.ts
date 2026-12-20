@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
-import { normalizeRows, type CprdFile, type CprdNote, type CprdParty, type CprdSheet } from '../lib/cprd'
+import { normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -497,8 +497,56 @@ export function createSupabaseBackend(): Backend {
       if (error) throw error
       return data as number
     },
-    async setCprdStatus(id, status) {
-      const { error } = await sb.rpc('cprd_set_status', { p_sheet: id, p_status: status })
+    async setCprdStatus(id, status, reason) {
+      const { error } = await sb.rpc('cprd_set_status', { p_sheet: id, p_status: status, p_reason: reason ?? '' })
+      if (error) throw error
+    },
+    async listCprdProjects() {
+      await sb.rpc('cprd_team_claim').then(() => {}, () => {})
+      const { data, error } = await sb.rpc('cprd_projects')
+      if (error) throw error
+      return (data ?? []) as CprdProjectInfo[]
+    },
+    async listCprdTeam(projectId) {
+      const { data, error } = await sb.rpc('cprd_team_list', { p_project: projectId })
+      if (error) throw error
+      return (data ?? []) as CprdMember[]
+    },
+    async inviteCprdMember(projectId, email, role) {
+      const { data, error } = await sb.rpc('cprd_team_invite', { p_project: projectId, p_email: email, p_role: role })
+      if (error) throw error
+      return data as string
+    },
+    async setCprdMemberRole(memberId, role) {
+      const { error } = await sb.rpc('cprd_team_set_role', { p_member: memberId, p_role: role })
+      if (error) throw error
+    },
+    async removeCprdMember(memberId, transferTo) {
+      const { error } = await sb.rpc('cprd_team_remove', { p_member: memberId, p_transfer: transferTo })
+      if (error) throw error
+    },
+    async cprdTeamPreview(token) {
+      const { data, error } = await sb.rpc('cprd_team_preview', { p_token: token })
+      if (error) throw error
+      return (data ?? null) as Awaited<ReturnType<Backend['cprdTeamPreview']>>
+    },
+    async joinCprdTeam(token) {
+      const { data, error } = await sb.rpc('cprd_team_join', { p_token: token })
+      if (error) throw error
+      return data as string
+    },
+    async sendCprd(sheetIds, message) {
+      const { data, error } = await sb.rpc('cprd_send', { p_sheets: sheetIds, p_message: message })
+      if (error) throw error
+      return data as Awaited<ReturnType<Backend['sendCprd']>>
+    },
+    async cprdMailLog(sheetId) {
+      const { data, error } = await sb.rpc('cprd_mail_log', { p_sheet: sheetId })
+      if (error) throw error
+      return (data ?? []) as CprdMailLog[]
+    },
+    async setCprdSettings(projectId, weekly, pausedUntil) {
+      const { error } = await sb.rpc('cprd_settings_set', { p_project: projectId, p_weekly: weekly, p_paused_until: pausedUntil })
       if (error) throw error
     },
     async cprdPreview(token) {

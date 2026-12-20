@@ -40,6 +40,8 @@ export interface CprdRow {
   prev?: string | null
   /** PDF de cet indice : copie de consultation, la GED fait foi */
   file?: CprdFile | null
+  /** Date de référence : « prévu le » figé à la validation du CPRD (les retards se mesurent contre elle) */
+  base?: string | null
 }
 
 export interface CprdFile {
@@ -72,11 +74,79 @@ export interface CprdSheet {
   rows: CprdRow[]
   version: number
   updated_at: string
-  /** owner : l'acheteur du projet ; company : l'entreprise invitée */
+  /** owner : l'équipe de l'entreprise générale ; company : l'entreprise invitée */
   role: 'owner' | 'company'
-  /** Lien d'invitation (acheteur seulement) */
+  /** Rôle précis : administrateur du projet, collaborateur responsable de ce CPRD, ou l'entreprise */
+  access?: CprdAccess
+  /** Lien d'invitation (équipe seulement) */
   token: string | null
   members: number
+  created_at?: string
+  /** Date de remise du CPRD demandée à l'entreprise */
+  due_date?: string | null
+  /** Adresses de l'entreprise (équipe seulement) */
+  contacts?: string[]
+  /** Relance du lundi active pour cette entreprise */
+  weekly?: boolean
+  /** Dernière action de l'entreprise (lien ouvert, enregistrement, envoi) */
+  company_seen_at?: string | null
+  /** Responsable du CPRD dans l'équipe de l'entreprise générale */
+  lead?: CprdLead | null
+  /** Dernier e-mail d'action envoyé à l'entreprise (invitation, point, relance du lundi) */
+  last_mail?: { at: string; kind: CprdMailKind; status: string; by: string } | null
+  /** Relances du lundi envoyées depuis la dernière action de l'entreprise */
+  nudges?: number | null
+  /** Motif du dernier renvoi « à reprendre » (CPRD en préparation) */
+  rework?: { message: string; at: string; by: string } | null
+}
+
+export type CprdAccess = 'admin' | 'member' | 'company'
+export type CprdMailKind = 'invite' | 'point' | 'weekly' | 'validated' | 'rework' | 'refused' | 'team' | 'assigned' | 'to_validate' | 'joined'
+
+export interface CprdLead {
+  id: string
+  email: string
+  user_id: string | null
+  name: string
+  phone?: string | null
+}
+
+/** Membre de l'équipe CPRD d'un projet (entreprise générale) */
+export interface CprdMember {
+  id: string
+  email: string
+  user_id: string | null
+  role: 'admin' | 'member'
+  is_owner: boolean
+  name: string
+  phone: string
+  joined_at: string | null
+  created_at: string
+  /** Nombre de CPRD dont il est responsable */
+  sheets: number
+  /** Lien d'invitation (administrateurs, invitation pas encore acceptée) */
+  token: string | null
+}
+
+/** Projet où l'on fait partie de l'équipe CPRD */
+export interface CprdProjectInfo {
+  id: string
+  name: string
+  is_example: boolean
+  role: 'admin' | 'member'
+  owner: boolean
+  weekly: boolean
+  paused_until: string | null
+}
+
+export interface CprdMailLog {
+  id: string
+  kind: CprdMailKind
+  status: 'queued' | 'sending' | 'sent' | 'skipped' | 'failed'
+  message: string
+  at: string
+  to: string[]
+  by: string
 }
 
 export interface CprdNote {
@@ -207,6 +277,7 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         mod_by: str(r.mod_by, 80),
         prev: str(r.prev, 64) || null,
         file: asFile(r.file),
+        base: isIso(r.base) ? r.base : null,
       }
     })
 }
@@ -486,6 +557,7 @@ export function newIndiceRow(old: CprdRow, opts: { indice: string; sent: string 
     link: old.link,
     visas,
     prev: old.id,
+    base: old.base ?? null,
     file: opts.file ?? null,
   }
 }

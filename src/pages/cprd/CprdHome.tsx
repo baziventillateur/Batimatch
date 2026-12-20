@@ -5,7 +5,7 @@ import { ChevronRight, FolderKanban, Plus } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { fmtShort, kpis, type CprdSheet, lotText } from '../../lib/cprd'
+import { fmtShort, kpis, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { Button, Dialog, ErrorBox, Field, Loading, Spinner, cx } from '../../components/ui'
 import { DocBar, StatusChip, sumKpis } from './parts'
 
@@ -14,19 +14,22 @@ export default function CprdHome() {
   const nav = useNavigate()
   const [sheets, setSheets] = useState<CprdSheet[] | null>(null)
   const [projects, setProjects] = useState<ProjectListItem[]>([])
+  const [teams, setTeams] = useState<CprdProjectInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
 
   const load = () => {
     api.listCprd().then(setSheets, (e) => setError(errorMessage(e)))
     api.listProjects().then(setProjects, () => {})
+    api.listCprdProjects().then(setTeams, () => {})
   }
   useEffect(load, [])
 
   const mine = useMemo(() => projects.filter((p) => p.project.owner_id === profile?.id && !p.project.is_example), [projects, profile?.id])
-  // Projets de l'acheteur qui ont au moins une feuille
+  // Projets où l'on fait partie de l'équipe CPRD (créateur, administrateur ou collaborateur), avec leurs feuilles
   const owned = useMemo(() => {
-    const by = new Map<string, { id: string; name: string; sheets: CprdSheet[] }>()
+    const by = new Map<string, { id: string; name: string; sheets: CprdSheet[]; role?: 'admin' | 'member' }>()
+    for (const t of teams) by.set(t.id, { id: t.id, name: t.name, sheets: [], role: t.role })
     for (const s of sheets ?? []) {
       if (s.role !== 'owner') continue
       const e = by.get(s.project_id) ?? { id: s.project_id, name: s.project_name, sheets: [] }
@@ -34,7 +37,7 @@ export default function CprdHome() {
       by.set(s.project_id, e)
     }
     return [...by.values()]
-  }, [sheets])
+  }, [sheets, teams])
   const todo = (sheets ?? []).filter((s) => s.role === 'company')
 
   if (error) return <ErrorBox message={error} onRetry={load} />
@@ -88,13 +91,13 @@ export default function CprdHome() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold">{p.name}</span>
                       <span className="block truncate text-[0.7812rem] text-ink-3">
-                        {p.sheets.length} entreprise{p.sheets.length > 1 ? 's' : ''}, {k.total} document{k.total > 1 ? 's' : ''}, {k.ok} visé{k.ok > 1 ? 's' : ''}
+                        {p.role === 'member' ? '👤 ' : ''}{p.sheets.length} entreprise{p.sheets.length > 1 ? 's' : ''}, {k.total} document{k.total > 1 ? 's' : ''}, {k.ok} visé{k.ok > 1 ? 's' : ''}
                         {k.next ? `, prochaine diffusion le ${fmtShort(k.next)}` : ''}
                       </span>
                       <DocBar k={k} className="mt-1.5 max-w-[320px]" />
                     </span>
                     {waiting > 0 && <span className="shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[0.75rem] font-semibold text-warn">{waiting} à valider</span>}
-                    {k.late > 0 && <span className="shrink-0 rounded-full bg-bad-soft px-2 py-0.5 text-[0.75rem] font-semibold text-bad">{k.late} en retard</span>}
+                    {k.late > 0 && <span className="shrink-0 rounded-full bg-bad-soft px-2 py-0.5 text-[0.75rem] font-semibold text-bad">{k.late} doc{k.late > 1 ? 's' : ''} en retard</span>}
                     <ChevronRight size={16} className="shrink-0 text-ink-3" />
                   </Link>
                 </li>

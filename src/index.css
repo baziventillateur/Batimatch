@@ -1718,3 +1718,14 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-prev-visa { width: 100%; padding-left: 4.5rem; font-size: 0.7188rem; color: var(--color-ink-3); text-align: right; cursor: pointer; }
 .cprd-prev-visa:hover { color: var(--color-plan); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .cprd-grid .cprd-freeze, .cprd-grip::after { transition: none; } }
+
+/* CPRD du projet : onglets, couleur « prévus » des graphiques (gris de contexte, une teinte par mode) */
+:root { --viz-planned: #b6c1cc; }
+[data-theme='dark'] { --viz-planned: #3d4c5c; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme='light'])) { --viz-planned: #3d4c5c; } }
+.cprd-tabs-bar { scrollbar-width: none; }
+.cprd-tabs-bar::-webkit-scrollbar { display: none; }
+.cprd-tabbtn { flex-shrink: 0; margin-bottom: -1px; padding: 6px 10px; border-bottom: 2px solid transparent; font-size: 0.8438rem; font-weight: 600; color: var(--color-ink-3); white-space: nowrap; }
+.cprd-tabbtn:hover { color: var(--color-ink); }
+.cprd-tabbtn.is-on { border-color: var(--color-plan); color: var(--color-ink); }
+

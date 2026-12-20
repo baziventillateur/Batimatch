@@ -2563,6 +2563,23 @@ values (1, $exemple${
      "body": "Relancé par téléphone : diffusion promise pour la fin de semaine.",
      "at": -1
     }
+   ],
+   "lead": "paul",
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -66
+    },
+    {
+     "kind": "weekly",
+     "at": -7,
+     "auto": true
+    },
+    {
+     "kind": "point",
+     "at": -2,
+     "message": "Merci de diffuser les coffrages et armatures du RDC cette semaine : le ferrailleur attend."
+    }
    ]
   },
   {
@@ -2947,6 +2964,23 @@ values (1, $exemple${
      "body": "Retard : attente des cotes de seuil de l’architecte. Relance envoyée.",
      "at": -13
     }
+   ],
+   "lead": "paul",
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -74
+    },
+    {
+     "kind": "weekly",
+     "at": -14,
+     "auto": true
+    },
+    {
+     "kind": "weekly",
+     "at": -7,
+     "auto": true
+    }
    ]
   },
   {
@@ -3230,6 +3264,13 @@ values (1, $exemple${
      "body": "Délai de fabrication des vitrages : 8 semaines. La diffusion est déjà après la date limite.",
      "at": -6
     }
+   ],
+   "lead": null,
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -32
+    }
    ]
   },
   {
@@ -3494,6 +3535,13 @@ values (1, $exemple${
      "body": "MOEX : gaines palières en conflit avec la colonne EU, à recaler sur la synthèse.",
      "at": -3
     }
+   ],
+   "lead": null,
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -36
+    }
    ]
   },
   {
@@ -3629,7 +3677,14 @@ values (1, $exemple${
      "mod_by": "Toits & Terrasses"
     }
    ],
-   "notes": []
+   "notes": [],
+   "lead": "paul",
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -6
+    }
+   ]
   },
   {
    "key": "pla",
@@ -3730,7 +3785,28 @@ values (1, $exemple${
      "mod_by": "Plâtrerie Francilienne"
     }
    ],
-   "notes": []
+   "notes": [],
+   "lead": null,
+   "mails": [
+    {
+     "kind": "invite",
+     "at": -3
+    }
+   ]
+  }
+ ],
+ "cprdTeam": [
+  {
+   "key": "paul",
+   "email": "paul.martin@leon-grosse.example",
+   "name": "Paul Martin",
+   "role": "member"
+  },
+  {
+   "key": "sophie",
+   "email": "sophie.bernard@leon-grosse.example",
+   "name": "Sophie Bernard",
+   "role": "admin"
   }
  ]
 }$exemple$::jsonb, now())

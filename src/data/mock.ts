@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { DEFAULT_PARTIES, normalizeRows, type CprdFile, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
+import { DEFAULT_PARTIES, addDays, normalizeRows, todayIso, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -28,12 +28,46 @@ interface CprdStored {
   rows: CprdRow[]
   version: number
   updated_at: string
+  lead_id?: string | null
+  contacts?: string[]
+  due_date?: string | null
+  weekly?: boolean
+  company_seen_at?: string | null
+  created_at?: string
+}
+
+/** Démonstration : équipe CPRD (entreprise générale) et journal des e-mails (aucun ne part) */
+interface CprdTeamStored {
+  id: string
+  project_id: string
+  email: string
+  user_id: string | null
+  name?: string
+  role: 'admin' | 'member'
+  is_owner: boolean
+  token: string
+  joined_at: string | null
+  created_at: string
+}
+interface CprdMailStored {
+  id: string
+  project_id: string
+  sheet_id: string | null
+  kind: CprdMailKind
+  message: string
+  sent_by: string | null
+  status: CprdMailLog['status']
+  to: string[]
+  created_at: string
 }
 
 interface Db {
   cprd?: CprdStored[]
   cprdMembers?: { sheet_id: string; user_id: string }[]
   cprdNotes?: CprdNote[]
+  cprdTeam?: CprdTeamStored[]
+  cprdMails?: CprdMailStored[]
+  cprdSettings?: Record<string, { weekly: boolean; paused_until: string | null }>
   /** Invitations envoyées par e-mail (démonstration : aucun e-mail ne part) */
   invitations?: InvitationRow[]
   /** Codes de verrouillage par projet (démonstration : en clair dans le navigateur) */
@@ -108,6 +142,40 @@ export function createMockBackend(): Backend {
     return db.session
   }
   const isOwner = (pid: string) => db.projects.some((p) => p.id === pid && p.owner_id === db.session)
+  // ─── CPRD : équipe de l'entreprise générale (mêmes règles que la base) ───
+  const cprdRoleOf = (pid: string): 'admin' | 'member' | null =>
+    isOwner(pid) ? 'admin' : ((db.cprdTeam ?? []).find((t) => t.project_id === pid && t.user_id === db.session && db.projects.some((p) => p.id === pid && !p.deleted_at))?.role ?? null)
+  const cprdStaff = (s: CprdStored) => {
+    const r = cprdRoleOf(s.project_id)
+    return r === 'admin' || (r === 'member' && (db.cprdTeam ?? []).some((t) => t.id === s.lead_id && t.user_id === db.session))
+  }
+  const cprdOwnerRow = (pid: string): CprdTeamStored => {
+    const team = (db.cprdTeam ??= [])
+    let t = team.find((x) => x.project_id === pid && x.is_owner)
+    if (!t) {
+      const p = db.projects.find((x) => x.id === pid)!
+      const pr = db.profiles.find((x) => x.id === p.owner_id)
+      t = { id: uid(), project_id: pid, email: (pr?.email ?? '').toLowerCase(), user_id: p.owner_id, role: 'admin', is_owner: true, token: uid().replace(/-/g, ''), joined_at: now(), created_at: now() }
+      team.push(t)
+    }
+    return t
+  }
+  const teamName = (t: { user_id: string | null; email: string; name?: string }, fallbackEmail = true) => {
+    const pr = t.user_id ? db.profiles.find((x) => x.id === t.user_id) : null
+    return [pr?.first_name, pr?.last_name].filter(Boolean).join(' ') || t.name || (fallbackEmail ? t.email : '')
+  }
+  /** Comptes de l'entreprise générale à prévenir : le responsable s'il a un compte, sinon les administrateurs */
+  const cprdEgUsers = (s: CprdStored): string[] => {
+    const lead = (db.cprdTeam ?? []).find((t) => t.id === s.lead_id && t.user_id)
+    if (lead) return [lead.user_id!]
+    const p = db.projects.find((x) => x.id === s.project_id)
+    return [...new Set([p?.owner_id, ...(db.cprdTeam ?? []).filter((t) => t.project_id === s.project_id && t.role === 'admin' && t.user_id).map((t) => t.user_id)].filter(Boolean) as string[])]
+  }
+  const cleanContacts = (xs: string[]) => [...new Set(xs.map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))].slice(0, 10)
+  /** Démonstration : l'e-mail est seulement noté au journal */
+  const logMail = (s: { project_id: string; id: string | null; contacts?: string[]; company_email?: string }, kind: CprdMailKind, message: string, to?: string[]) => {
+    db.cprdMails = [...(db.cprdMails ?? []), { id: uid(), project_id: s.project_id, sheet_id: s.id, kind, message, sent_by: db.session, status: 'sent', to: to ?? s.contacts ?? (s.company_email ? [s.company_email] : []), created_at: now() }]
+  }
   const isMember = (pid: string) => db.members.some((m) => m.project_id === pid && m.user_id === db.session)
   const lotProject = (lid: string) => db.lots.find((l) => l.id === lid)?.project_id ?? ''
   const lotOpen = (lid: string) => {
@@ -444,6 +512,8 @@ export function createMockBackend(): Backend {
       db.comments.push(...r.comments)
       db.cprd = [...(db.cprd ?? []), ...r.cprd]
       db.cprdMembers = [...(db.cprdMembers ?? []), ...r.cprdMembers]
+      db.cprdTeam = [...(db.cprdTeam ?? []), ...r.cprdTeam]
+      db.cprdMails = [...(db.cprdMails ?? []), ...r.cprdMails]
       const meP = db.profiles.find((p) => p.id === uidMe)
       const author = (meP && ([meP.first_name, meP.last_name].filter(Boolean).join(' ') || meP.company_name || meP.email)) || ''
       db.cprdNotes = [...(db.cprdNotes ?? []), ...r.cprdNotes.map((n) => ({ ...n, author_name: author }))]
@@ -882,7 +952,7 @@ export function createMockBackend(): Backend {
     async inboxFileUrl() {
       throw new Error('En démonstration, les pièces jointes des mails ne sont pas conservées.')
     },
-    // CPRD : mêmes règles que la base (acheteur du projet ou entreprise qui a rejoint par le lien)
+    // CPRD : mêmes règles que la base (équipe de l'entreprise générale, ou entreprise qui a rejoint par le lien)
     async listCprd(sheetId) {
       const meId = me()
       const members = db.cprdMembers ?? []
@@ -891,44 +961,75 @@ export function createMockBackend(): Backend {
         if (sheetId && s.id !== sheetId) continue
         const p = db.projects.find((x) => x.id === s.project_id && !x.deleted_at)
         if (!p) continue
-        const owner = p.owner_id === meId
-        if (!owner && !members.some((m) => m.sheet_id === s.id && m.user_id === meId)) continue
+        const eg = cprdStaff(s)
+        if (!eg && !members.some((m) => m.sheet_id === s.id && m.user_id === meId)) continue
         const l = s.lot_id ? db.lots.find((x) => x.id === s.lot_id) : null
+        const lead = (db.cprdTeam ?? []).find((t) => t.id === s.lead_id) ?? null
+        const mails = (db.cprdMails ?? []).filter((m) => m.sheet_id === s.id && ['invite', 'point', 'weekly', 'validated', 'rework'].includes(m.kind)).sort((a, b) => b.created_at.localeCompare(a.created_at))
+        const rework = s.status === 'draft' ? mails.find((m) => m.kind === 'rework') : undefined
+        const seen = s.company_seen_at ?? s.created_at ?? ''
         out.push({
           ...clone(s),
           ged_url: s.ged_url ?? '',
           project_name: p.name,
           lot_name: l ? (!l.name || (l.code ?? '').toLowerCase().includes(l.name.toLowerCase()) ? l.code : l.code ? `${l.code} – ${l.name}` : l.name) || null : null,
-          role: owner ? 'owner' : 'company',
-          token: owner ? s.token : null,
+          role: eg ? 'owner' : 'company',
+          access: eg ? cprdRoleOf(s.project_id) ?? 'member' : 'company',
+          token: eg ? s.token : null,
           members: members.filter((m) => m.sheet_id === s.id).length,
           rows: normalizeRows(s.rows),
+          contacts: eg ? (s.contacts ?? (s.company_email ? [s.company_email] : [])) : [],
+          due_date: s.due_date ?? null,
+          weekly: s.weekly ?? true,
+          lead: lead ? { id: lead.id, email: lead.email, user_id: lead.user_id, name: teamName(lead), phone: lead.user_id ? (db.profiles.find((x) => x.id === lead.user_id)?.phone ?? '') : '' } : null,
+          last_mail: eg && mails[0] ? { at: mails[0].created_at, kind: mails[0].kind, status: mails[0].status, by: mails[0].sent_by ? teamName({ user_id: mails[0].sent_by, email: '' }) : 'auto' } : null,
+          nudges: eg ? mails.filter((m) => m.kind === 'weekly' && m.status === 'sent' && m.created_at > seen).length : null,
+          rework: rework ? { message: rework.message, at: rework.created_at, by: rework.sent_by ? teamName({ user_id: rework.sent_by, email: '' }) : '' } : null,
         })
       }
       return delay(out.sort((a, b) => a.project_name.localeCompare(b.project_name) || a.company_name.localeCompare(b.company_name)))
     },
     async createCprdSheet(input) {
-      me()
-      if (!isOwner(input.project_id)) throw new Error('cprd_forbidden')
+      const meId = me()
+      const role = cprdRoleOf(input.project_id)
+      if (!role) throw new Error('cprd_forbidden')
+      const mine = (db.cprdTeam ?? []).find((t) => t.project_id === input.project_id && t.user_id === meId) ?? cprdOwnerRow(input.project_id)
+      const contacts = cleanContacts(input.contacts ?? (input.company_email ? [input.company_email] : []))
       const s: CprdStored = {
-        id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: input.company_email ?? '',
+        id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: contacts[0] ?? '',
         trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6, ged_url: input.ged_url ?? '',
-        parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(),
+        parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(), created_at: now(),
+        contacts, lead_id: role === 'member' ? mine.id : (input.lead_id ?? mine.id), due_date: input.due_date ?? addDays(todayIso(), 14), weekly: true,
       }
       db.cprd = [...(db.cprd ?? []), s]
+      const lead = (db.cprdTeam ?? []).find((t) => t.id === s.lead_id)
+      if (lead?.user_id && lead.user_id !== meId) db.notifications.push({ id: uid(), user_id: lead.user_id, kind: 'cprd_assigned', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data: { sheet: s.id, company: s.company_name, project: db.projects.find((x) => x.id === s.project_id)?.name }, read_at: null, created_at: now() })
       save()
       return delay(s.id)
     },
     async updateCprdSheet(id, patch) {
+      const meId = me()
       const s = (db.cprd ?? []).find((x) => x.id === id)
-      if (!s || !isOwner(s.project_id)) throw new Error('cprd_forbidden')
-      Object.assign(s, patch, { updated_at: now() })
+      if (!s || !cprdStaff(s)) throw new Error('cprd_forbidden')
+      if ('lead_id' in patch && patch.lead_id !== s.lead_id) {
+        if (cprdRoleOf(s.project_id) !== 'admin') throw new Error('cprd_forbidden')
+        const t = (db.cprdTeam ?? []).find((x) => x.id === patch.lead_id)
+        if (patch.lead_id && (!t || t.project_id !== s.project_id)) throw new Error('cprd_lead')
+        const p = db.projects.find((x) => x.id === s.project_id)
+        if (t?.user_id && t.user_id !== meId) db.notifications.push({ id: uid(), user_id: t.user_id, kind: 'cprd_assigned', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data: { sheet: s.id, company: s.company_name, project: p?.name }, read_at: null, created_at: now() })
+      }
+      const next = { ...patch }
+      if (next.contacts) {
+        next.contacts = cleanContacts(next.contacts)
+        next.company_email = next.contacts[0] ?? ''
+      }
+      Object.assign(s, next, { updated_at: now() })
       save()
       await delay(null)
     },
     async deleteCprdSheet(id) {
       const s = (db.cprd ?? []).find((x) => x.id === id)
-      if (!s || !isOwner(s.project_id)) throw new Error('cprd_forbidden')
+      if (!s || cprdRoleOf(s.project_id) !== 'admin') throw new Error('cprd_forbidden')
       db.cprd = (db.cprd ?? []).filter((x) => x.id !== id)
       db.cprdMembers = (db.cprdMembers ?? []).filter((m) => m.sheet_id !== id)
       save()
@@ -938,27 +1039,153 @@ export function createMockBackend(): Backend {
       const meId = me()
       const s = (db.cprd ?? []).find((x) => x.id === id)
       if (!s) throw new Error('cprd_missing')
-      const owner = isOwner(s.project_id)
-      if (!owner && !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId)) throw new Error('cprd_forbidden')
+      const eg = cprdStaff(s)
+      if (!eg && !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId)) throw new Error('cprd_forbidden')
       if (s.version !== version) throw new Error('cprd_conflict')
-      s.rows = clone(rows)
+      const old = new Map(s.rows.map((r) => [r.id, r]))
+      // Date de référence figée ; refus signalés à l'entreprise, diffusions au responsable
+      const next = clone(rows).map((r) => (old.get(r.id)?.base ? { ...r, base: old.get(r.id)!.base } : r))
+      const label = (r: CprdRow) => [r.ref, r.indice].filter(Boolean).join(' ')
+      const refused = next.filter((r) => Object.entries(r.visas).some(([k, v]) => v.s === 'REF' && old.get(r.id)?.visas[k]?.s !== 'REF')).map(label)
+      const diffused = next.filter((r) => r.sent && !old.get(r.id)?.sent).map(label)
+      s.rows = next
       s.version += 1
       s.updated_at = now()
+      if (!eg) s.company_seen_at = now()
+      const p = db.projects.find((x) => x.id === s.project_id)
+      const data = { sheet: s.id, company: s.company_name, project: p?.name }
+      if (eg && refused.length) for (const m of (db.cprdMembers ?? []).filter((x) => x.sheet_id === id)) db.notifications.push({ id: uid(), user_id: m.user_id, kind: 'cprd_refused', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data: { ...data, refs: refused }, read_at: null, created_at: now() })
+      if (!eg && diffused.length) for (const u of cprdEgUsers(s)) db.notifications.push({ id: uid(), user_id: u, kind: 'cprd_diffused', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data: { ...data, refs: diffused }, read_at: null, created_at: now() })
       save()
       return delay(s.version)
     },
-    async setCprdStatus(id, status) {
+    async setCprdStatus(id, status, reason) {
       const meId = me()
       const s = (db.cprd ?? []).find((x) => x.id === id)
       if (!s) throw new Error('cprd_missing')
-      const owner = isOwner(s.project_id)
-      if (!owner && (status === 'validated' || s.status === 'validated' || !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId))) throw new Error('cprd_forbidden')
+      const eg = cprdStaff(s)
+      if (!eg && (status === 'validated' || s.status === 'validated' || !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId))) throw new Error('cprd_forbidden')
       if (s.status === status) return
+      if (eg && status === 'draft' && (reason ?? '').trim().length < 3) throw new Error('cprd_reason')
       s.status = status
+      if (!eg) s.company_seen_at = now()
+      if (status === 'validated') {
+        s.rows = s.rows.map((r) => (!r.base && r.planned ? { ...r, base: r.planned } : r))
+        s.version += 1
+      }
       const p = db.projects.find((x) => x.id === s.project_id)
       const data = { sheet: s.id, company: s.company_name, project: p?.name }
-      if (status === 'proposed' && !owner && p) db.notifications.push({ id: uid(), user_id: p.owner_id, kind: 'cprd_proposed', project_id: p.id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
-      if (status === 'validated') for (const m of (db.cprdMembers ?? []).filter((x) => x.sheet_id === id)) db.notifications.push({ id: uid(), user_id: m.user_id, kind: 'cprd_validated', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
+      const company = (db.cprdMembers ?? []).filter((x) => x.sheet_id === id)
+      if (status === 'proposed' && !eg) for (const u of cprdEgUsers(s)) db.notifications.push({ id: uid(), user_id: u, kind: 'cprd_proposed', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
+      if (status === 'validated') for (const m of company) db.notifications.push({ id: uid(), user_id: m.user_id, kind: 'cprd_validated', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data, read_at: null, created_at: now() })
+      if (status === 'draft' && eg) for (const m of company) db.notifications.push({ id: uid(), user_id: m.user_id, kind: 'cprd_rework', project_id: s.project_id, lot_id: s.lot_id, actor_id: meId, data: { ...data, reason: (reason ?? '').trim() }, read_at: null, created_at: now() })
+      if (eg && (status === 'validated' || status === 'draft')) logMail(s, status === 'validated' ? 'validated' : 'rework', status === 'draft' ? (reason ?? '').trim() : '')
+      save()
+      await delay(null)
+    },
+    async listCprdProjects() {
+      const meId = me()
+      const out = db.projects
+        .filter((p) => !p.deleted_at && ((p.owner_id === meId && ((db.cprd ?? []).some((s) => s.project_id === p.id) || (db.cprdTeam ?? []).some((t) => t.project_id === p.id))) || (db.cprdTeam ?? []).some((t) => t.project_id === p.id && t.user_id === meId)))
+        .map((p) => ({ id: p.id, name: p.name, is_example: !!p.is_example, role: cprdRoleOf(p.id) ?? 'member', owner: p.owner_id === meId, weekly: db.cprdSettings?.[p.id]?.weekly ?? true, paused_until: db.cprdSettings?.[p.id]?.paused_until ?? null }))
+      return delay(out.sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    async listCprdTeam(projectId) {
+      const role = cprdRoleOf(projectId)
+      if (!role) throw new Error('cprd_forbidden')
+      cprdOwnerRow(projectId)
+      const rows: CprdMember[] = (db.cprdTeam ?? [])
+        .filter((t) => t.project_id === projectId)
+        .map((t) => ({
+          id: t.id, email: t.email || (t.user_id ? (db.profiles.find((x) => x.id === t.user_id)?.email ?? '') : ''), user_id: t.user_id, role: t.role, is_owner: t.is_owner, name: teamName(t, false), phone: t.user_id ? (db.profiles.find((x) => x.id === t.user_id)?.phone ?? '') : '',
+          joined_at: t.joined_at, created_at: t.created_at, sheets: (db.cprd ?? []).filter((s) => s.lead_id === t.id).length, token: role === 'admin' && !t.user_id ? t.token : null,
+        }))
+        .sort((a, b) => Number(b.is_owner) - Number(a.is_owner) || a.role.localeCompare(b.role) || a.created_at.localeCompare(b.created_at))
+      save()
+      return delay(rows)
+    },
+    async inviteCprdMember(projectId, email, role) {
+      me()
+      if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')
+      const e = email.trim().toLowerCase()
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error('cprd_email')
+      const owner = cprdOwnerRow(projectId)
+      if (owner.email === e) throw new Error('cprd_self')
+      const team = (db.cprdTeam ??= [])
+      let t = team.find((x) => x.project_id === projectId && x.email === e)
+      const u = db.profiles.find((x) => x.email.toLowerCase() === e)
+      if (t) t.role = role
+      else {
+        t = { id: uid(), project_id: projectId, email: e, user_id: u?.id ?? null, role, is_owner: false, token: uid().replace(/-/g, ''), joined_at: u ? now() : null, created_at: now() }
+        team.push(t)
+      }
+      logMail({ project_id: projectId, id: null }, 'team', '', [e])
+      save()
+      return delay(t.id)
+    },
+    async setCprdMemberRole(memberId, role) {
+      const t = (db.cprdTeam ?? []).find((x) => x.id === memberId)
+      if (!t || cprdRoleOf(t.project_id) !== 'admin') throw new Error('cprd_forbidden')
+      if (t.is_owner) throw new Error('cprd_owner')
+      t.role = role
+      save()
+      await delay(null)
+    },
+    async removeCprdMember(memberId, transferTo) {
+      const t = (db.cprdTeam ?? []).find((x) => x.id === memberId)
+      if (!t || cprdRoleOf(t.project_id) !== 'admin') throw new Error('cprd_forbidden')
+      if (t.is_owner) throw new Error('cprd_owner')
+      for (const s of db.cprd ?? []) if (s.lead_id === memberId) s.lead_id = transferTo
+      db.cprdTeam = (db.cprdTeam ?? []).filter((x) => x.id !== memberId)
+      save()
+      await delay(null)
+    },
+    async cprdTeamPreview(token) {
+      const t = (db.cprdTeam ?? []).find((x) => x.token === token)
+      const p = t && db.projects.find((x) => x.id === t.project_id && !x.deleted_at)
+      return delay(t && p ? { project_name: p.name, email: t.email, role: t.role, taken: !!t.user_id } : null)
+    },
+    async joinCprdTeam(token) {
+      const meId = me()
+      const t = (db.cprdTeam ?? []).find((x) => x.token === token)
+      if (!t) throw new Error('cprd_link')
+      if (t.user_id && t.user_id !== meId) throw new Error('cprd_link')
+      t.user_id = meId
+      t.joined_at = t.joined_at ?? now()
+      save()
+      return delay(t.project_id)
+    },
+    async sendCprd(sheetIds, message) {
+      me()
+      let sent = 0
+      const skipped: { id: string; reason: 'forbidden' | 'no_contact' | 'recent' | 'limit' | 'proposed' }[] = []
+      const recent = new Date(Date.now() - 30 * 60_000).toISOString()
+      for (const id of sheetIds) {
+        const s = (db.cprd ?? []).find((x) => x.id === id)
+        if (!s || !cprdStaff(s)) { skipped.push({ id, reason: 'forbidden' }); continue }
+        if (s.status === 'proposed') { skipped.push({ id, reason: 'proposed' }); continue }
+        const members = (db.cprdMembers ?? []).filter((m) => m.sheet_id === id)
+        if (!(s.contacts ?? []).length && !members.length) { skipped.push({ id, reason: 'no_contact' }); continue }
+        if ((db.cprdMails ?? []).some((m) => m.sheet_id === id && ['invite', 'point', 'weekly'].includes(m.kind) && m.created_at > recent)) { skipped.push({ id, reason: 'recent' }); continue }
+        logMail(s, members.length ? 'point' : 'invite', message)
+        sent++
+      }
+      save()
+      return delay({ sent, skipped })
+    },
+    async cprdMailLog(sheetId) {
+      const s = (db.cprd ?? []).find((x) => x.id === sheetId)
+      if (!s || !cprdStaff(s)) return delay([])
+      return delay(
+        (db.cprdMails ?? [])
+          .filter((m) => m.sheet_id === sheetId)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((m) => ({ id: m.id, kind: m.kind, status: m.status, message: m.message, at: m.created_at, to: m.to, by: m.sent_by ? teamName({ user_id: m.sent_by, email: '' }) : 'auto' })),
+      )
+    },
+    async setCprdSettings(projectId, weekly, pausedUntil) {
+      if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')
+      db.cprdSettings = { ...(db.cprdSettings ?? {}), [projectId]: { weekly, paused_until: pausedUntil } }
       save()
       await delay(null)
     },
@@ -972,9 +1199,11 @@ export function createMockBackend(): Backend {
       const s = (db.cprd ?? []).find((x) => x.token === token)
       const p = s && db.projects.find((x) => x.id === s.project_id && !x.deleted_at)
       if (!s || !p) throw new Error('cprd_link')
-      if (p.owner_id !== meId && !(db.cprdMembers ?? []).some((m) => m.sheet_id === s.id && m.user_id === meId)) {
+      // L'équipe qui ouvre le lien d'une entreprise garde sa vue d'entreprise générale
+      if (!cprdRoleOf(p.id) && !(db.cprdMembers ?? []).some((m) => m.sheet_id === s.id && m.user_id === meId)) {
         db.cprdMembers = [...(db.cprdMembers ?? []), { sheet_id: s.id, user_id: meId }]
-        db.notifications.push({ id: uid(), user_id: p.owner_id, kind: 'cprd_joined', project_id: p.id, lot_id: s.lot_id, actor_id: meId, data: { sheet: s.id, company: s.company_name, project: p.name }, read_at: null, created_at: now() })
+        s.company_seen_at = now()
+        for (const u of cprdEgUsers(s)) db.notifications.push({ id: uid(), user_id: u, kind: 'cprd_joined', project_id: p.id, lot_id: s.lot_id, actor_id: meId, data: { sheet: s.id, company: s.company_name, project: p.name }, read_at: null, created_at: now() })
         save()
       }
       return delay(s.id)
@@ -989,6 +1218,13 @@ export function createMockBackend(): Backend {
       const urls = await Promise.all(images.slice(0, 8).map((f) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(f) })))
       const note: CprdNote = { id: uid(), sheet_id: sheetId, row_id: rowId, party, author_id: meId, author_name: [p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.company_name || p?.email || '', body, images: urls, created_at: now() }
       db.cprdNotes = [...(db.cprdNotes ?? []), note]
+      // Remarque de l'entreprise : cloche de son responsable
+      const sh = (db.cprd ?? []).find((x) => x.id === sheetId)
+      if (sh && !cprdStaff(sh)) {
+        const r = sh.rows.find((x) => x.id === rowId)
+        for (const u of cprdEgUsers(sh)) db.notifications.push({ id: uid(), user_id: u, kind: 'cprd_remark', project_id: sh.project_id, lot_id: sh.lot_id, actor_id: meId, data: { sheet: sh.id, company: sh.company_name, project: db.projects.find((x) => x.id === sh.project_id)?.name, refs: r ? [[r.ref, r.indice].filter(Boolean).join(' ')] : [] }, read_at: null, created_at: now() })
+        sh.company_seen_at = now()
+      }
       save()
       return delay(clone(note))
     },

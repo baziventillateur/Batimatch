@@ -561,4 +561,92 @@ assert.equal((await as(B, `select * from storage.objects where bucket_id = 'cprd
 assert.equal((await as(C1, `delete from public.cprd_sheets where id = $1 returning id`, [sheet.id])).rows.length, 0, 'l’entreprise ne supprime pas le CPRD')
 console.log('✓ CPRD : invitation par lien, versions, visas reportés par les deux parties, lien GED, remarques et captures privées')
 
+// CPRD : équipe de l'entreprise générale (administrateur, collaborateur responsable), envois, relances
+const E = '77777777-7777-7777-7777-777777777777'
+const A2 = '88888888-8888-8888-8888-888888888888'
+await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${E}', 'paul@eg.fr', '{"role":"buyer","first_name":"Paul","last_name":"Martin"}')`)
+const sheet2 = (await as(B, `insert into public.cprd_sheets (project_id, company_name, contacts, trigram) values ($1, 'Plomberie Durand', '{" Durand@Plomb.fr ","durand@plomb.fr","pas-un-mail"}', 'PLD') returning id, token, contacts, company_email, lead_id`, [cprdProject])).rows[0]
+assert.deepEqual(sheet2.contacts, ['durand@plomb.fr'], 'contacts nettoyés')
+assert.equal(sheet2.company_email, 'durand@plomb.fr')
+assert.ok(sheet2.lead_id, 'le créateur est responsable')
+await fails(E, `select public.cprd_team_list('${cprdProject}')`, 'équipe d’un projet étranger')
+await fails(C1, `select public.cprd_team_invite('${cprdProject}', 'x@eg.fr', 'member')`, 'une entreprise invite dans l’équipe')
+const eId = (await as(B, `select public.cprd_team_invite($1, 'Paul@EG.fr', 'member') as id`, [cprdProject])).rows[0].id
+const a2Id = (await as(B, `select public.cprd_team_invite($1, 'sophie@eg.fr', 'admin') as id`, [cprdProject])).rows[0].id
+await fails(B, `select public.cprd_team_invite('${cprdProject}', 'acheteur@test.fr', 'admin')`, 's’inviter soi-même')
+let team = (await as(B, `select public.cprd_team_list($1) as l`, [cprdProject])).rows[0].l
+assert.equal(team.length, 3)
+assert.equal(team.find((t) => t.email === 'paul@eg.fr').user_id, E, 'compte existant : accès immédiat')
+assert.equal(team.find((t) => t.email === 'sophie@eg.fr').user_id, null)
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_mails where kind = 'team'`)).rows[0].n, 2, 'invitations mises en file')
+assert.equal((await as(E, `select public.cprd_role($1) as r`, [cprdProject])).rows[0].r, 'member')
+assert.equal((await as(E, `select public.cprd_list() as l`)).rows[0].l.length, 0, 'collaborateur : rien tant qu’on ne lui attribue rien')
+assert.equal((await as(E, `select * from public.cprd_sheets`)).rows.length, 0)
+assert.equal((await as(E, `update public.cprd_sheets set lead_id = $1 where id = $2 returning id`, [eId, sheet2.id])).rows.length, 0, 'collaborateur qui s’attribue un CPRD')
+await as(B, `update public.cprd_sheets set lead_id = $1 where id = $2`, [eId, sheet2.id])
+assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_assigned'`)).rows[0].n, 1)
+const eList = (await as(E, `select public.cprd_list() as l`)).rows[0].l
+await fails(E, `update public.cprd_sheets set lead_id = '${a2Id}' where id = '${sheet2.id}'`, 'collaborateur qui réattribue')
+assert.equal(eList.length, 1)
+assert.equal(eList[0].role, 'owner')
+assert.equal(eList[0].access, 'member')
+assert.equal(eList[0].lead.name, 'Paul Martin')
+assert.equal((await as(E, `select public.cprd_save($1, '[{"id":"p1","ref":"PLD-001","planned":"2027-03-01","visas":{}}]'::jsonb, 1) as v`, [sheet2.id])).rows[0].v, 2)
+assert.equal((await as(E, `delete from public.cprd_sheets where id = $1 returning id`, [sheet2.id])).rows.length, 0, 'le collaborateur ne supprime pas')
+await fails(E, `select public.cprd_team_invite('${cprdProject}', 'z@eg.fr', 'member')`, 'collaborateur qui invite')
+assert.equal((await as(E, `select public.cprd_join($1) as s`, [sheet2.token])).rows[0].s, sheet2.id)
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_members where sheet_id = $1`, [sheet2.id])).rows[0].n, 0, 'l’équipe qui ouvre le lien ne devient pas l’entreprise')
+// Collaborateur qui ajoute une entreprise : il en devient responsable
+const sheet3 = (await as(E, `insert into public.cprd_sheets (project_id, company_name, lead_id) values ($1, 'Peintures Vexin', $2) returning id, lead_id`, [cprdProject, a2Id])).rows[0]
+assert.equal(sheet3.lead_id, eId)
+// Administratrice invitée avant d'avoir un compte : rattachée à la première ouverture
+await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${A2}', 'sophie@eg.fr', '{"role":"buyer","first_name":"Sophie"}')`)
+assert.equal((await as(A2, `select public.cprd_team_claim() as n`)).rows[0].n, 1)
+assert.equal((await as(A2, `select public.cprd_list() as l`)).rows[0].l.filter((x) => x.project_id === cprdProject).length, 3, 'administratrice : tous les CPRD')
+await fails(A2, `select public.cprd_team_remove('${team.find((t) => t.is_owner).id}', null)`, 'retirer le propriétaire')
+// Envoi : file d'attente, 30 minutes entre deux envois à la même entreprise
+await as(C2, `select public.cprd_join($1)`, [sheet2.token])
+let sent = (await as(E, `select public.cprd_send($1::uuid[], 'Merci de compléter') as r`, [[sheet2.id]])).rows[0].r
+assert.equal(sent.sent, 1)
+sent = (await as(E, `select public.cprd_send($1::uuid[], '') as r`, [[sheet2.id]])).rows[0].r
+assert.equal(sent.sent, 0)
+assert.equal(sent.skipped[0].reason, 'recent')
+assert.equal((await as(C2, `select public.cprd_send($1::uuid[], '') as r`, [[sheet2.id]])).rows[0].r.skipped[0].reason, 'forbidden')
+await fails(C2, `select * from public.cprd_mails`, 'journal lu par l’entreprise')
+// À reprendre : motif obligatoire, l'entreprise est prévenue
+await as(C2, `select public.cprd_set_status($1, 'proposed')`, [sheet2.id])
+assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_proposed'`)).rows[0].n, 1, 'le responsable est prévenu')
+assert.equal((await as(B, `select count(*)::int as n from public.notifications where kind = 'cprd_proposed' and data->>'sheet' = $1`, [sheet2.id])).rows[0].n, 0, 'pas l’administrateur quand il y a un responsable')
+await fails(E, `select public.cprd_set_status('${sheet2.id}', 'draft')`, 'renvoyer sans motif')
+await as(E, `select public.cprd_set_status($1, 'draft', 'Ajoutez les notes de calcul')`, [sheet2.id])
+assert.equal((await as(C2, `select data->>'reason' as r from public.notifications where kind = 'cprd_rework'`)).rows[0].r, 'Ajoutez les notes de calcul')
+assert.equal((await db.query(`select message from public.cprd_mails where kind = 'rework'`)).rows[0].message, 'Ajoutez les notes de calcul')
+// Validation : date de référence figée ; refus regroupés pour l'entreprise
+await as(E, `select public.cprd_set_status($1, 'validated')`, [sheet2.id])
+let v2 = (await as(E, `select rows, version from public.cprd_sheets where id = $1`, [sheet2.id])).rows[0]
+assert.equal(v2.rows[0].base, '2027-03-01')
+await as(C2, `select public.cprd_save($1, $2::jsonb, $3)`, [sheet2.id, JSON.stringify([{ ...v2.rows[0], planned: '2027-04-01', base: '2027-04-01', sent: '2027-03-30' }]), v2.version])
+v2 = (await as(E, `select rows, version from public.cprd_sheets where id = $1`, [sheet2.id])).rows[0]
+assert.equal(v2.rows[0].planned, '2027-04-01')
+assert.equal(v2.rows[0].base, '2027-03-01', 'la date de référence ne bouge pas')
+assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_diffused'`)).rows[0].n, 1, 'diffusion signalée au responsable')
+await as(E, `select public.cprd_save($1, $2::jsonb, $3)`, [sheet2.id, JSON.stringify([{ ...v2.rows[0], visas: { BC: { s: 'REF', d: '2027-04-05' } } }]), v2.version])
+assert.equal((await db.query(`select data->'refs' as r from public.cprd_mails where kind = 'refused'`)).rows[0].r[0], 'PLD-001')
+assert.equal((await as(C2, `select count(*)::int as n from public.notifications where kind = 'cprd_refused'`)).rows[0].n, 1)
+await as(C2, `insert into public.cprd_notes (sheet_id, row_id, body) values ($1, 'p1', 'Indice B en cours')`, [sheet2.id])
+assert.equal((await as(E, `select data->'refs'->>0 as r from public.notifications where kind = 'cprd_remark'`)).rows[0].r, 'PLD-001', 'remarque de l’entreprise signalée au responsable')
+assert.equal((await as(E, `select public.cprd_send($1::uuid[], '') as r`, [[sheet2.id]])).rows[0].r.sent, 0, 'pas d’envoi juste après la validation (30 min)')
+const sheet4 = (await as(B, `insert into public.cprd_sheets (project_id, company_name, lead_id) values ($1, 'Serrurerie Oise', $2) returning id`, [cprdProject, eId])).rows[0]
+assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_assigned' and data->>'sheet' = $1`, [sheet4.id])).rows[0].n, 1, 'responsable choisi à l’ajout prévenu')
+await fails(B, `select public.cprd_team_invite('${cprdProject}', 'sophie@eg.fr', 'admin')`, 'invitation renvoyée trop tôt')
+// Retirer un collaborateur : ses CPRD passent à l'administratrice
+await as(B, `select public.cprd_team_remove($1, $2)`, [eId, a2Id])
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_sheets where lead_id = $1`, [a2Id])).rows[0].n, 3)
+assert.equal((await as(E, `select public.cprd_list() as l`)).rows[0].l.length, 0, 'plus d’accès après retrait')
+// Relance du lundi : pas d'e-mail moins de 3 jours après un envoi
+await db.query(`update public.cprd_mails set created_at = now() - interval '4 days'`)
+assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n, 2, 'seules les entreprises contactées (lien ouvert) sont relancées')
+assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n, 0, 'pas deux relances')
+console.log('✓ CPRD équipe : rôles, responsable, attribution, envois, à reprendre, date de référence, refus, relance du lundi')
+
 console.log('\nTous les tests de sécurité passent.')

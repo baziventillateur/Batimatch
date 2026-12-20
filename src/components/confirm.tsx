@@ -6,12 +6,14 @@ import { Button, Dialog } from './ui'
  * même charte, bouton rouge pour ce qui supprime, « Annuler » toujours à gauche.
  */
 interface Request {
-  kind: 'ask' | 'notice'
+  kind: 'ask' | 'notice' | 'text'
   title: string
   body: string
   ok: string
   danger: boolean
-  resolve: (v: boolean) => void
+  /** Saisie demandée (kind « text ») : réponse renvoyée, ou null si annulé */
+  input?: { placeholder: string; min: number; suggestions: string[] }
+  resolve: (v: boolean | string | null) => void
 }
 
 let push: ((r: Request) => void) | null = null
@@ -37,7 +39,16 @@ function verb(title: string): string {
 export function ask(message: string, opts: { ok?: string; danger?: boolean } = {}): Promise<boolean> {
   if (!push) return Promise.resolve(typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : true)
   const { title, body } = split(message)
-  return new Promise((resolve) => push!({ kind: 'ask', title, body, ok: opts.ok ?? verb(title), danger: opts.danger ?? true, resolve }))
+  return new Promise((resolve) => push!({ kind: 'ask', title, body, ok: opts.ok ?? verb(title), danger: opts.danger ?? true, resolve: (v) => resolve(v === true) }))
+}
+
+/** Demande un court texte (motif…). Renvoie null si annulé. */
+export function askText(message: string, opts: { ok: string; placeholder?: string; min?: number; suggestions?: string[] }): Promise<string | null> {
+  if (!push) return Promise.resolve(typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt(message) : null)
+  const { title, body } = split(message)
+  return new Promise((resolve) =>
+    push!({ kind: 'text', title, body, ok: opts.ok, danger: false, input: { placeholder: opts.placeholder ?? '', min: opts.min ?? 1, suggestions: opts.suggestions ?? [] }, resolve: (v) => resolve(typeof v === 'string' ? v : null) }),
+  )
 }
 
 /** Affiche un message (erreur le plus souvent) avec un seul bouton. */
@@ -58,11 +69,14 @@ export function ConfirmHost() {
     }
   }, [])
   const cur = queue[0]
+  const [text, setText] = useState('')
   const done = (v: boolean) => {
     if (!cur) return
-    cur.resolve(v)
+    cur.resolve(cur.kind === 'text' ? (v ? text.trim() : null) : v)
+    setText('')
     setQueue((q) => q.slice(1))
   }
+  const short = cur?.kind === 'text' && text.trim().length < (cur.input?.min ?? 1)
   return (
     <Dialog
       open={!!cur}
@@ -71,12 +85,12 @@ export function ConfirmHost() {
       footer={
         cur && (
           <>
-            {cur.kind === 'ask' && (
+            {cur.kind !== 'notice' && (
               <Button variant="ghost" onClick={() => done(false)}>
                 Annuler
               </Button>
             )}
-            <Button variant={cur.danger ? 'danger' : 'primary'} autoFocus={cur.kind === 'notice'} onClick={() => done(true)}>
+            <Button variant={cur.danger ? 'danger' : 'primary'} autoFocus={cur.kind === 'notice'} disabled={short} onClick={() => done(true)}>
               {cur.ok}
             </Button>
           </>
@@ -84,6 +98,20 @@ export function ConfirmHost() {
       }
     >
       {cur?.body ? <p className="text-[0.9375rem] leading-relaxed text-ink-2">{cur.body}</p> : <p className="text-[0.875rem] text-ink-3">{cur?.kind === 'ask' ? 'Cette action demande votre confirmation.' : ''}</p>}
+      {cur?.kind === 'text' && (
+        <div className="mt-2.5 grid gap-1.5">
+          <textarea className="field min-h-[4.5rem] py-1.5 text-[0.9375rem]" autoFocus maxLength={2000} value={text} placeholder={cur.input?.placeholder} onChange={(e) => setText(e.target.value)} />
+          {!!cur.input?.suggestions.length && (
+            <div className="flex flex-wrap gap-1">
+              {cur.input.suggestions.map((x) => (
+                <button key={x} type="button" className="cprd-chip" onClick={() => setText((t) => (t.trim() ? `${t.trim()} ${x}` : x))}>
+                  {x}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </Dialog>
   )
 }

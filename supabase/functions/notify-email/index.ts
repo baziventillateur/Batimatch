@@ -7,6 +7,23 @@
 // identifiant de la ligne : la fonction la relit, la marque « envoyée » de façon atomique, puis expédie
 // via Resend. Un appel extérieur ne peut donc ni choisir le destinataire, ni le contenu, ni renvoyer deux fois.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
+// Contenu des e-mails du CPRD : le même générateur que l'aperçu dans l'appli (src/lib/cprdMail.ts,
+// embarqué par « node scripts/sync-mail-lib.mjs »)
+import { composeCprdMail, handOf, normalizeRows, pointOf } from './cprd-mail.js'
+type CprdParty = { key: string; label: string }
+type CprdStatus = 'draft' | 'proposed' | 'validated'
+/** Voir MailContent dans src/lib/cprdMail.ts */
+interface MailContent {
+  subject: string
+  preheader: string
+  title: string
+  subtitle: string
+  quote: { who: string; text: string } | null
+  paragraphs: string[]
+  lists: { icon: string; label: string; tone: 'bad' | 'warn' | 'plan'; items: string[]; more: number }[]
+  cta: string
+  reason: string
+}
 
 const SITE = 'https://batimatch.paceapp.fr'
 const FROM = 'Batimatch <batimatch@paceapp.fr>'
@@ -284,6 +301,158 @@ function composeSso(m: SsoMessage): Mail {
   }
 }
 
+// ─── CPRD ──────────────────────────────────────────────────────────────────────
+const parisToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date())
+const fullName = (pr: { first_name?: string | null; last_name?: string | null } | null | undefined) => `${pr?.first_name ?? ''} ${pr?.last_name ?? ''}`.trim()
+const lotLabel = (l: { code?: string | null; name?: string | null } | null) => {
+  if (!l) return null
+  const code = (l.code ?? '').trim()
+  const name = (l.name ?? '').trim()
+  return (!name || code.toLowerCase().includes(name.toLowerCase()) ? code : !code ? name : `${code} – ${name}`) || null
+}
+const TONE = { bad: '#B42318', warn: '#995C00', plan: '#2A5C8F' }
+
+function cprdHtml(c: MailContent, facts_: [string, string][]): string {
+  return (
+    (c.quote ? quote(c.quote.who, c.quote.text).replace('margin:18px 0 0', 'margin:0 0 18px') : '') +
+    facts(facts_) +
+    c.paragraphs.map((x) => p(esc(x))).join('') +
+    c.lists
+      .map(
+        (l) =>
+          `<div style="height:18px;line-height:18px;font-size:0;">&nbsp;</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:0 0 6px;font:700 13px/20px ${SANS};color:${TONE[l.tone]};">${esc(`${l.icon} ${l.label}`)}</td></tr>` +
+          l.items.map((i) => `<tr><td style="padding:7px 0;border-top:1px solid #D3DBE3;font:400 14px/21px ${SANS};color:#1B2A3A;">${esc(i)}</td></tr>`).join('') +
+          (l.more ? `<tr><td style="padding:7px 0;border-top:1px solid #D3DBE3;font:400 13px/20px ${SANS};color:#75838F;">et ${l.more} autre${l.more > 1 ? 's' : ''} dans Batimatch</td></tr>` : '') +
+          `</table>`,
+      )
+      .join('')
+  )
+}
+const cprdText = (c: MailContent, url: string) =>
+  [c.quote ? `${c.quote.who} : « ${c.quote.text} »` : '', c.title, c.subtitle, ...c.paragraphs, ...c.lists.map((l) => `${l.icon} ${l.label}\n${l.items.map((i) => `- ${i}`).join('\n')}${l.more ? `\n- et ${l.more} autres` : ''}`), url]
+    .filter(Boolean)
+    .join('\n\n')
+
+// deno-lint-ignore no-explicit-any
+async function sendCprdMail(sb: any, key: string, id: string) {
+  const now = new Date().toISOString()
+  const { data: m } = await sb.from('cprd_mails').update({ status: 'sending' }).eq('id', id).eq('status', 'queued').lte('send_after', now).select('*').maybeSingle()
+  if (!m) return { sent: false }
+  const done = (patch: Record<string, unknown>, count = true) => sb.from('cprd_mails').update({ attempts: m.attempts + (count ? 1 : 0), ...patch }).eq('id', id)
+  const skip = async (why: string) => (await done({ status: 'skipped', error: why }), { sent: false, skipped: why })
+  const today = parisToday()
+
+  const { data: pr } = await sb.from('projects').select('id, name, owner_id, is_example, deleted_at').eq('id', m.project_id).maybeSingle()
+  if (!pr || pr.is_example || pr.deleted_at) return skip('projet')
+  const profile = async (uid: string | null) => (uid ? (await sb.from('profiles').select('first_name, last_name, company_name, phone, email').eq('id', uid).maybeSingle()).data : null)
+  const emailOf = async (uid: string) => (await sb.auth.admin.getUserById(uid)).data?.user?.email ?? null
+  // « Lien ouvert » et « à valider » viennent d'une action de l'entreprise : ils partent au nom de Batimatch
+  const fromTeam = !m.to_member || m.kind === 'team' || m.kind === 'assigned'
+  const sender = fromTeam ? await profile(m.sent_by) : null
+  const owner = await profile(pr.owner_id)
+
+  const sheetInfo = async (sid: string) => {
+    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, lead_id, due_date').eq('id', sid).maybeSingle()
+    if (!s) return null
+    const { data: lot } = s.lot_id ? await sb.from('lots').select('code, name').eq('id', s.lot_id).maybeSingle() : { data: null }
+    const { data: mem } = await sb.from('cprd_members').select('user_id').eq('sheet_id', sid)
+    return { ...s, lot: lotLabel(lot), members: (mem ?? []).map((x: { user_id: string }) => x.user_id), rows: normalizeRows(s.rows), parties: (s.parties ?? []) as CprdParty[], status: s.status as CprdStatus }
+  }
+  const leadOf = async (leadId: string | null) => {
+    if (!leadId) return null
+    const { data: t } = await sb.from('cprd_team').select('email, user_id').eq('id', leadId).maybeSingle()
+    if (!t) return null
+    const lp = await profile(t.user_id)
+    return { name: fullName(lp) || t.email, phone: lp?.phone || null, email: (t.user_id ? await emailOf(t.user_id) : null) ?? t.email, company: lp?.company_name || '' }
+  }
+
+  let to: string[] = []
+  let content: MailContent | null = null
+  let url = SITE
+  let facts_: [string, string][] = [['Projet', pr.name]]
+  let replyTo: string | null = null
+  let fromName = 'Batimatch'
+  const who = fullName(sender)
+  const eg = sender?.company_name || owner?.company_name || ''
+
+  if (m.to_member) {
+    // Équipe de l'entreprise générale
+    const { data: t } = await sb.from('cprd_team').select('email, user_id, role, token').eq('id', m.to_member).maybeSingle()
+    if (!t) return skip('destinataire')
+    to = [(t.user_id ? await emailOf(t.user_id) : null) ?? t.email]
+    const ids: string[] = m.kind === 'to_validate' ? [m.sheet_id] : (m.data?.sheets ?? [])
+    const infos = (await Promise.all(ids.slice(0, 30).map((x) => sheetInfo(x)))).filter(Boolean)
+    const first = infos[0]
+    content = (composeCprdMail as (c: unknown) => MailContent | null)({
+      kind: m.kind, project: pr.name, lot: first?.lot ?? null, company: first?.company_name ?? '', eg, lead: null, sender: who, message: m.message ?? '',
+      due: null, today, role: t.role,
+      sheets: infos.map((s) => ({ company: s!.company_name, lot: s!.lot, state: handOf(s!, today).label })),
+      docs: first ? pointOf(first.rows, first.parties, first.status, today).total : 0,
+    })
+    url = m.kind === 'team' ? `${SITE}/#/cprd/equipe/${t.token}` : m.kind === 'to_validate' && first ? `${SITE}/#/cprd/s/${first.id}` : `${SITE}/#/cprd/p/${pr.id}`
+    if (m.kind === 'to_validate' && first) facts_ = [['Projet', pr.name], ['Entreprise', first.company_name], ['Lot', first.lot ?? '']]
+    replyTo = sender?.email ?? owner?.email ?? null
+    if (who) fromName = `${who}${eg ? ` (${eg})` : ''} via Batimatch`
+  } else {
+    // Entreprise : ses contacts et les comptes qui ont rejoint son CPRD
+    const s = await sheetInfo(m.sheet_id)
+    if (!s) return skip('feuille')
+    const memberEmails = (await Promise.all(s.members.map((u: string) => emailOf(u)))).filter(Boolean) as string[]
+    to = [...new Set([...(s.contacts ?? []), ...memberEmails].map((e) => e.trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))].slice(0, 20)
+    if (!to.length) return skip('aucune adresse')
+    const lead = await leadOf(s.lead_id)
+    const egName = lead?.company || eg
+    content = (composeCprdMail as (c: unknown) => MailContent | null)({
+      kind: m.kind, project: pr.name, lot: s.lot, company: s.company_name, eg: egName, lead, sender: who, message: m.message ?? '',
+      due: s.due_date, today, point: pointOf(s.rows, s.parties, s.status, today), refs: m.data?.refs ?? [],
+    })
+    url = `${SITE}/#/cprd/rejoindre/${s.token}`
+    facts_ = [['Projet', pr.name], ['Lot', s.lot ?? ''], ['Entreprise', s.company_name]]
+    replyTo = lead?.email ?? sender?.email ?? null
+    const signer = who || lead?.name || ''
+    fromName = `${signer ? `${signer}${egName ? ` (${egName})` : ''}` : egName || 'Batimatch'}${signer || egName ? ' via Batimatch' : ''}`
+  }
+  if (!content) return skip('rien à faire')
+
+  const mail = {
+    subject: content.subject,
+    preheader: content.preheader,
+    title: content.title,
+    subtitle: content.subtitle,
+    bodyHtml: cprdHtml(content, facts_).replace('margin:18px 0 0', 'margin:0'),
+    cta: { label: content.cta, url },
+    reason: content.reason,
+    text: cprdText(content, url),
+  }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': `cprd-${id}` },
+    body: JSON.stringify({
+      from: `"${fromName.replace(/["<>\\]/g, '')}" <batimatch@paceapp.fr>`,
+      to,
+      reply_to: replyTo && EMAIL_RE.test(replyTo) ? replyTo : REPLY_TO,
+      subject: mail.subject,
+      html: layout(mail),
+      text: mail.text,
+    }),
+  })
+  if (res.ok) {
+    await done({ status: 'sent', emailed_at: new Date().toISOString(), to_emails: to, error: null })
+    return { sent: true }
+  }
+  const detail = (await res.text()).slice(0, 300)
+  // Trop d'envois d'un coup (429) : nouvel essai dans une minute, sans compter d'échec ;
+  // panne passagère : nouvel essai dans 2 minutes (5 essais au plus)
+  if (res.status === 429) {
+    await done({ status: 'queued', send_after: new Date(Date.now() + 60_000 + Math.random() * 30_000).toISOString(), error: `${res.status} ${detail}` }, false)
+  } else if (res.status >= 500 && m.attempts + 1 < 5) {
+    await done({ status: 'queued', send_after: new Date(Date.now() + 120_000).toISOString(), error: `${res.status} ${detail}` })
+  } else {
+    await done({ status: 'failed', error: `${res.status} ${detail}` })
+  }
+  return { error: 'resend', status: res.status }
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -293,7 +462,8 @@ Deno.serve(async (req) => {
   const ssoId = payload?.sso_message
   const lockId = payload?.lock_reset
   const invId = payload?.invitation
-  const id = ssoId ?? lockId ?? invId ?? payload?.id
+  const cprdId = payload?.cprd_mail
+  const id = ssoId ?? lockId ?? invId ?? cprdId ?? payload?.id
   if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'id' }, 400)
 
   const key = Deno.env.get('RESEND_API_KEY')
@@ -306,6 +476,9 @@ Deno.serve(async (req) => {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: FROM, to: [to], reply_to: mail.replyTo ?? REPLY_TO, subject: mail.subject, html: layout(mail), text: mail.text }),
     })
+
+  // E-mail du CPRD : file d'envoi relue et verrouillée ; contenu calculé maintenant (même générateur que l'aperçu)
+  if (cprdId) return json(await sendCprdMail(sb, key, id))
 
   /** Taille du dossier : pièces communes du projet et pièces des lots donnés */
   const dossierOf = async (projectId: string | null, lotIds: string[]): Promise<Dossier | null> => {

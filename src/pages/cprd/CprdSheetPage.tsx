@@ -6,6 +6,7 @@ import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import {
   DEFAULT_PARTIES,
+  fmtFr,
   inviteUrl,
   isBlank,
   kpis,
@@ -29,13 +30,14 @@ import {
   lotText,
 } from '../../lib/cprd'
 import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
-import { ask, notice } from '../../components/confirm'
+import { ask, askText, notice } from '../../components/confirm'
 import { CprdGrid, useColumnWidths, type GridCtx } from './CprdGrid'
 import { FilterBar, FilterResult, NO_FILTER, ViewMenu, isFiltered, kindCounts, matchRow, type CprdFilter } from './Filters'
 import { IndiceDialog, type IndiceOp, type IndiceRequest } from './IndiceDialog'
 import { RowPanel } from './RowPanel'
 import { KpiStrip, StatusChip } from './parts'
-import { copyText } from './CprdProject'
+import { ago, copyText } from './CprdProject'
+import { SendDialog } from './SendDialog'
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict'
 
@@ -53,6 +55,15 @@ const withoutBlank = (rows: CprdRow[]) => rows.filter((r) => !isBlank(r) || Obje
 
 const withBlankRows = (rows: CprdRow[], trigram: string) => (rows.length ? rows : Array.from({ length: 6 }, () => newRow(trigram)))
 
+/** Motif du renvoi « à reprendre » : il part à l'entreprise par e-mail */
+const askReason = (company: string, reopen: boolean) =>
+  askText(`${reopen ? `Rouvrir le CPRD de ${company} ?` : `Renvoyer le CPRD de ${company} à reprendre ?`} Il repasse en préparation. Dites à l’entreprise quoi corriger : elle le reçoit par e-mail.`, {
+    ok: reopen ? '🔓 Rouvrir et prévenir' : '↩️ Renvoyer et prévenir',
+    placeholder: 'Ex. Ajoutez les notes de calcul et décalez les plans de réservation avant le 15/01.',
+    min: 3,
+    suggestions: ['Documents manquants.', 'Dates à revoir.', 'Trigrammes à corriger.'],
+  })
+
 export default function CprdSheetPage() {
   const { sid = '' } = useParams()
   const { userId } = useAuth()
@@ -64,6 +75,7 @@ export default function CprdSheetPage() {
   const [notes, setNotes] = useState<CprdNote[]>([])
   const [openRow, setOpenRow] = useState<string | null>(null)
   const [settings, setSettings] = useState(false)
+  const [sending, setSending] = useState(false)
   const [cols, setCols] = useState(readCols)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -403,13 +415,23 @@ export default function CprdSheetPage() {
   author.current = owner ? 'Entreprise générale' : s.company_name
 
   const setStatus = async (status: CprdStatus, confirmText?: string, ok?: string) => {
-    if (confirmText && !(await ask(confirmText, { danger: false, ok }))) return
+    // L'équipe qui renvoie le CPRD en préparation dit à l'entreprise quoi reprendre (motif envoyé par e-mail)
+    let reason = ''
+    if (owner && status === 'draft') {
+      const r = await askReason(s.company_name, s.status === 'validated')
+      if (r == null) return
+      reason = r
+    } else if (confirmText && !(await ask(confirmText, { danger: false, ok }))) return
     setBusy(true)
     try {
       await flush()
-      await api.setCprdStatus(s.id, status)
+      await api.setCprdStatus(s.id, status, reason)
       const [fresh] = await api.listCprd(s.id)
-      if (fresh) setSheet((cur) => (cur ? { ...cur, status: fresh.status } : cur))
+      // La validation fige les dates de référence (nouvelle version) : on reprend la feuille telle qu'enregistrée
+      if (fresh && !live.current.dirty) apply(fresh)
+      else if (fresh) setSheet((cur) => (cur ? { ...cur, status: fresh.status } : cur))
+      if (owner && status === 'draft') setToast(`${s.company_name} est prévenue : CPRD à reprendre.`)
+      if (owner && status === 'validated') setToast(`CPRD validé : ${s.company_name} est prévenue.`)
     } catch (e) {
       notice(errorMessage(e))
     } finally {
@@ -429,17 +451,19 @@ export default function CprdSheetPage() {
   const open = openRow ? rows.find((r) => r.id === openRow) : null
 
   // Ce qu'il y a à faire maintenant, selon qui regarde et où en est le CPRD
-  const guide = owner
+  const rework = s.status === 'draft' && s.rework ? s.rework : null
+  const guide: { text: string; short?: string; tone?: string; action?: React.ReactNode } = owner
     ? s.status === 'draft'
-      ? { text: `${s.company_name} prépare son CPRD${s.members ? '' : ' (lien pas encore ouvert)'}. Vous pouvez aussi le remplir à sa place.`, action: <Button size="sm" disabled={busy || empty} onClick={() => setStatus('validated', `Valider le CPRD de ${s.company_name} ? Il devient la référence du suivi des diffusions et des visas.`, 'Valider')}>Valider le CPRD</Button> }
+      ? { text: rework ? `↩️ Renvoyé à reprendre le ${fmtFr(rework.at.slice(0, 10))}${rework.by ? ` par ${rework.by}` : ''} : « ${rework.message} »` : `${s.company_name} prépare son CPRD${s.members ? '' : ' (lien pas encore ouvert)'}. Vous pouvez aussi le remplir à sa place.`, short: rework ? '↩️ À reprendre (motif envoyé)' : s.members ? '📝 En préparation' : '🔗 Lien pas encore ouvert', action: <Button size="sm" disabled={busy || empty} onClick={() => setStatus('validated', `Valider le CPRD de ${s.company_name} ? Il devient la référence du suivi des diffusions et des visas.`, 'Valider')}>Valider le CPRD</Button> }
       : s.status === 'proposed'
         ? {
             text: `${s.company_name} a envoyé son CPRD : vérifiez les documents et les dates, puis validez.`,
+            short: '⏳ À valider',
             tone: 'warn',
             action: (
               <>
-                <Button size="sm" variant="ghost" icon={<Undo2 size={15} />} disabled={busy} onClick={() => setStatus('draft')}>
-                  Renvoyer en préparation
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>
+                  ↩️ À reprendre
                 </Button>
                 <Button size="sm" variant="primary" icon={busy ? <Spinner /> : <Check size={15} />} disabled={busy} onClick={() => setStatus('validated')}>
                   Valider le CPRD
@@ -447,11 +471,14 @@ export default function CprdSheetPage() {
               </>
             ),
           }
-        : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft', `Rouvrir le CPRD de ${s.company_name} ? Il repasse en préparation : l’entreprise pourra modifier sa liste et devra la renvoyer.`, 'Rouvrir')}>Rouvrir le CPRD</Button> }
+        : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, short: '✅ Validé : suivi des diffusions et visas', action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>🔓 Rouvrir</Button> }
     : s.status === 'draft'
       ? {
-          text: 'Listez vos documents (vous pouvez coller depuis Excel) avec leur trigramme et leur date de diffusion prévue, puis envoyez-les pour validation.',
-          tone: 'plan',
+          text: rework
+            ? `↩️ À reprendre : « ${rework.message} ». Corrigez puis cliquez « Envoyer pour validation ».`
+            : 'Listez vos documents (vous pouvez coller depuis Excel) avec leur trigramme et leur date de diffusion prévue, puis envoyez-les pour validation.',
+          short: rework ? '↩️ À reprendre : voir le motif' : '📝 Listez vos documents puis envoyez',
+          tone: rework ? 'warn' : 'plan',
           action: (
             <Button size="sm" variant="primary" icon={busy ? <Spinner /> : <Send size={15} />} disabled={busy || empty} title={empty ? 'Ajoutez au moins un document' : undefined} onClick={() => setStatus('proposed', `Envoyer votre CPRD (${k.total} document${k.total > 1 ? 's' : ''}) à l’entreprise générale pour validation ?`, 'Envoyer')}>
               Envoyer pour validation
@@ -481,6 +508,7 @@ export default function CprdSheetPage() {
           <p className="truncate text-[0.75rem] font-semibold text-ink-3">
             CPRD · {s.project_name}
             {s.lot_name ? ` · ${lotText(s.lot_name)}` : ''}
+            {s.lead ? ` · 👤 ${owner ? s.lead.name : `votre interlocuteur : ${s.lead.name}`}` : ''}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate font-title text-[1.625rem] leading-tight font-bold sm:text-[1.875rem]">{s.company_name}</h1>
@@ -513,6 +541,11 @@ export default function CprdSheetPage() {
                     }}
                   >
                     Copier le lien de l’entreprise
+                  </MenuItem>
+                )}
+                {owner && (
+                  <MenuItem icon={<Send />} onClick={() => (close(), setSending(true))}>
+                    ✉️ Envoyer à l’entreprise
                   </MenuItem>
                 )}
                 {owner && (
@@ -562,6 +595,11 @@ export default function CprdSheetPage() {
             </Button>
           )}
           {owner && (
+            <Button size="sm" variant="ghost" onClick={() => setSending(true)} title={s.last_mail ? `Dernier envoi ${ago(s.last_mail.at)}` : 'Envoyer le CPRD par e-mail'}>
+              ✉️ Envoyer
+            </Button>
+          )}
+          {owner && (
             <Button size="sm" variant="ghost" icon={<Settings2 size={15} />} onClick={() => setSettings(true)}>
               Réglages
             </Button>
@@ -582,7 +620,11 @@ export default function CprdSheetPage() {
 
       {/* Sur téléphone, l'aide tient sur une ligne : le « i » la déplie */}
       <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[8px] border px-2.5 py-1.5 text-[0.8125rem] sm:px-3 sm:py-2 sm:text-[0.8438rem]', guide.tone === 'warn' ? 'border-warn/30 bg-warn-soft/70' : guide.tone === 'good' ? 'border-good/25 bg-good-soft/60' : guide.tone === 'plan' ? 'border-plan/25 bg-plan-soft/60' : 'border-line-2 bg-sheet')}>
-        <span className={cx('min-w-0 flex-1', !helpOpen && 'max-sm:truncate')}>{guide.text}</span>
+        <span className={cx('min-w-0 flex-1', !helpOpen && 'max-sm:truncate')}>
+          {/* Téléphone : l'essentiel en quelques mots, le « i » déplie la phrase entière */}
+          <span className={cx(guide.short && !helpOpen && 'max-sm:hidden')}>{guide.text}</span>
+          {guide.short && !helpOpen && <span className="sm:hidden">{guide.short}</span>}
+        </span>
         <button type="button" className="grid size-6 shrink-0 place-items-center rounded-full text-ink-3 hover:text-ink sm:hidden" aria-label={helpOpen ? 'Replier l’aide' : 'Lire l’aide en entier'} aria-expanded={helpOpen} onClick={() => setHelpOpen((o) => !o)}>
           <Info size={15} />
         </button>
@@ -633,6 +675,18 @@ export default function CprdSheetPage() {
         />
       )}
       {settings && owner && <SettingsDialog sheet={s} onClose={() => setSettings(false)} onSaved={load} />}
+      {sending && (
+        <SendDialog
+          sheets={[s]}
+          initial={[s.id]}
+          onClose={() => setSending(false)}
+          onSent={(text) => {
+            setSending(false)
+            setToast(text)
+            api.listCprd(s.id).then(([fresh]) => fresh && setSheet((cur) => (cur ? { ...cur, last_mail: fresh.last_mail } : cur)), () => {})
+          }}
+        />
+      )}
       {indiceReq && <IndiceDialog request={indiceReq} rows={rows} versions={versions} sheet={s} today={today} onCancel={() => setIndiceReq(null)} onDone={applyIndice} />}
       {toast && (
         <div role="status" className="anim-rise fixed inset-x-3 bottom-4 z-[95] mx-auto flex max-w-md items-center gap-2 rounded-lg bg-night px-3.5 py-2.5 text-[0.875rem] text-white shadow-[var(--shadow-3)]">

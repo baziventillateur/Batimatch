@@ -45,6 +45,10 @@ export interface ExampleCprd {
   member: string | null
   joined: number
   created: number
+  /** Responsable dans l'équipe (clé de EXAMPLE_CPRD_TEAM) ; null : le propriétaire du projet */
+  lead: string | null
+  /** Journal des e-mails déjà envoyés à l'entreprise (en jours relatifs) */
+  mails: { kind: 'invite' | 'point' | 'weekly'; at: number; auto?: boolean; message?: string }[]
   rows: ExampleCprdRow[]
   notes: ExampleCprdNote[]
 }
@@ -239,7 +243,7 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
     created: number,
     specs: Spec[],
     notes: ExampleCprdNote[] = [],
-    opts: { member?: boolean; ged?: boolean } = {},
+    opts: { member?: boolean; ged?: boolean; lead?: string; mails?: ExampleCprd['mails'] } = {},
   ): ExampleCprd => ({
     key,
     lot,
@@ -254,6 +258,8 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
     created,
     rows: cprdRows(key, trigram, co.company_name, created + 2, specs),
     notes,
+    lead: opts.lead ?? null,
+    mails: [{ kind: 'invite', at: created }, ...(opts.mails ?? [])],
   })
   const C = companies
   return [
@@ -263,11 +269,11 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
       { row: 'go-05', party: null, body: 'Indice C visé par tous : on peut lancer le coulage des longrines.', at: -16 },
       { row: 'go-09', party: 'BC', body: 'Refus BC : recouvrements insuffisants en pied de voile (axe C). Reprendre et rediffuser à l’indice B.', at: -18 },
       { row: 'go-12', party: null, body: 'Relancé par téléphone : diffusion promise pour la fin de semaine.', at: -1 },
-    ]),
+    ], { lead: 'paul', mails: [{ kind: 'weekly', at: -7, auto: true }, { kind: 'point', at: -2, message: 'Merci de diffuser les coffrages et armatures du RDC cette semaine : le ferrailleur attend.' }] }),
     sheet('vrd', 'vrd', C.vexin, 'VTP', 'validated', -74, vrd(), [
       { row: 'vrd-05-a', party: 'MOEX', body: 'Refus : tracé Enedis à reprendre selon la convention de raccordement.', at: -30 },
       { row: 'vrd-07', party: null, body: 'Retard : attente des cotes de seuil de l’architecte. Relance envoyée.', at: -13 },
-    ]),
+    ], { lead: 'paul', mails: [{ kind: 'weekly', at: -14, auto: true }, { kind: 'weekly', at: -7, auto: true }] }),
     sheet('mex', 'mex', C.alu, 'ACM', 'validated', -32, mex(), [
       { row: 'mex-03', party: 'ARC', body: 'Architecte : appui de baie non conforme au carnet de détails façade, voir la coupe 4.', at: -2 },
       { row: 'mex-05', party: null, body: 'Délai de fabrication des vitrages : 8 semaines. La diffusion est déjà après la date limite.', at: -6 },
@@ -275,10 +281,16 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
     sheet('ele', 'ele', C.lumiere, 'ELS', 'validated', -36, ele(), [
       { row: 'ele-04', party: 'MOEX', body: 'MOEX : gaines palières en conflit avec la colonne EU, à recaler sur la synthèse.', at: -3 },
     ]),
-    sheet('eta', 'eta', C.toits, 'TET', 'proposed', -6, eta()),
+    sheet('eta', 'eta', C.toits, 'TET', 'proposed', -6, eta(), [], { lead: 'paul' }),
     sheet('pla', 'pla', C.platre, 'PFR', 'draft', -3, pla(), [], { ged: false }),
   ]
 }
+
+/** Équipe CPRD de l'entreprise générale du projet exemple (invitations en attente : comptes fictifs) */
+export const EXAMPLE_CPRD_TEAM: { key: string; email: string; name: string; role: 'admin' | 'member' }[] = [
+  { key: 'paul', email: 'paul.martin@leon-grosse.example', name: 'Paul Martin', role: 'member' },
+  { key: 'sophie', email: 'sophie.bernard@leon-grosse.example', name: 'Sophie Bernard', role: 'admin' },
+]
 
 // ─── Copie pour un acheteur (même logique que example_cprd_rows() dans la base) ───────
 /** Jour (AAAA-MM-JJ) et date-heure à partir des décalages en jours */

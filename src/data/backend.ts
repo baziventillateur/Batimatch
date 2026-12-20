@@ -1,4 +1,4 @@
-import type { CprdFile, CprdNote, CprdParty, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
+import type { CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
@@ -221,12 +221,26 @@ export interface Backend {
   // CPRD : calendrier prévisionnel de remise des documents
   /** Feuilles visibles (acheteur du projet ou entreprise invitée), ou une seule */
   listCprd(sheetId?: string): Promise<CprdSheet[]>
-  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
-  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'>>): Promise<void>
+  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; contacts?: string[]; lead_id?: string | null; due_date?: string | null; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
+  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'contacts' | 'due_date' | 'weekly' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'> & { lead_id: string | null }>): Promise<void>
   deleteCprdSheet(id: string): Promise<void>
   /** Enregistre les lignes ; refusé (cprd_conflict) si quelqu'un a enregistré depuis `version` ; renvoie la nouvelle version */
   saveCprdRows(id: string, rows: CprdRow[], version: number): Promise<number>
-  setCprdStatus(id: string, status: CprdStatus): Promise<void>
+  /** Statut ; « draft » par l'équipe (à reprendre) demande un motif, envoyé à l'entreprise */
+  setCprdStatus(id: string, status: CprdStatus, reason?: string): Promise<void>
+  /** Projets où l'on fait partie de l'équipe CPRD (rattache d'abord les invitations à l'adresse du compte) */
+  listCprdProjects(): Promise<CprdProjectInfo[]>
+  listCprdTeam(projectId: string): Promise<CprdMember[]>
+  inviteCprdMember(projectId: string, email: string, role: 'admin' | 'member'): Promise<string>
+  setCprdMemberRole(memberId: string, role: 'admin' | 'member'): Promise<void>
+  /** Retire un membre ; ses CPRD passent à `transferTo` */
+  removeCprdMember(memberId: string, transferTo: string | null): Promise<void>
+  cprdTeamPreview(token: string): Promise<{ project_name: string; email: string; role: 'admin' | 'member'; taken: boolean } | null>
+  joinCprdTeam(token: string): Promise<string>
+  /** Envoie (invitation ou point) aux entreprises ; certaines peuvent être sautées (envoi récent, sans adresse…) */
+  sendCprd(sheetIds: string[], message: string): Promise<{ sent: number; skipped: { id: string; reason: 'forbidden' | 'no_contact' | 'recent' | 'limit' | 'proposed' }[] }>
+  cprdMailLog(sheetId: string): Promise<CprdMailLog[]>
+  setCprdSettings(projectId: string, weekly: boolean, pausedUntil: string | null): Promise<void>
   /** Aperçu d'un lien d'invitation, accessible sans compte */
   cprdPreview(token: string): Promise<{ company_name: string; project_name: string } | null>
   /** Rejoint la feuille du lien ; renvoie son identifiant */
@@ -267,6 +281,15 @@ export function errorMessage(e: unknown): string {
   if (/cprd_forbidden/.test(raw)) return 'Vous n’avez pas accès à cette action sur ce CPRD.'
   if (/cprd_too_big|cprd_rows/.test(raw)) return 'Ce CPRD est trop gros pour être enregistré (2 000 lignes au plus).'
   if (/cprd_missing/.test(raw)) return 'Ce CPRD n’existe plus.'
+  if (/cprd_reason/.test(raw)) return 'Indiquez à l’entreprise ce qu’elle doit reprendre.'
+  if (/cprd_team_email:([^"\s]+)/.test(raw)) return `Cette invitation est pour ${raw.match(/cprd_team_email:([^"\s]+)/)![1]} : connectez-vous avec cette adresse.`
+  if (/cprd_self/.test(raw)) return 'Vous faites déjà partie de l’équipe.'
+  if (/cprd_owner/.test(raw)) return 'Le créateur du projet reste administrateur.'
+  if (/cprd_email/.test(raw)) return 'Adresse e-mail invalide.'
+  if (/cprd_limit/.test(raw)) return 'Trop d’invitations en une heure : réessayez plus tard.'
+  if (/cprd_lead/.test(raw)) return 'Ce responsable ne fait pas partie de l’équipe du projet.'
+  if (/cprd_contacts/.test(raw)) return '10 adresses au plus par entreprise.'
+  if (/cprd_recent/.test(raw)) return 'Invitation déjà envoyée il y a moins de 10 minutes.'
   if (/inbox_auth/.test(raw)) return 'Reconnectez-vous pour continuer.'
   if (/inbox_email/.test(raw)) return 'Cette adresse e-mail ne semble pas valide.'
   if (/inbox_no_lot/.test(raw)) return 'Choisissez le projet et le lot de cette offre.'

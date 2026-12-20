@@ -9,7 +9,7 @@
 // Les dates sont des décalages en jours par rapport au jour où l'acheteur ouvre l'exemple.
 import type { CompareSettings, DpgfItem, Extra, PriceValue, Verdict } from './types'
 import type { CommentRow, LotAccessRow, LotPrivateRow, LotRow, MemberRow, OfferRow, ProjectRow, ReviewRow } from '../data/rows'
-import { EXAMPLE_CPRD_PARTIES, buildExampleCprd, materializeCprdRows, type ExampleCprd } from './example-cprd'
+import { EXAMPLE_CPRD_PARTIES, EXAMPLE_CPRD_TEAM, buildExampleCprd, materializeCprdRows, type ExampleCprd } from './example-cprd'
 import type { CprdNote, CprdParty, CprdRow, CprdStatus } from './cprd'
 
 /** Dossier des logos fictifs (public/exemple/logos), en chemin relatif à l'application */
@@ -85,6 +85,8 @@ export interface ExampleTemplate {
   lots: ExampleLot[]
   /** Calendriers de remise des documents (outil CPRD) */
   cprd: ExampleCprd[]
+  /** Équipe CPRD de l'entreprise générale */
+  cprdTeam: typeof EXAMPLE_CPRD_TEAM
 }
 
 // ————————————————————————— Entreprises —————————————————————————
@@ -573,6 +575,7 @@ export function buildExampleTemplate(): ExampleTemplate {
     members: [...joined].map(([user_id, d]) => ({ user_id, joined: d })),
     lots,
     cprd: buildExampleCprd(EXAMPLE_COMPANIES),
+    cprdTeam: EXAMPLE_CPRD_TEAM,
   }
 }
 
@@ -592,6 +595,33 @@ export interface ExampleRows {
   cprd: ExampleCprdSheet[]
   cprdMembers: { sheet_id: string; user_id: string }[]
   cprdNotes: CprdNote[]
+  cprdTeam: ExampleCprdTeamRow[]
+  cprdMails: ExampleCprdMailRow[]
+}
+
+export interface ExampleCprdTeamRow {
+  id: string
+  project_id: string
+  email: string
+  user_id: string | null
+  name?: string
+  role: 'admin' | 'member'
+  is_owner: boolean
+  token: string
+  joined_at: string | null
+  created_at: string
+}
+
+export interface ExampleCprdMailRow {
+  id: string
+  project_id: string
+  sheet_id: string | null
+  kind: 'invite' | 'point' | 'weekly'
+  message: string
+  sent_by: string | null
+  status: 'sent'
+  to: string[]
+  created_at: string
 }
 
 export interface ExampleCprdSheet {
@@ -609,6 +639,12 @@ export interface ExampleCprdSheet {
   rows: CprdRow[]
   version: number
   updated_at: string
+  lead_id: string
+  contacts: string[]
+  due_date: string
+  weekly: boolean
+  created_at: string
+  company_seen_at: string | null
 }
 
 export function materializeExample(
@@ -635,6 +671,8 @@ export function materializeExample(
     cprd: [],
     cprdMembers: [],
     cprdNotes: [],
+    cprdTeam: [],
+    cprdMails: [],
   }
   for (const l of t.lots) {
     const lotId = ctx.id(`lot:${l.key}`)
@@ -657,12 +695,20 @@ export function materializeExample(
     for (const r of l.reviews) rows.reviews.push({ offer_id: oid(r.offer), lot_id: lotId, scores: r.scores, verdict: r.verdict })
     for (const c of l.comments) rows.comments.push({ id: ctx.id(`comment:${l.key}:${c.offer}:${c.at}`), offer_id: oid(c.offer), lot_id: lotId, author_id: ctx.ownerId, body: c.body, created_at: ts(c.at) })
   }
+  const teamId = (key: string) => ctx.id(`cprd-team:${key}`)
+  rows.cprdTeam.push({ id: teamId('owner'), project_id: ctx.projectId, email: '', user_id: ctx.ownerId, role: 'admin', is_owner: true, token: teamId('owner-token').replace(/-/g, ''), joined_at: ts(-80), created_at: ts(-80) })
+  for (const m of t.cprdTeam)
+    rows.cprdTeam.push({ id: teamId(m.key), project_id: ctx.projectId, email: m.email, user_id: null, name: m.name, role: m.role, is_owner: false, token: teamId(`${m.key}-token`).replace(/-/g, ''), joined_at: null, created_at: ts(-70) })
   for (const c of t.cprd) {
     const id = ctx.id(`cprd:${c.key}`)
+    for (const m of c.mails)
+      rows.cprdMails.push({ id: ctx.id(`cprd-mail:${c.key}:${m.kind}:${m.at}`), project_id: ctx.projectId, sheet_id: id, kind: m.kind, message: m.message ?? '', sent_by: m.auto ? null : ctx.ownerId, status: 'sent', to: [c.company_email], created_at: ts(m.at) })
     rows.cprd.push({
       id, project_id: ctx.projectId, lot_id: ctx.id(`lot:${c.lot}`), company_name: c.company_name, company_email: c.company_email, trigram: c.trigram,
       token: ctx.id(`cprd-token:${c.key}`).replace(/-/g, ''), status: c.status, visa_weeks: c.visa_weeks, ged_url: c.ged_url,
       parties: EXAMPLE_CPRD_PARTIES, rows: materializeCprdRows(c.rows, now), version: 1, updated_at: ts(0),
+      lead_id: teamId(c.lead ?? 'owner'), contacts: [c.company_email], due_date: day(c.created + 14), weekly: true, created_at: ts(c.created),
+      company_seen_at: c.member ? ts(c.joined) : null,
     })
     if (c.member) rows.cprdMembers.push({ sheet_id: id, user_id: c.member })
     for (const n of c.notes) {
