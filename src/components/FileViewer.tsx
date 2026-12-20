@@ -21,6 +21,7 @@ export default function FileViewer({
   onClose,
   onOpen,
   getUrl = (f) => api.fileUrl(f),
+  container,
 }: {
   file: FileRow
   files: FileRow[]
@@ -28,6 +29,8 @@ export default function FileViewer({
   onOpen: (f: FileRow) => void
   /** Lien de lecture : pièces du dossier par défaut, autre stockage sinon (pièces jointes des mails reçus) */
   getUrl?: (f: FileRow) => Promise<string>
+  /** Où afficher la visionneuse : dans une fenêtre modale ouverte, sinon elle passerait dessous */
+  container?: Element | null
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -100,7 +103,7 @@ export default function FileViewer({
         {!error && url && kind === 'other' && <Unreadable file={file} message="Ce format ne s’affiche pas dans Batimatch." />}
       </div>
     </div>,
-    document.body,
+    container ?? document.body,
   )
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -106,5 +106,44 @@ describe('CPRD', () => {
     expect(safeHref('https://x.fr/a b')).toBe('https://x.fr/a%20b')
     expect(normalizeRows([{ id: 'a', link: 'https://x.fr', mod: '2027-01-01T10:00:00Z', mod_by: 'EG' }])[0]).toMatchObject({ link: 'https://x.fr', mod: '2027-01-01T10:00:00Z', mod_by: 'EG' })
     expect(normalizeRows([{ id: 'a', mod: 'hier' }])[0].mod).toBeNull()
+  })
+
+  it('garde chaque indice sur sa propre ligne, l’ancien sous le nouveau', () => {
+    const a = row({ id: 'a', ref: 'GO-021', indice: 'A', sent: '2027-01-02', visas: { BC: { s: 'REF', d: '2027-01-10' }, ACO: { s: 'SO', d: null } } })
+    const other = row({ id: 'x', ref: 'GO-030' })
+    const b = newIndiceRow(a, { indice: 'B', sent: '2027-01-20', planned: '2027-01-20' })
+    expect(b).toMatchObject({ prev: 'a', ref: 'GO-021', indice: 'B', sent: '2027-01-20', visas: { ACO: { s: 'SO', d: null } } })
+    expect(b.visas.BC).toBeUndefined()
+    let rows = insertIndice([other, a], a, b)
+    expect(rows.map((r) => r.id)).toEqual(['x', b.id, 'a'])
+    const c = newIndiceRow(b, { indice: 'C', sent: null, planned: '2027-02-01' })
+    rows = insertIndice(rows, b, c)
+    const v = versionIndex(rows)
+    expect(chainOf(v, 'a').map((r) => r.indice)).toEqual(['A', 'B', 'C'])
+    expect(chainOf(v, c.id).map((r) => r.indice)).toEqual(['A', 'B', 'C'])
+    expect([...v.next.keys()].sort()).toEqual(['a', b.id].sort())
+    // Les indicateurs ne comptent que l’indice en cours
+    expect(kpis(rows, DEFAULT_PARTIES, 6, '2027-02-10')).toMatchObject({ total: 2, refused: 0, late: 1 })
+    expect(cmpIndice('B', 'C')).toBeLessThan(0)
+    expect(cmpIndice('Z', 'AA')).toBeLessThan(0)
+    expect(cmpIndice('2', '10')).toBeLessThan(0)
+    expect(cmpIndice('B', '2')).toBeNull()
+  })
+
+  it('reconnaît un PDF par son nom', () => {
+    const rows = [row({ id: '1', ref: 'GO-021' }), row({ id: '2', ref: 'GO-02' }), row({ id: '3', ref: 'ELE-004' })]
+    expect(recognizeFile('GO-021_C.pdf', rows)).toMatchObject({ row: { id: '1' }, indice: 'C' })
+    expect(recognizeFile('GO021 ind B.pdf', rows)).toMatchObject({ row: { id: '1' }, indice: 'B' })
+    expect(recognizeFile('go-02 indice D.PDF', rows)).toMatchObject({ row: { id: '2' }, indice: 'D' })
+    expect(recognizeFile('ELE-004 colonne montante.pdf', rows)).toMatchObject({ row: { id: '3' }, indice: null })
+    expect(recognizeFile('Plan RDC.pdf', rows)).toEqual({ row: null, indice: null })
+    expect(recognizeFile('GO0210.pdf', [rows[0]]).row).toBeNull()
+    // Deux lettres ne font un indice qu'annoncées (« ind AA ») : « SS » (sous-sol) ou « Coupe AA » n'en sont pas
+    expect(recognizeFile('GO-021 Plan coffrage SS.pdf', rows)).toMatchObject({ row: { id: '1' }, indice: null })
+    expect(recognizeFile('GO-021 Coupe AA.pdf', rows).indice).toBeNull()
+    expect(recognizeFile('GO-021 ind AA.pdf', rows).indice).toBe('AA')
+    expect(recognizeFile('GO-021 rev C.pdf', rows).indice).toBe('C')
+    expect(recognizeFile('GO-02.pdf', rows)).toMatchObject({ row: { id: '2' }, indice: null })
+    expect(recognizeFile('GO-021_3.pdf', rows).indice).toBe('3')
   })
 })

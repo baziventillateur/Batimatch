@@ -2066,21 +2066,21 @@ values (1, $exemple${
      "title": "Plan de fondations et longrines",
      "kind": "Plan",
      "trigram": "BDO",
-     "indice": "B",
-     "planned": -48,
-     "sent": -30,
+     "indice": "C",
+     "planned": -24,
+     "sent": -24,
      "need": null,
      "supply": null,
-     "note": "Indice B : ferraillage des longrines repris après le refus du BC",
+     "note": "",
      "link": "https://example.com/ged/clos-des-lilas/GO-011",
      "visas": {
       "ARC": {
        "s": "VSO",
-       "d": -25
+       "d": -20
       },
       "BC": {
        "s": "VSO",
-       "d": -22
+       "d": -17
       },
       "ACO": {
        "s": "SO",
@@ -2092,14 +2092,92 @@ values (1, $exemple${
       },
       "MOEX": {
        "s": "VSO",
-       "d": -24
+       "d": -19
       },
       "EG": {
        "s": "VSO",
-       "d": -21
+       "d": -16
       }
      },
-     "mod": -20.6667,
+     "mod": -15.6667,
+     "mod_by": "Entreprise générale",
+     "prev": "go-05-b"
+    },
+    {
+     "id": "go-05-b",
+     "ref": "GO-011",
+     "title": "Plan de fondations et longrines",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "B",
+     "planned": -36,
+     "sent": -36,
+     "need": null,
+     "supply": null,
+     "note": "Ferraillage des longrines repris après le refus du BC",
+     "link": "https://example.com/ged/clos-des-lilas/GO-011",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -33
+      },
+      "BC": {
+       "s": "VAO",
+       "d": -30
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VSO",
+       "d": -32
+      }
+     },
+     "mod": -29.4583,
+     "mod_by": "Entreprise générale",
+     "prev": "go-05-a"
+    },
+    {
+     "id": "go-05-a",
+     "ref": "GO-011",
+     "title": "Plan de fondations et longrines",
+     "kind": "Plan",
+     "trigram": "BDO",
+     "indice": "A",
+     "planned": -48,
+     "sent": -47,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/GO-011",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -44
+      },
+      "BC": {
+       "s": "REF",
+       "d": -40
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "VAO",
+       "d": -43
+      }
+     },
+     "mod": -39.6667,
      "mod_by": "Entreprise générale"
     },
     {
@@ -2456,16 +2534,22 @@ values (1, $exemple${
    ],
    "notes": [
     {
-     "row": "go-05",
+     "row": "go-05-a",
      "party": "BC",
-     "body": "Refus BC sur l’indice A : ferraillage des longrines insuffisant entre les axes 3 et 5.",
+     "body": "Refus : ferraillage des longrines insuffisant entre les axes 3 et 5.",
      "at": -40
+    },
+    {
+     "row": "go-05-b",
+     "party": "BC",
+     "body": "Visa avec observations : reprendre les attentes des longrines L4 et L5.",
+     "at": -30
     },
     {
      "row": "go-05",
      "party": null,
-     "body": "Indice B reçu et visé par le BC : on peut lancer le coulage des longrines.",
-     "at": -21
+     "body": "Indice C visé par tous : on peut lancer le coulage des longrines.",
+     "at": -16
     },
     {
      "row": "go-09",
@@ -2669,11 +2753,11 @@ values (1, $exemple${
      "kind": "Plan",
      "trigram": "VTP",
      "indice": "B",
-     "planned": -40,
+     "planned": -20,
      "sent": -20,
      "need": null,
      "supply": null,
-     "note": "Indice B : tracé Enedis repris selon la convention de raccordement",
+     "note": "",
      "link": "https://example.com/ged/clos-des-lilas/VRD-005",
      "visas": {
       "ARC": {
@@ -2698,6 +2782,45 @@ values (1, $exemple${
       }
      },
      "mod": -11.625,
+     "mod_by": "Entreprise générale",
+     "prev": "vrd-05-a"
+    },
+    {
+     "id": "vrd-05-a",
+     "ref": "VRD-005",
+     "title": "Plan des réseaux secs (Enedis, télécom, éclairage)",
+     "kind": "Plan",
+     "trigram": "VTP",
+     "indice": "A",
+     "planned": -40,
+     "sent": -38,
+     "need": null,
+     "supply": null,
+     "note": "",
+     "link": "https://example.com/ged/clos-des-lilas/VRD-005",
+     "visas": {
+      "ARC": {
+       "s": "VSO",
+       "d": -33
+      },
+      "BC": {
+       "s": "SO",
+       "d": null
+      },
+      "ACO": {
+       "s": "SO",
+       "d": null
+      },
+      "THE": {
+       "s": "SO",
+       "d": null
+      },
+      "MOEX": {
+       "s": "REF",
+       "d": -30
+      }
+     },
+     "mod": -29.4167,
      "mod_by": "Entreprise générale"
     },
     {
@@ -2813,9 +2936,9 @@ values (1, $exemple${
    ],
    "notes": [
     {
-     "row": "vrd-05",
+     "row": "vrd-05-a",
      "party": "MOEX",
-     "body": "Refus de l’indice A : tracé Enedis à reprendre selon la convention de raccordement.",
+     "body": "Refus : tracé Enedis à reprendre selon la convention de raccordement.",
      "at": -30
     },
     {

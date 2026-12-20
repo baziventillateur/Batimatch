@@ -1,5 +1,5 @@
 // Export du CPRD en fichier Excel (exceljs, déjà utilisé par la visionneuse), chargé à la demande
-import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, isBlank, limitDate, safeHref, type CprdSheet } from './cprd'
+import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, isBlank, limitDate, safeHref, versionIndex, type CprdSheet } from './cprd'
 
 // Excel lit les dates en temps universel : on y range le jour (et l'heure) tels qu'affichés ici, sans décalage de fuseau
 const toDate = (iso: string | null) => (iso ? new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))) : null)
@@ -35,6 +35,7 @@ export async function exportCprd(sheet: CprdSheet) {
   hr.height = 30
 
   const docs = sheet.rows.filter((r) => !isBlank(r))
+  const versions = versionIndex(sheet.rows)
   docs.forEach((r, n) => {
     const row = ws.getRow(5 + n)
     const values = [
@@ -46,7 +47,7 @@ export async function exportCprd(sheet: CprdSheet) {
       toDate(r.planned),
       toDate(r.sent),
       ...parties.map((p) => r.visas[p.key]?.s ?? ''),
-      STATE_LABEL[docState(r, parties).state],
+      versions.next.has(r.id) ? `Remplacé par l’indice ${versions.byId.get(versions.next.get(r.id)!)?.indice ?? ''}` : STATE_LABEL[docState(r, parties).state],
       toDate(r.need),
       r.supply,
       toDate(limitDate(r, sheet.visa_weeks)),

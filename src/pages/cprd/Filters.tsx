@@ -1,7 +1,7 @@
 // Filtres du CPRD : période (modifiés, prévus, diffusés), étiquettes de type, état choisi dans les indicateurs.
 // Une seule ligne compacte au-dessus de la grille ; l'affichage (colonnes, largeurs) dans un petit menu.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CalendarDays, Check, ChevronDown, SlidersHorizontal, X } from 'lucide-react'
+import { CalendarDays, Check, ChevronDown, History, SlidersHorizontal, X } from 'lucide-react'
 import { DOC_KINDS, beyondLimit, canonKind, dayOf, docState, inPeriod, isBlank, kindKey, type CprdParty, type CprdRow, type DateField, type Period } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 
@@ -80,7 +80,20 @@ const PERIODS: { field: DateField; label: string; options: [Period, string, stri
   },
 ]
 
-export function FilterBar({ rows, filter, onFilter, menu }: { rows: CprdRow[]; filter: CprdFilter; onFilter: (f: CprdFilter) => void; menu: ReactNode }) {
+export function FilterBar({
+  rows,
+  filter,
+  onFilter,
+  menu,
+  history,
+}: {
+  rows: CprdRow[]
+  filter: CprdFilter
+  onFilter: (f: CprdFilter) => void
+  menu: ReactNode
+  /** Anciens indices : affichés grisés sous leur document, ou masqués */
+  history?: { on: boolean; count: number; onToggle: () => void } | null
+}) {
   const { kinds, untyped } = kindCounts(rows)
   const toggleKind = (key: string) => onFilter({ ...filter, kinds: filter.kinds.includes(key) ? filter.kinds.filter((k) => k !== key) : [...filter.kinds, key] })
   const dateValue = filter.date ? `${filter.date.field}:${filter.date.period}` : ''
@@ -135,6 +148,20 @@ export function FilterBar({ rows, filter, onFilter, menu }: { rows: CprdRow[]; f
         )}
       </div>
 
+      {history && (
+        <button
+          type="button"
+          aria-pressed={history.on}
+          aria-label={`Anciens indices (${history.count})`}
+          className={cx('cprd-chip shrink-0 px-2', history.on && 'is-on')}
+          title={history.on ? 'Masquer les anciens indices' : `Afficher les ${history.count} ancien${history.count > 1 ? 's' : ''} indice${history.count > 1 ? 's' : ''}, grisés sous leur document`}
+          onClick={history.onToggle}
+        >
+          <History size={13} aria-hidden />
+          <span className="max-sm:hidden">Anciens indices</span>
+          <span className="cprd-chip-n">{history.count}</span>
+        </button>
+      )}
       {menu}
     </div>
   )

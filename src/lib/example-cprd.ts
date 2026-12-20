@@ -20,6 +20,8 @@ export interface ExampleCprdRow {
   /** Dernière modification : jour (partie entière) et heure (partie décimale) */
   mod: number
   mod_by: string
+  /** Indice précédent (id de sa ligne) */
+  prev?: string | null
 }
 
 export interface ExampleCprdNote {
@@ -64,6 +66,8 @@ export interface Spec {
   supply?: number
   note?: string
   link?: boolean | string
+  /** Indices précédents, du plus récent au plus ancien : chacun a sa ligne, grisée sous le document */
+  versions?: { indice: string; planned: number; sent: number; visas?: string; note?: string }[]
 }
 
 function parseVisas(s = ''): ExampleCprdRow['visas'] {
@@ -78,7 +82,7 @@ function parseVisas(s = ''): ExampleCprdRow['visas'] {
 
 /** Lignes d'un CPRD : la date de modification suit le dernier événement (diffusion par l'entreprise, visa reporté par l'EG) */
 export function cprdRows(prefix: string, trigram: string, company: string, created: number, specs: Spec[], gedBase = GED): ExampleCprdRow[] {
-  return specs.map((s, i) => {
+  const one = (s: Spec, id: string, i: number, sub = 0): ExampleCprdRow => {
     const visas = parseVisas(s.visas)
     const visaDays = Object.values(visas)
       .map((v) => v.d)
@@ -93,10 +97,10 @@ export function cprdRows(prefix: string, trigram: string, company: string, creat
       by = EG
     }
     // Heures de bureau, variées d'une ligne à l'autre
-    const hour = 8 + ((i * 37 + prefix.length * 11) % 10) + ((i * 13) % 4) / 4
-    for (const d of visaDays) if (sent != null && d < sent && s.indice == null) throw new Error(`${s.ref} : visa avant la diffusion`)
+    const hour = 8 + ((i * 37 + prefix.length * 11 + sub * 5) % 10) + ((i * 13) % 4) / 4
+    for (const d of visaDays) if (sent != null && d < sent) throw new Error(`${s.ref} ${s.indice ?? ''} : visa avant la diffusion`)
     return {
-      id: `${prefix}-${String(i + 1).padStart(2, '0')}`,
+      id,
       ref: s.ref,
       title: s.title,
       kind: s.kind,
@@ -112,7 +116,17 @@ export function cprdRows(prefix: string, trigram: string, company: string, creat
       mod: Math.round((day + hour / 24) * 10_000) / 10_000,
       mod_by: by,
     }
+  }
+  const out: ExampleCprdRow[] = []
+  specs.forEach((s, i) => {
+    const id = `${prefix}-${String(i + 1).padStart(2, '0')}`
+    const olds = (s.versions ?? []).map((v, k) => one({ ...s, ...v, link: s.link, versions: undefined, need: s.need, supply: s.supply, note: v.note ?? '' }, `${id}-${v.indice.toLowerCase()}`, i, k + 1))
+    // Ligne en cours, puis ses anciens indices juste dessous, du plus récent au plus ancien
+    const rows = [one(s, id, i), ...olds]
+    for (let k = 0; k < rows.length - 1; k++) rows[k].prev = rows[k + 1].id
+    out.push(...rows)
   })
+  return out
 }
 
 // ─── Les six CPRD ──────────────────────────────────────────────────────────────
@@ -123,9 +137,12 @@ const go = (): Spec[] => [
   { ref: 'GO-003', title: 'Méthodologie de levage et plan de rotation de grue', kind: 'Méthodologie', planned: -45, sent: -44, visas: 'ARC:SO BC:VAO@-36 ACO:SO THE:SO MOEX:VSO@-38 EG:VSO@-35' },
   { ref: 'GO-010', title: 'Note de calcul des fondations (semelles et longrines)', kind: 'Note de calcul', planned: -50, sent: -49, visas: 'ARC:SO BC:VAO@-38 ACO:SO THE:SO MOEX:VSO@-40 EG:VSO@-36', link: true },
   {
-    ref: 'GO-011', title: 'Plan de fondations et longrines', kind: 'Plan', planned: -48, sent: -30, indice: 'B',
-    visas: 'ARC:VSO@-25 BC:VSO@-22 ACO:SO THE:SO MOEX:VSO@-24 EG:VSO@-21',
-    note: 'Indice B : ferraillage des longrines repris après le refus du BC', link: true,
+    ref: 'GO-011', title: 'Plan de fondations et longrines', kind: 'Plan', planned: -24, sent: -24, indice: 'C',
+    visas: 'ARC:VSO@-20 BC:VSO@-17 ACO:SO THE:SO MOEX:VSO@-19 EG:VSO@-16', link: true,
+    versions: [
+      { indice: 'B', planned: -36, sent: -36, visas: 'ARC:VSO@-33 BC:VAO@-30 ACO:SO THE:SO MOEX:VSO@-32', note: 'Ferraillage des longrines repris après le refus du BC' },
+      { indice: 'A', planned: -48, sent: -47, visas: 'ARC:VSO@-44 BC:REF@-40 ACO:SO THE:SO MOEX:VAO@-43' },
+    ],
   },
   { ref: 'GO-012', title: 'Fiche technique béton C25/30 XC1 (fondations)', kind: 'Fiche technique', planned: -40, sent: -40, visas: 'ARC:SO BC:VSO@-33 ACO:SO THE:SO MOEX:VSO@-35 EG:VSO@-32' },
   { ref: 'GO-013', title: 'PV d’essais d’écrasement béton (fondations)', kind: 'PV d’essai', planned: -14, sent: -12, visas: 'ARC:SO BC:VSO@-6 ACO:SO THE:SO MOEX:VSO@-7 EG:VSO@-5' },
@@ -154,8 +171,9 @@ const vrd = (): Spec[] => [
   { ref: 'VRD-003', title: 'Note de calcul du bassin de rétention', kind: 'Note de calcul', planned: -55, sent: -55, visas: 'ARC:SO BC:VSO@-44 ACO:SO THE:SO MOEX:VSO@-46 EG:VSO@-43' },
   { ref: 'VRD-004', title: 'Fiche technique des structures alvéolaires (bassin)', kind: 'Fiche technique', planned: -50, sent: -47, visas: 'ARC:SO BC:VSO@-40 ACO:SO THE:SO MOEX:VSO@-41 EG:VSO@-39' },
   {
-    ref: 'VRD-005', title: 'Plan des réseaux secs (Enedis, télécom, éclairage)', kind: 'Plan', planned: -40, sent: -20, indice: 'B',
-    visas: 'ARC:VSO@-15 BC:SO ACO:SO THE:SO MOEX:VSO@-12', note: 'Indice B : tracé Enedis repris selon la convention de raccordement', link: true,
+    ref: 'VRD-005', title: 'Plan des réseaux secs (Enedis, télécom, éclairage)', kind: 'Plan', planned: -20, sent: -20, indice: 'B',
+    visas: 'ARC:VSO@-15 BC:SO ACO:SO THE:SO MOEX:VSO@-12', link: true,
+    versions: [{ indice: 'A', planned: -40, sent: -38, visas: 'ARC:VSO@-33 BC:SO ACO:SO THE:SO MOEX:REF@-30' }],
   },
   { ref: 'VRD-006', title: 'PV d’essais de compactage (plaque)', kind: 'PV d’essai', planned: -10, sent: -9, visas: 'ARC:SO BC:VSO@-5 ACO:SO THE:SO MOEX:VSO@-6 EG:VSO@-4' },
   { ref: 'VRD-007', title: 'Plan de voirie et du parking (structure de chaussée)', kind: 'Plan', planned: -15, note: 'Attente des cotes de seuil de l’architecte' },
@@ -240,13 +258,14 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
   const C = companies
   return [
     sheet('go', 'go', C.oise, 'BDO', 'validated', -66, go(), [
-      { row: 'go-05', party: 'BC', body: 'Refus BC sur l’indice A : ferraillage des longrines insuffisant entre les axes 3 et 5.', at: -40 },
-      { row: 'go-05', party: null, body: 'Indice B reçu et visé par le BC : on peut lancer le coulage des longrines.', at: -21 },
+      { row: 'go-05-a', party: 'BC', body: 'Refus : ferraillage des longrines insuffisant entre les axes 3 et 5.', at: -40 },
+      { row: 'go-05-b', party: 'BC', body: 'Visa avec observations : reprendre les attentes des longrines L4 et L5.', at: -30 },
+      { row: 'go-05', party: null, body: 'Indice C visé par tous : on peut lancer le coulage des longrines.', at: -16 },
       { row: 'go-09', party: 'BC', body: 'Refus BC : recouvrements insuffisants en pied de voile (axe C). Reprendre et rediffuser à l’indice B.', at: -18 },
       { row: 'go-12', party: null, body: 'Relancé par téléphone : diffusion promise pour la fin de semaine.', at: -1 },
     ]),
     sheet('vrd', 'vrd', C.vexin, 'VTP', 'validated', -74, vrd(), [
-      { row: 'vrd-05', party: 'MOEX', body: 'Refus de l’indice A : tracé Enedis à reprendre selon la convention de raccordement.', at: -30 },
+      { row: 'vrd-05-a', party: 'MOEX', body: 'Refus : tracé Enedis à reprendre selon la convention de raccordement.', at: -30 },
       { row: 'vrd-07', party: null, body: 'Retard : attente des cotes de seuil de l’architecte. Relance envoyée.', at: -13 },
     ]),
     sheet('mex', 'mex', C.alu, 'ACM', 'validated', -32, mex(), [

@@ -11,6 +11,13 @@ import {
   kpis,
   mergeVisible,
   newRow,
+  chainOf,
+  cmpIndice,
+  currentOf,
+  insertIndice,
+  nextIndice,
+  newIndiceRow,
+  versionIndex,
   partyKey,
   stampRows,
   todayIso,
@@ -25,6 +32,7 @@ import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, S
 import { ask, notice } from '../../components/confirm'
 import { CprdGrid, useColumnWidths, type GridCtx } from './CprdGrid'
 import { FilterBar, FilterResult, NO_FILTER, ViewMenu, isFiltered, kindCounts, matchRow, type CprdFilter } from './Filters'
+import { IndiceDialog, type IndiceOp, type IndiceRequest } from './IndiceDialog'
 import { RowPanel } from './RowPanel'
 import { KpiStrip, StatusChip } from './parts'
 import { copyText } from './CprdProject'
@@ -62,12 +70,34 @@ export default function CprdSheetPage() {
   const [height, setHeight] = useState(480)
   const [filter, setFilterState] = useState<CprdFilter>(NO_FILTER)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toastState, setToastState] = useState<{ text: string; action?: { label: string; run: () => void }; ms: number } | null>(null)
+  const setToast = useCallback((text: string | null, action?: { label: string; run: () => void }, ms = 2600) => setToastState(text ? { text, action, ms } : null), [])
+  const toast = toastState?.text ?? null
   useEffect(() => {
-    if (!toast) return
-    const t = window.setTimeout(() => setToast(null), 2600)
+    if (!toastState) return
+    const t = window.setTimeout(() => setToastState(null), toastState.ms)
     return () => window.clearTimeout(t)
-  }, [toast])
+  }, [toastState])
+  // Indices : anciens indices masqués par défaut (choix gardé sur l'appareil), dépliables document par document
+  const [showOld, setShowOld] = useState(() => {
+    try {
+      return localStorage.getItem('batimatch:cprd-old') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleOld = () =>
+    setShowOld((v) => {
+      try {
+        localStorage.setItem('batimatch:cprd-old', v ? '0' : '1')
+      } catch {
+        /* ignoré */
+      }
+      return !v
+    })
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  // Indices remplacés pendant cette visite : ils restent visibles sous le nouveau jusqu'au rechargement
+  const [indiceReq, setIndiceReq] = useState<IndiceRequest | null>(null)
   const { widths, resize, reset: resetWidths } = useColumnWidths()
   const gridBox = useRef<HTMLDivElement>(null)
   // Lignes ajoutées ou modifiées sous un filtre : elles restent affichées jusqu'au prochain changement de filtre
@@ -191,12 +221,40 @@ export default function CprdSheetPage() {
     return () => window.removeEventListener('resize', fit)
   }, [sheet?.id, sheet?.status, helpOpen, filter])
 
+  // Un PDF lâché à côté de la grille : reconnu par son nom (le navigateur ne l'ouvre pas à la place de l'appli)
+  useEffect(() => {
+    const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files')
+    const over = (e: DragEvent) => files(e) && e.preventDefault()
+    const dropped = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      if (document.querySelector('dialog[open]')) return
+      const fs = [...(e.dataTransfer?.files ?? [])]
+      if (fs.length) setIndiceReq({ rowId: null, files: fs })
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', dropped)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', dropped)
+    }
+  }, [])
+
   const notesByRow = useMemo(() => {
     const m: Record<string, number> = {}
     for (const n of notes) m[n.row_id] = (m[n.row_id] ?? 0) + 1
     return m
   }, [notes])
   const onOpen = useCallback((id: string) => setOpenRow(id), [])
+  const versions = useMemo(() => versionIndex(rows), [rows])
+  // Anciens indices → indice qui les remplace ; indice en cours → nombre d'indices précédents (clé stable)
+  const replacedKey = [...versions.next].map(([a, b]) => `${a}>${versions.byId.get(b)?.indice ?? ''}`).join('|')
+  const replaced = useMemo(() => new Map([...versions.next].map(([a, b]) => [a, versions.byId.get(b)?.indice ?? ''])), [replacedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const olderKey = rows.filter((r) => r.prev && versions.byId.has(r.prev) && !versions.next.has(r.id)).map((r) => `${r.id}:${chainOf(versions, r.id).length - 1}`).join('|')
+  const older = useMemo(() => new Map(olderKey ? olderKey.split('|').map((x) => [x.split(':')[0], Number(x.split(':')[1])] as [string, number]) : []), [olderKey])
+  const onRediffuse = useCallback((id: string) => setIndiceReq({ rowId: id, files: [], rediffuse: true }), [])
+  const onToggleHistory = useCallback((id: string) => setExpanded((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n }), [])
+  const onDropFiles = useCallback((files: File[], rowId: string | null) => files.length && setIndiceReq({ rowId, files }), [])
   // Types employés (et type donné aux nouvelles lignes sous un filtre de type) : stables tant que la liste ne change pas
   const kindList = kindCounts(rows).kinds
   const kindsKey = kindList.map((x) => x.label).join('\n')
@@ -216,26 +274,121 @@ export default function CprdSheetPage() {
             showPlanning: cols.planning,
             kinds,
             defaultKind,
+            replaced,
+            older,
+            expanded,
+            showOld,
             onOpen,
+            onRediffuse,
+            onToggleHistory,
+            onDropFiles,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)
-  const visible = useMemo(
-    () => (sheet && filtered ? rows.filter((r) => keep.current.has(r.id) || matchRow(r, filter, sheet.parties, sheet.visa_weeks, today)) : rows),
-    [rows, filter, filtered, sheet, today],
-  )
+  const visible = useMemo(() => {
+    if (!sheet) return rows
+    const shown = (r: CprdRow) => (filtered ? keep.current.has(r.id) || matchRow(r, filter, sheet.parties, sheet.visa_weeks, today) : true)
+    return rows.filter((r) => {
+      if (!versions.next.has(r.id)) return shown(r)
+      // Ancien indice : affiché sous son document si on le demande, et si le document lui-même est affiché
+      const cur = currentOf(versions, r.id)
+      return (showOld || (cur && expanded.has(cur.id))) && (!cur || shown(cur))
+    })
+  }, [rows, filter, filtered, sheet, today, versions, showOld, expanded])
   const onGridChange = useCallback(
     (after: CprdRow[]) => {
-      if (!filtered) return change(after)
-      const before = new Map(visible.map((r) => [r.id, r]))
-      for (const r of after) if (before.get(r.id) !== r) keep.current.add(r.id)
-      change(mergeVisible(live.current.rows, visible, after))
+      const partial = visible.length !== live.current.rows.length
+      if (filtered) {
+        const before = new Map(visible.map((r) => [r.id, r]))
+        for (const r of after) if (before.get(r.id) !== r) keep.current.add(r.id)
+      }
+      let next = partial ? mergeVisible(live.current.rows, visible, after) : after
+      // Un ancien indice ne se supprime pas tant que l'indice qui le remplace existe : on le remet à sa place
+      const v = versionIndex(live.current.rows)
+      const ids = new Set(next.map((r) => r.id))
+      const lost = live.current.rows.filter((r) => !ids.has(r.id) && v.next.has(r.id) && ids.has(v.next.get(r.id)!))
+      if (lost.length) {
+        for (const r of lost) {
+          const i = next.findIndex((x) => x.id === v.next.get(r.id))
+          next = [...next.slice(0, i + 1), r, ...next.slice(i + 1)]
+        }
+        setToast('Un ancien indice ne se supprime pas : supprimez d’abord l’indice en cours.')
+      }
+      // Indice monté ou « Diffusé le » avancé à la main sur un document qui a déjà des retours ou un PDF :
+      // c'est un nouvel indice. On remet la ligne comme avant et on ouvre « Nouvel indice », pour garder l'historique.
+      const byId = new Map(live.current.rows.map((r) => [r.id, r]))
+      let pending: IndiceRequest | null = null
+      next = next.map((r) => {
+        const old = byId.get(r.id)
+        if (pending || !old || r === old || !old.sent || v.next.has(r.id)) return r
+        const history = !!old.file || Object.values(old.visas).some((x) => x.s && x.s !== 'SO')
+        const bumped = r.indice !== old.indice && (cmpIndice(r.indice.trim().toUpperCase(), old.indice) ?? 0) > 0
+        const resent = !!r.sent && r.sent > old.sent
+        if (!history || (!bumped && !resent)) return r
+        pending = { rowId: r.id, files: [], rediffuse: true, indice: bumped ? r.indice.trim().toUpperCase() : nextIndice(old.indice) }
+        const back = { ...r, indice: old.indice, sent: old.sent }
+        return JSON.stringify(back) === JSON.stringify(old) ? old : back
+      })
+      change(next)
+      if (pending) setIndiceReq(pending)
     },
-    [filtered, visible, change],
+    [filtered, visible, change, setToast],
   )
+  // Une fenêtre qui s'ouvre fait partir le message du bas
+  useEffect(() => {
+    if (indiceReq || openRow) setToastState(null)
+  }, [indiceReq, openRow])
+
+  // Nouvel indice, PDF joint ou nouveau document : appliqué d'un coup, avec « Annuler » pendant 10 s
+  const applyIndice = async (ops: IndiceOp[]) => {
+    setIndiceReq(null)
+    let next = live.current.rows
+    const created: { row: CprdRow; from: CprdRow; comment: string }[] = []
+    const madeDocs: CprdRow[] = []
+    for (const op of ops) {
+      if (op.type === 'new') {
+        const from = next.find((r) => r.id === op.from)
+        if (!from) continue
+        const row = newIndiceRow(from, { indice: op.indice, sent: op.sent, planned: op.planned, file: op.file })
+        next = insertIndice(next, from, row)
+        created.push({ row, from, comment: op.comment })
+      } else if (op.type === 'file') {
+        next = next.map((r) => (r.id === op.id ? { ...r, file: op.file, sent: op.markSent && !r.sent ? today : r.sent } : r))
+      } else {
+        const row: CprdRow = { ...newRow(sheet?.trigram ?? ''), ref: op.ref, title: op.title, indice: op.indice, sent: op.sent, planned: op.sent ?? today, file: op.file }
+        const lastDoc = next.reduce((n, r, i) => (isBlank(r) ? n : i + 1), 0)
+        next = [...next.slice(0, lastDoc), row, ...next.slice(lastDoc)]
+        madeDocs.push(row)
+      }
+    }
+    change(next)
+    // L'ancien indice reste visible sous le nouveau ; le badge de l'indice le replie
+    if (created.length) setExpanded((cur) => new Set([...cur, ...created.map((c) => c.row.id)]))
+    const notesMade: string[] = []
+    for (const c of created) {
+      if (!c.comment || !sheet) continue
+      try {
+        const n = await api.addCprdNote({ sheetId: sheet.id, rowId: c.row.id, party: null, body: c.comment, images: [] })
+        notesMade.push(n.id)
+        setNotes((xs) => [...xs, n])
+      } catch (e) {
+        notice(errorMessage(e))
+      }
+    }
+    const made = [...created.map((c) => c.row.id), ...madeDocs.map((r) => r.id)]
+    const undo = () => {
+      change(live.current.rows.filter((r) => !made.includes(r.id)))
+      for (const id of notesMade) api.deleteCprdNote(id).catch(() => {})
+      setNotes((xs) => xs.filter((n) => !notesMade.includes(n.id)))
+      setToast(null)
+    }
+    if (created.length === 1 && ops.length === 1) setToast(`Indice ${created[0].row.indice} créé : l’indice ${created[0].from.indice || 'précédent'} reste dessous, grisé.`, { label: 'Annuler', run: undo }, 10_000)
+    else if (made.length) setToast(`${made.length} ligne${made.length > 1 ? 's' : ''} ajoutée${made.length > 1 ? 's' : ''}.`, { label: 'Annuler', run: undo }, 10_000)
+    else setToast('PDF joint.')
+  }
 
   if (error) return <ErrorBox message={error} onRetry={load} />
   if (sheet === null)
@@ -378,7 +531,7 @@ export default function CprdSheetPage() {
                   onClick={async () => {
                     close()
                     const { exportCprd } = await import('../../lib/cprdExport')
-                    exportCprd({ ...s, rows }).catch((e) => notice(errorMessage(e)))
+                    exportCprd({ ...s, rows: showOld ? rows : rows.filter((r) => !versions.next.has(r.id)) }).catch((e) => notice(errorMessage(e)))
                   }}
                 >
                   Exporter en Excel
@@ -419,7 +572,7 @@ export default function CprdSheetPage() {
             icon={<Download size={15} />}
             onClick={async () => {
               const { exportCprd } = await import('../../lib/cprdExport')
-              exportCprd({ ...s, rows }).catch((e) => notice(errorMessage(e)))
+              exportCprd({ ...s, rows: showOld ? rows : rows.filter((r) => !versions.next.has(r.id)) }).catch((e) => notice(errorMessage(e)))
             }}
           >
             Excel
@@ -439,12 +592,13 @@ export default function CprdSheetPage() {
       <KpiStrip k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter(NO_FILTER)} />
 
       <FilterBar
-        rows={rows}
+        rows={rows.filter((r) => !versions.next.has(r.id))}
         filter={filter}
         onFilter={setFilter}
+        history={versions.next.size > 0 ? { on: showOld, count: versions.next.size, onToggle: toggleOld } : null}
         menu={<ViewMenu cols={cols} onToggle={toggleCol} customWidths={Object.keys(widths).length > 0} onResetWidths={resetWidths} />}
       />
-      {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
+      {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r) && !versions.next.has(r.id)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
 
       <div ref={gridBox}>
         <CprdGrid rows={visible} onChange={onGridChange} ctx={ctx} height={height} widths={widths} onResize={resize} />
@@ -452,11 +606,16 @@ export default function CprdSheetPage() {
 
       {open && (
         <RowPanel
-          row={open}
+          key={open.id}
+          rowId={open.id}
+          rows={rows}
+          versions={versions}
           sheet={s}
           today={today}
           meId={userId ?? undefined}
-          notes={notes.filter((n) => n.row_id === open.id)}
+          notes={notes}
+          onNewIndice={onRediffuse}
+          onFiles={(files, id) => setIndiceReq({ rowId: id, files })}
           onChange={(r) => {
             if (filtered) keep.current.add(r.id)
             change(live.current.rows.map((x) => (x.id === r.id ? r : x)))
@@ -474,9 +633,16 @@ export default function CprdSheetPage() {
         />
       )}
       {settings && owner && <SettingsDialog sheet={s} onClose={() => setSettings(false)} onSaved={load} />}
+      {indiceReq && <IndiceDialog request={indiceReq} rows={rows} versions={versions} sheet={s} today={today} onCancel={() => setIndiceReq(null)} onDone={applyIndice} />}
       {toast && (
-        <div role="status" className="anim-rise fixed inset-x-3 bottom-4 z-50 mx-auto flex max-w-sm items-center gap-2 rounded-lg bg-night px-3.5 py-2.5 text-[0.875rem] text-white shadow-[var(--shadow-3)]">
-          <Check size={16} className="shrink-0 text-good" /> {toast}
+        <div role="status" className="anim-rise fixed inset-x-3 bottom-4 z-[95] mx-auto flex max-w-md items-center gap-2 rounded-lg bg-night px-3.5 py-2.5 text-[0.875rem] text-white shadow-[var(--shadow-3)]">
+          <Check size={16} className="shrink-0 text-good" />
+          <span className="min-w-0 flex-1">{toast}</span>
+          {toastState?.action && (
+            <button type="button" className="shrink-0 rounded px-2 py-0.5 font-semibold text-[#8ab4ff] hover:bg-white/10" onClick={toastState.action.run}>
+              {toastState.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

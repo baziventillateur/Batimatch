@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { DEFAULT_PARTIES, normalizeRows, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
+import { DEFAULT_PARTIES, normalizeRows, type CprdFile, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -999,6 +999,18 @@ export function createMockBackend(): Backend {
     },
     async cprdFileUrl(path) {
       return delay(path)
+    },
+    async uploadCprdFile(_sheetId, file): Promise<CprdFile> {
+      // En démonstration, le PDF reste dans le navigateur : gardé s'il est petit, sinon le temps de la visite
+      const path =
+        file.size <= 1_500_000
+          ? await new Promise<string>((res) => {
+              const r = new FileReader()
+              r.onload = () => res(String(r.result))
+              r.readAsDataURL(file)
+            })
+          : URL.createObjectURL(file)
+      return delay({ path, name: file.name.slice(0, 200), size: file.size })
     },
     async upsertReview(row) {
       if (!isOwner(lotProject(row.lot_id))) deny()

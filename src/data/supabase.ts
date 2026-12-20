@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
-import { normalizeRows, type CprdNote, type CprdParty, type CprdSheet } from '../lib/cprd'
+import { normalizeRows, type CprdFile, type CprdNote, type CprdParty, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -537,6 +537,12 @@ export function createSupabaseBackend(): Backend {
       const { data, error } = await sb.storage.from('cprd-files').createSignedUrl(path, 3600)
       if (error) throw error
       return data.signedUrl
+    },
+    async uploadCprdFile(sheetId, file): Promise<CprdFile> {
+      const path = `${sheetId}/docs/${crypto.randomUUID()}.pdf`
+      const { error } = await sb.storage.from('cprd-files').upload(path, file, { contentType: 'application/pdf' })
+      if (error) throw error
+      return { path, name: file.name.slice(0, 200), size: file.size }
     },
     async inboxAddress() {
       return (await inbox({ action: 'address' })) as InboxAddress

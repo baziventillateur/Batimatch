@@ -36,6 +36,16 @@ export interface CprdRow {
   /** Dernière modification de la ligne (date et heure ISO) et qui l'a faite */
   mod?: string | null
   mod_by?: string
+  /** Indice précédent du même document (id de sa ligne) : chaque indice a sa propre ligne */
+  prev?: string | null
+  /** PDF de cet indice : copie de consultation, la GED fait foi */
+  file?: CprdFile | null
+}
+
+export interface CprdFile {
+  path: string
+  name: string
+  size: number
 }
 
 export interface CprdParty {
@@ -195,8 +205,19 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         visas,
         mod: isStamp(r.mod) ? r.mod : null,
         mod_by: str(r.mod_by, 80),
+        prev: str(r.prev, 64) || null,
+        file: asFile(r.file),
       }
     })
+}
+
+function asFile(v: unknown): CprdFile | null {
+  if (!v || typeof v !== 'object') return null
+  const f = v as Record<string, unknown>
+  // En démo, le PDF est gardé dans le navigateur (data: ou blob:) : on ne le tronque pas
+  const raw = typeof f.path === 'string' ? f.path : ''
+  const path = str(f.path, /^(data:application\/pdf;base64,|blob:)/.test(raw) ? 2_200_000 : 600)
+  return path ? { path, name: str(f.name, 200) || 'document.pdf', size: typeof f.size === 'number' && f.size >= 0 ? f.size : 0 } : null
 }
 
 /** « Lot 05 – Menuiseries » : on n'ajoute « Lot » que si le code ne le porte pas déjà */
@@ -385,7 +406,9 @@ export interface CprdKpis {
 }
 
 export function kpis(rows: CprdRow[], parties: CprdParty[], visaWeeks: number, today = todayIso()): CprdKpis {
-  const docs = rows.filter((r) => !isBlank(r))
+  // Un indice remplacé par un plus récent ne compte plus : seul l'indice en cours fait le document
+  const replaced = versionIndex(rows).next
+  const docs = rows.filter((r) => !isBlank(r) && !replaced.has(r.id))
   const k: CprdKpis = { total: docs.length, sent: 0, ok: 0, review: 0, refused: 0, late: 0, beyond: 0, progress: 0, next: null }
   for (const r of docs) {
     const { state } = docState(r, parties, today)
@@ -399,6 +422,104 @@ export function kpis(rows: CprdRow[], parties: CprdParty[], visaWeeks: number, t
   }
   k.progress = k.total ? k.ok / k.total : 0
   return k
+}
+
+// ─── Indices : une ligne par indice, reliées par « prev » ───────────────────────
+export interface Versions {
+  byId: Map<string, CprdRow>
+  /** id d'une ligne → id de l'indice qui la remplace */
+  next: Map<string, string>
+}
+
+export function versionIndex(rows: CprdRow[]): Versions {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const next = new Map<string, string>()
+  for (const r of rows) if (r.prev && byId.has(r.prev) && r.prev !== r.id && !next.has(r.prev)) next.set(r.prev, r.id)
+  return { byId, next }
+}
+
+/** Indices d'un document, du plus ancien au plus récent */
+export function chainOf(v: Versions, id: string): CprdRow[] {
+  let first = v.byId.get(id)
+  if (!first) return []
+  for (let i = 0; i < 200 && first.prev && v.byId.has(first.prev) && v.next.get(first.prev) === first.id; i++) first = v.byId.get(first.prev)!
+  const out = [first]
+  for (let i = 0; i < 200; i++) {
+    const n = v.next.get(out[out.length - 1].id)
+    if (!n || out.some((r) => r.id === n)) break
+    out.push(v.byId.get(n)!)
+  }
+  return out
+}
+
+/** Indice en cours du document d'une ligne */
+export const currentOf = (v: Versions, id: string): CprdRow | undefined => chainOf(v, id).at(-1)
+
+/** A < B < … < Z < AA ; 1 < 2 ; null si on ne peut pas comparer */
+export function cmpIndice(a: string, b: string): number | null {
+  const x = a.trim().toUpperCase()
+  const y = b.trim().toUpperCase()
+  if (/^\d+$/.test(x) && /^\d+$/.test(y)) return Number(x) - Number(y)
+  if (/^[A-Z]{1,2}$/.test(x) && /^[A-Z]{1,2}$/.test(y)) return x.length - y.length || (x < y ? -1 : x > y ? 1 : 0)
+  return null
+}
+
+/**
+ * Nouvel indice d'un document : même N°, désignation, type, émetteur, lien, besoin et appro ;
+ * visas à zéro sauf les « sans objet » ; « Prévu le » = la diffusion (aujourd'hui) ou la date choisie.
+ */
+export function newIndiceRow(old: CprdRow, opts: { indice: string; sent: string | null; planned: string; file?: CprdFile | null }): CprdRow {
+  const visas: Record<string, Visa> = {}
+  for (const [k, v] of Object.entries(old.visas)) if (v.s === 'SO') visas[k] = { s: 'SO', d: null }
+  return {
+    id: uid(),
+    ref: old.ref,
+    title: old.title,
+    kind: old.kind,
+    trigram: old.trigram,
+    indice: opts.indice.trim().slice(0, 8) || nextIndice(old.indice),
+    planned: opts.planned,
+    sent: opts.sent,
+    need: old.need,
+    supply: old.supply,
+    note: '',
+    link: old.link,
+    visas,
+    prev: old.id,
+    file: opts.file ?? null,
+  }
+}
+
+/** Ligne du document rangée à la place de l'ancien indice, l'ancien juste dessous */
+export function insertIndice(rows: CprdRow[], old: CprdRow, row: CprdRow): CprdRow[] {
+  const i = rows.findIndex((r) => r.id === old.id)
+  return i < 0 ? [...rows, row] : [...rows.slice(0, i), row, ...rows.slice(i)]
+}
+
+// ─── Reconnaître un PDF par son nom : « GO-021_C.pdf », « GO021 ind C », « Plan RDC - B.pdf » ─────────
+const spaced = (s: string) => ` ${s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()} `
+const compact = (s: string) => spaced(s).replace(/ /g, '')
+
+export function recognizeFile(name: string, rows: CprdRow[]): { row: CprdRow | null; indice: string | null } {
+  const base = name.replace(/\.[a-z0-9]{2,5}$/i, '')
+  const m = /(?:^|[\s_\-.(])(?:(?:ind(?:ice)?|rev)\.?[\s_\-]*)?([A-Za-z]{1,2}|\d{1,2})\)?$/.exec(base.trim())
+  // Un indice seul en fin de nom (« _B », « ind C », « ind AA ») ; « RDC », « 021 », « Coupe AA » ou « SS » n'en sont pas
+  let indice = m && (/ind|rev/i.test(m[0]) || (/[\s_\-.(]/.test(m[0][0]) && (m[1].length === 1 || /^\d+$/.test(m[1])))) ? m[1].toUpperCase() : null
+  const sp = spaced(base)
+  const cp = compact(base)
+  let best: CprdRow | null = null
+  for (const r of rows) {
+    if (!r.ref.trim()) continue
+    const rs = spaced(r.ref)
+    const rc = compact(r.ref)
+    if (rc.length < 2) continue
+    // « GO021C » commence par « GO021 », mais « GO0210 » n'est pas « GO021 »
+    const glued = cp.startsWith(rc) && !(/\d$/.test(rc) && /^\d/.test(cp.slice(rc.length)))
+    if ((sp.includes(rs) || glued) && (!best || rc.length > compact(best.ref).length)) best = r
+  }
+  // « GO-02.pdf » : les chiffres de fin appartiennent au N°, ce n'est pas un indice
+  if (best && indice && /^\d+$/.test(indice) && cp.endsWith(compact(best.ref))) indice = null
+  return { row: best, indice }
 }
 
 /** Clé courte d'un nouvel intervenant, à partir de son nom */

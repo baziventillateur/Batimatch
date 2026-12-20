@@ -2401,6 +2401,8 @@ grant execute on function public.cprd_set_status(uuid, text) to authenticated;
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('cprd-files', 'cprd-files', false, 10485760, array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'])
 on conflict (id) do nothing;
+-- PDF des indices (copie de consultation) : jusqu'à 50 Mo
+update storage.buckets set file_size_limit = 52428800 where id = 'cprd-files' and coalesce(file_size_limit, 0) < 52428800;
 drop policy if exists cprd_files_read on storage.objects;
 create policy cprd_files_read on storage.objects for select to authenticated
   using (bucket_id = 'cprd-files' and public.cprd_can(public.try_uuid((storage.foldername(name))[1])));

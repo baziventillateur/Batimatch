@@ -1593,7 +1593,7 @@ body {
   font-size: 0.8125rem;
 }
 .cprd-grid .dsg-context-menu-item:hover { background: var(--color-paper); }
-.cprd-grid .dsg-add-row { color: var(--color-ink-2); font-size: 0.8125rem; }
+.cprd-grid .dsg-add-row { background: var(--color-paper); border-color: var(--color-line-2); color: var(--color-ink-2); font-size: 0.8125rem; }
 .cprd-grid .dsg-add-row-btn { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); padding: 2px 8px; }
 .cprd-grid .dsg-add-row-input { border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-sheet); color: var(--color-ink); }
 
@@ -1670,4 +1670,51 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-chip.is-muted:not(.is-on) { border-style: dashed; color: var(--color-ink-3); }
 .cprd-chip-n { font-size: 0.6875rem; font-weight: 600; color: var(--color-ink-3); }
 .cprd-chip.is-on .cprd-chip-n { color: inherit; opacity: 0.75; }
+/* Anciens indices : la ligne reste lisible mais passe au second plan, N°, désignation et indice barrés */
+.cprd-grid .dsg-row.cprd-row-old .dsg-cell:not(.dsg-cell-gutter):not(.dsg-cell-sticky-right) { background: color-mix(in srgb, var(--color-paper) 70%, var(--color-sheet)); }
+.cprd-grid .dsg-row.cprd-row-old .dsg-cell:not(.dsg-cell-gutter):not(.dsg-cell-sticky-right) > *:not(:has(.cprd-replaced-pill)) { opacity: 0.55; }
+.cprd-grid .dsg-cell.cprd-strike .dsg-input { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--color-ink-3) 80%, transparent); }
+.cprd-grid .cprd-freeze.is-old .cprd-freeze-text { color: var(--color-ink-3); text-decoration: line-through; }
+.cprd-grid .cprd-freeze-ind { display: inline-flex; align-items: center; margin-right: 2px; padding: 0 3px; border-radius: 3px; background: var(--color-plan-soft); font-weight: 700; color: var(--color-plan); }
+.cprd-grid .cprd-freeze-n { margin-left: 2px; font-size: 0.5625rem; line-height: 1; font-weight: 600; opacity: 0.75; }
+.cprd-grid .cprd-freeze.is-old .cprd-freeze-ind { background: var(--color-paper); color: var(--color-ink-3); }
+.cprd-replaced-pill { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px dashed var(--color-line); border-radius: 99px; background: var(--color-paper); font-size: 0.7188rem; font-weight: 600; color: var(--color-ink-2); white-space: nowrap; }
+
+/* Nombre d'indices précédents, à droite de l'indice : un clic les déplie sous la ligne */
+.cprd-titlecell.has-badge .dsg-input { padding-right: 26px; }
+.cprd-ref-ind { display: none; }
+@media (max-width: 639px) {
+  /* Téléphone : la colonne Ind. est loin à droite, l'indice des lignes d'un même document se lit à côté du N° */
+  .cprd-titlecell.has-refind .dsg-input { padding-right: 22px; }
+  .cprd-ref-ind { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 3px; background: var(--color-plan-soft); font-size: 0.6875rem; font-weight: 700; color: var(--color-plan); transform: translateY(-50%); pointer-events: none; }
+  .cprd-row-old .cprd-ref-ind { background: var(--color-paper); color: var(--color-ink-3); }
+}
+.cprd-ind-badge { position: absolute; top: 50%; right: 4px; display: inline-flex; align-items: center; gap: 1px; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--color-plan) 40%, transparent); border-radius: 99px; background: var(--color-sheet); font-size: 0.6875rem; font-weight: 700; color: var(--color-plan); transform: translateY(-50%); cursor: pointer; }
+.cprd-ind-badge:hover, .cprd-ind-badge.is-open { background: var(--color-plan); color: var(--color-sheet); }
+
+/* PDF glissé sur la grille : la ligne visée s'éclaire avec ce qui va se passer */
+.cprd-grid { position: relative; }
+.cprd-drop { position: absolute; inset: 0; z-index: 60; pointer-events: none; border: 2px dashed color-mix(in srgb, var(--color-plan) 55%, transparent); border-radius: 8px; }
+.cprd-drop-row { position: absolute; right: 0; left: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 48px; background: color-mix(in srgb, var(--color-plan) 12%, transparent); box-shadow: inset 0 0 0 2px var(--color-plan); }
+.cprd-drop-row span, .cprd-drop-any span { padding: 3px 9px; border-radius: 99px; background: var(--color-plan); font-size: 0.75rem; font-weight: 600; color: white; white-space: nowrap; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); }
+.cprd-drop-any { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--color-plan) 6%, transparent); }
+
+/* Fiche : onglets des indices, PDF, rappel du visa de l'indice précédent */
+.cprd-tabs { display: flex; gap: 4px; margin: 0 -2px; padding: 2px; overflow-x: auto; scrollbar-width: none; }
+.cprd-tabs::-webkit-scrollbar { display: none; }
+.cprd-tab { position: relative; display: inline-flex; flex-shrink: 0; align-items: baseline; gap: 5px; height: 30px; padding: 0 10px; border: 1px solid; border-radius: 7px; background: var(--color-sheet); font-size: 0.8125rem; line-height: 28px; cursor: pointer; }
+.cprd-tab b { font-size: 0.9375rem; }
+.cprd-tab small { font-size: 0.6875rem; font-weight: 500; opacity: 0.85; }
+.cprd-tab.is-on { box-shadow: 0 0 0 2px var(--color-plan); }
+.cprd-tab-dot { align-self: center; width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
+.cprd-tab.is-add { align-items: center; border-style: dashed; border-color: var(--color-line); color: var(--color-ink-3); }
+.cprd-tab.is-add:hover { border-color: var(--color-plan); color: var(--color-plan); }
+.cprd-filechip { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--color-line); border-radius: 7px; background: var(--color-sheet); font-size: 0.8438rem; font-weight: 500; cursor: pointer; }
+.cprd-filechip small { flex-shrink: 0; font-size: 0.7188rem; color: var(--color-ink-3); }
+.cprd-filechip:not(.is-static):hover { border-color: var(--color-plan); color: var(--color-plan); }
+.cprd-filechip.is-static { cursor: default; }
+.cprd-dropzone { display: flex; width: 100%; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px; border: 1.5px dashed var(--color-line); border-radius: 8px; font-size: 0.8125rem; color: var(--color-ink-2); text-align: left; cursor: pointer; }
+.cprd-dropzone:hover, .cprd-panel-drop .cprd-dropzone, .cprd-panel-drop .cprd-filechip { border-color: var(--color-plan); background: var(--color-plan-soft); color: var(--color-plan); }
+.cprd-prev-visa { width: 100%; padding-left: 4.5rem; font-size: 0.7188rem; color: var(--color-ink-3); text-align: right; cursor: pointer; }
+.cprd-prev-visa:hover { color: var(--color-plan); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .cprd-grid .cprd-freeze, .cprd-grip::after { transition: none; } }

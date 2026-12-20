@@ -1,4 +1,4 @@
-import type { CprdNote, CprdParty, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
+import type { CprdFile, CprdNote, CprdParty, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
@@ -235,6 +235,8 @@ export interface Backend {
   addCprdNote(input: { sheetId: string; rowId: string; party: string | null; body: string; images: File[] }): Promise<CprdNote>
   deleteCprdNote(id: string): Promise<void>
   cprdFileUrl(path: string): Promise<string>
+  /** PDF d'un indice (copie de consultation) : rangé avec les pièces du CPRD */
+  uploadCprdFile(sheetId: string, file: File): Promise<CprdFile>
   // Évaluation interne
   upsertReview(row: ReviewRow): Promise<void>
   addComment(row: Omit<CommentRow, 'id' | 'created_at' | 'author_id'>): Promise<CommentRow>

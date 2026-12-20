@@ -17,7 +17,7 @@ import {
   type ContextMenuItem,
 } from 'react-datasheet-grid'
 import 'react-datasheet-grid/dist/style.css'
-import { ArrowUpRight, Check, ChevronRight, Link2, MessageSquareText, RotateCcw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, History, Link2, MessageSquareText, RotateCcw } from 'lucide-react'
 import { uid } from '../../lib/id'
 import {
   DOC_KINDS,
@@ -58,7 +58,20 @@ export interface GridCtx {
   kinds: string[]
   /** Type donné aux lignes ajoutées (filtre sur un seul type) */
   defaultKind: string
+  /** Lignes d'un ancien indice → indice qui les remplace */
+  replaced: Map<string, string>
+  /** Indice en cours → nombre d'indices précédents */
+  older: Map<string, number>
+  /** Indices en cours dont l'historique est déplié dans la grille */
+  expanded: Set<string>
+  /** Les anciens indices sont tous affichés */
+  showOld: boolean
   onOpen: (rowId: string) => void
+  /** Nouvel indice d'un document (boîte « Nouvel indice ») */
+  onRediffuse: (rowId: string) => void
+  onToggleHistory: (rowId: string) => void
+  /** PDF déposés sur la grille : sur une ligne, ou à côté (null) */
+  onDropFiles: (files: File[], rowId: string | null) => void
 }
 
 // ─── Largeurs des colonnes : réglées à la poignée, gardées sur l'appareil ───────
@@ -323,6 +336,58 @@ const TitleCell = memo((p: CellProps<CprdRow, unknown>) => {
   )
 })
 
+// ─── N° : sur téléphone, les lignes d'un même document portent leur indice (« GO-011 B ») ───
+const refText = textCol(60)
+const RefInput = refText.component as ComponentType<CellProps<string, unknown>>
+type RefData = Pick<GridCtx, 'replaced' | 'older'>
+
+const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
+  const row = useRef(p.rowData)
+  row.current = p.rowData
+  const { setRowData } = p
+  const set = useCallback((v: string) => setRowData({ ...row.current, ref: v }), [setRowData])
+  const chained = p.columnData.replaced.has(p.rowData.id) || (p.columnData.older.get(p.rowData.id) ?? 0) > 0
+  return (
+    <span className={cx('cprd-titlecell', chained && !p.focus && 'has-refind')}>
+      <RefInput {...p} rowData={p.rowData.ref} setRowData={set as never} columnData={refText.columnData} />
+      {chained && !p.focus && p.rowData.indice && <span className="cprd-ref-ind">{p.rowData.indice}</span>}
+    </span>
+  )
+})
+
+// ─── Indice : texte, avec le nombre d'indices précédents (un clic les déplie) ───
+const indiceText = textCol(8, (v) => v.toUpperCase().trim())
+const IndiceInput = indiceText.component as ComponentType<CellProps<string, unknown>>
+type IndiceData = Pick<GridCtx, 'older' | 'expanded' | 'showOld' | 'onToggleHistory'>
+
+const IndiceCell = memo((p: CellProps<CprdRow, IndiceData>) => {
+  const row = useRef(p.rowData)
+  row.current = p.rowData
+  const { setRowData } = p
+  const set = useCallback((v: string) => setRowData({ ...row.current, indice: v }), [setRowData])
+  const n = p.columnData.older.get(p.rowData.id) ?? 0
+  const open = p.columnData.showOld || p.columnData.expanded.has(p.rowData.id)
+  return (
+    <span className={cx('cprd-titlecell', n > 0 && !p.focus && 'has-badge')}>
+      <IndiceInput {...p} rowData={p.rowData.indice} setRowData={set as never} columnData={indiceText.columnData} />
+      {n > 0 && !p.focus && (
+        <button
+          type="button"
+          className={cx('cprd-ind-badge', open && 'is-open')}
+          title={`${n} indice${n > 1 ? 's' : ''} précédent${n > 1 ? 's' : ''} : ${p.columnData.showOld ? 'affichés sous la ligne' : open ? 'les masquer' : 'les afficher sous la ligne'}`}
+          aria-label={`${n} indice${n > 1 ? 's' : ''} précédent${n > 1 ? 's' : ''}`}
+          aria-expanded={open}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => !p.columnData.showOld && p.columnData.onToggleHistory(p.rowData.id)}
+        >
+          <History size={10} strokeWidth={2.5} />
+          {n}
+        </button>
+      )}
+    </span>
+  )
+})
+
 // ─── Lien : saisi comme du texte, affiché en petit lien qui s'ouvre d'un tap ─────
 const linkText = createTextColumn<string>({
   continuousUpdates: false,
@@ -422,10 +487,20 @@ const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: 
 })
 
 // ─── Colonnes calculées ──────────────────────────────────────────────────────
-type StateData = Pick<GridCtx, 'parties' | 'today'>
+type StateData = Pick<GridCtx, 'parties' | 'today' | 'replaced' | 'onRediffuse'>
 
 const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, StateData>) => {
   if (isBlank(rowData)) return <span />
+  const by = columnData.replaced.get(rowData.id)
+  if (by != null) {
+    return (
+      <span className="flex w-full items-center gap-1 px-1.5">
+        <span className="cprd-replaced-pill" title={`Ancien indice : le document est passé à l’indice ${by}`}>
+          Remplacé par {by}
+        </span>
+      </span>
+    )
+  }
   const { state, done, needed } = docState(rowData, columnData.parties, columnData.today)
   const action =
     !rowData.sent ? (
@@ -442,11 +517,11 @@ const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, 
       <button
         type="button"
         className="cprd-mini"
-        title={`Rediffuser à l’indice ${nextIndice(rowData.indice)} : les visas repartent de zéro`}
+        title={`Créer l’indice ${nextIndice(rowData.indice)} sur une nouvelle ligne : l’indice ${rowData.indice || 'actuel'} reste visible, grisé`}
         onMouseDown={(e) => e.stopPropagation()}
-        onClick={() => setRowData({ ...rowData, sent: columnData.today, indice: nextIndice(rowData.indice) })}
+        onClick={() => columnData.onRediffuse(rowData.id)}
       >
-        <RotateCcw size={12} strokeWidth={2.6} /> Rediffuser
+        <RotateCcw size={12} strokeWidth={2.6} /> Indice {nextIndice(rowData.indice)}
       </button>
     ) : null
   return (
@@ -496,15 +571,17 @@ const ModCell = memo(({ rowData }: CellProps<CprdRow, unknown>) => {
 })
 
 // ─── N° et titre figés : la gouttière porte une étiquette qui apparaît quand on défile ───
-const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, { onOpen: (id: string) => void }>) => {
+const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number> }>) => {
   const href = safeHref(rowData.link)
+  const old = columnData.replaced.has(rowData.id)
+  const n = columnData.older.get(rowData.id) ?? 0
   return (
     <>
-      <span>{rowIndex + 1}</span>
+      <span data-row={rowIndex}>{rowIndex + 1}</span>
       {isBlank(rowData) ? (
         <span className="cprd-freeze" aria-hidden />
       ) : (
-        <span className="cprd-freeze">
+        <span className={cx('cprd-freeze', old && 'is-old')}>
           <button
             type="button"
             tabIndex={-1}
@@ -513,8 +590,14 @@ const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, {
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => columnData.onOpen(rowData.id)}
           >
-            <span className="cprd-freeze-text">
+            <span className={cx('cprd-freeze-text', old && 'is-old')}>
               {rowData.ref && <b>{rowData.ref} </b>}
+              {rowData.indice && (
+                <span className="cprd-freeze-ind" title={n > 0 ? `${n} ancien${n > 1 ? 's' : ''} indice${n > 1 ? 's' : ''}` : undefined}>
+                  {rowData.indice}
+                  {n > 0 && <span className="cprd-freeze-n">+{n}</span>}
+                </span>
+              )}{' '}
               {rowData.title || <i>Sans titre</i>}
             </span>
             {!href && <ChevronRight size={12} className="cprd-freeze-chev" aria-hidden />}
@@ -601,11 +684,11 @@ const ContextMenuFr = (p: ContextMenuComponentProps) => <ContextMenu {...p} />
 
 /** Largeurs d'origine (ordinateur / téléphone) */
 const DEFAULT_W: Record<string, [number, number]> = {
-  ref: [96, 56],
+  ref: [96, 66],
   title: [300, 170],
   kind: [128, 112],
   trigram: [78, 70],
-  indice: [48, 44],
+  indice: [58, 50],
   planned: [98, 94],
   sent: [98, 94],
   state: [168, 156],
@@ -663,7 +746,16 @@ export function CprdGrid({
 
   const columns = useMemo(() => {
     const cols: Partial<Column<CprdRow, any, any>>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
-      { ...keyColumn<CprdRow, 'ref'>('ref', textCol(60)), id: 'ref', title: head('ref', 'N°', 'N° ou code du document'), ...size('ref') },
+      {
+        id: 'ref',
+        title: head('ref', 'N°', 'N° ou code du document'),
+        ...size('ref'),
+        component: RefCell as never,
+        columnData: { replaced: ctx.replaced, older: ctx.older } satisfies RefData,
+        copyValue: ({ rowData }) => rowData.ref,
+        pasteValue: ({ rowData, value }) => ({ ...rowData, ref: oneLine(value).slice(0, 60) }),
+        deleteValue: ({ rowData }) => ({ ...rowData, ref: '' }),
+      },
       {
         id: 'title',
         title: head('title', 'Désignation du document'),
@@ -676,7 +768,17 @@ export function CprdGrid({
       },
       { ...keyColumn<CprdRow, 'kind'>('kind', kindCol(kindOptions)), id: 'kind', title: head('kind', 'Type', 'Type du document : Plan, Note de calcul… ou un type à vous'), ...size('kind') },
       { ...keyColumn<CprdRow, 'trigram'>('trigram', textCol(12, (v) => v.toUpperCase().trim())), id: 'trigram', title: head('trigram', 'Émetteur', 'Trigramme : code émetteur de diffusion'), ...size('trigram') },
-      { ...keyColumn<CprdRow, 'indice'>('indice', textCol(8, (v) => v.toUpperCase().trim())), id: 'indice', title: head('indice', 'Ind.', 'Indice du document'), ...size('indice') },
+      {
+        id: 'indice',
+        title: head('indice', 'Ind.', 'Indice du document ; 🕘 n : nombre d’indices précédents, un clic les affiche'),
+        ...size('indice'),
+        component: IndiceCell as never,
+        columnData: { older: ctx.older, expanded: ctx.expanded, showOld: ctx.showOld, onToggleHistory: ctx.onToggleHistory } satisfies IndiceData,
+        copyValue: ({ rowData }) => rowData.indice,
+        pasteValue: ({ rowData, value }) => ({ ...rowData, indice: oneLine(value).toUpperCase().trim().slice(0, 8) }),
+        deleteValue: ({ rowData }) => ({ ...rowData, indice: '' }),
+        isCellEmpty: ({ rowData }) => !rowData.indice,
+      },
       { ...keyColumn<CprdRow, 'planned'>('planned', dateCol), id: 'planned', title: head('planned', 'Prévu le', 'Date de diffusion prévue'), ...size('planned') },
       { ...keyColumn<CprdRow, 'sent'>('sent', dateCol), id: 'sent', title: head('sent', 'Diffusé le', 'Date de diffusion réelle (dans la GED)'), ...size('sent') },
       {
@@ -684,7 +786,7 @@ export function CprdGrid({
         title: head('state', 'État'),
         ...size('state'),
         component: StateCell as never,
-        columnData: { parties: ctx.parties, today: ctx.today },
+        columnData: { parties: ctx.parties, today: ctx.today, replaced: ctx.replaced, onRediffuse: ctx.onRediffuse } satisfies StateData,
         disableKeys: true,
         keepFocus: false,
         copyValue: ({ rowData }) => docState(rowData, ctx.parties, ctx.today).state,
@@ -739,8 +841,23 @@ export function CprdGrid({
         copyValue: ({ rowData }) => fmtStamp(rowData.mod, true),
       },
     )
-    return cols
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, kindOptions, size, head])
+    // Un ancien indice se lit mais ne se modifie plus (seules ses remarques, dans la fiche) ; N°, désignation et indice barrés
+    const replaced = ctx.replaced
+    const strike = new Set(['ref', 'title', 'indice'])
+    return cols.map((c) => {
+      const base = c.disabled
+      return {
+        ...c,
+        disabled:
+          typeof base === 'function'
+            ? (o: { rowData: CprdRow; rowIndex: number }) => replaced.has(o.rowData.id) || base(o)
+            : base === true
+              ? true
+              : ({ rowData }: { rowData: CprdRow }) => replaced.has(rowData.id),
+        cellClassName: strike.has(c.id ?? '') ? ({ rowData }: { rowData: CprdRow }) => (replaced.has(rowData.id) ? 'cprd-strike' : undefined) : c.cellClassName,
+      }
+    })
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindOptions, size, head])
 
   const sticky = useMemo(
     () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen }, basis: 40, grow: 0, minWidth: 40 }),
@@ -749,7 +866,7 @@ export function CprdGrid({
   const gutter = useMemo(
     () => ({
       component: GutterCell as never,
-      columnData: { onOpen: ctx.onOpen },
+      columnData: { onOpen: ctx.onOpen, replaced: ctx.replaced, older: ctx.older },
       basis: 30,
       minWidth: 30,
       title: (
@@ -761,11 +878,12 @@ export function CprdGrid({
         </>
       ),
     }),
-    [ctx.onOpen],
+    [ctx.onOpen, ctx.replaced, ctx.older],
   )
 
   // L'étiquette figée apparaît quand la fin du titre passe dessous : jamais le titre en double
   const box = useRef<HTMLDivElement>(null)
+  const boxRef = box
   const freezeW = FREEZE_W[phone ? 1 : 0]
   const refW = size('ref').basis
   const titleW = size('title').basis
@@ -795,10 +913,70 @@ export function CprdGrid({
 
   const createRow = useCallback(() => ({ ...newRow(ctx.trigram), kind: ctx.defaultKind }), [ctx.trigram, ctx.defaultKind])
   const duplicateRow = useCallback(({ rowData }: { rowData: CprdRow }) => ({ ...rowData, id: uid(), sent: null, visas: {}, mod: null, mod_by: '' }), [])
-  const rowClassName = useCallback(({ rowData }: { rowData: CprdRow }) => (beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined), [ctx.visaWeeks])
+  const rowClassName = useCallback(
+    ({ rowData }: { rowData: CprdRow }) => (ctx.replaced.has(rowData.id) ? 'cprd-row-old' : beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined),
+    [ctx.visaWeeks, ctx.replaced],
+  )
+
+  // Glisser-déposer d'un PDF : la ligne survolée s'éclaire, avec ce qui va se passer
+  const [drop, setDrop] = useState<{ top: number; height: number; label: string } | null>(null)
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  const rowAt = (x: number, y: number): CprdRow | null => {
+    const el = document.elementFromPoint(x, y)?.closest('.dsg-row')
+    const i = Number(el?.querySelector('[data-row]')?.getAttribute('data-row'))
+    return Number.isInteger(i) ? (rowsRef.current[i] ?? null) : null
+  }
+  const hasFiles = (e: React.DragEvent) => [...e.dataTransfer.types].includes('Files')
+  const onDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'copy'
+    const row = rowAt(e.clientX, e.clientY)
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dsg-row') as HTMLElement | null
+    const box = boxRef.current?.getBoundingClientRect()
+    if (!row || isBlank(row) || !el || !box) {
+      setDrop((d) => (d?.label === '' ? d : { top: 0, height: 0, label: '' }))
+      return
+    }
+    const r = el.getBoundingClientRect()
+    const by = ctx.replaced.get(row.id)
+    const label = `Déposer sur ${row.ref || row.title || 'ce document'}${by ? ` · indice en cours ${by}` : row.indice ? ` · indice ${row.indice}` : ''}`
+    setDrop({ top: r.top - box.top, height: r.height, label })
+  }
 
   return (
-    <div ref={box} className={cx('cprd-grid', frozen && 'is-frozen')} style={{ '--cprd-freeze': `${freezeW}px` } as CSSProperties}>
+    <div
+      ref={box}
+      className={cx('cprd-grid', frozen && 'is-frozen', drop && 'is-dropping')}
+      style={{ '--cprd-freeze': `${freezeW}px` } as CSSProperties}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!box.current?.contains(e.relatedTarget as Node | null)) setDrop(null)
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        const row = rowAt(e.clientX, e.clientY)
+        setDrop(null)
+        ctx.onDropFiles([...e.dataTransfer.files], row && !isBlank(row) ? row.id : null)
+      }}
+    >
+      {drop && (
+        <div className="cprd-drop" aria-hidden>
+          {drop.label ? (
+            <div className="cprd-drop-row" style={{ top: drop.top, height: drop.height }}>
+              <span>{drop.label}</span>
+            </div>
+          ) : (
+            <div className="cprd-drop-any">
+              <span>Déposez le PDF sur la ligne du document, ou ici : il sera reconnu par son nom</span>
+            </div>
+          )}
+        </div>
+      )}
       {/* Grille « dynamique » : elle relit ses colonnes et ses fonctions à chaque rendu, d'où les useMemo / useCallback */}
       <DynamicDataSheetGrid<CprdRow>
         value={rows}
