@@ -93,7 +93,8 @@ export interface MailCtx {
   refs?: string[]
   role?: 'admin' | 'member'
   /** Entreprises concernées (attribution, liens ouverts) */
-  sheets?: { company: string; lot: string | null; state: string }[]
+  /** Entreprises concernées ; lead : le destinataire en est l'interlocuteur (et pas seulement co-responsable) */
+  sheets?: { company: string; lot: string | null; state: string; lead?: boolean }[]
   docs?: number
 }
 
@@ -279,14 +280,18 @@ export function composeCprdMail(c: MailCtx): MailContent | null {
   const sheetItems = (c.sheets ?? []).map((s) => [s.company, s.lot && lotText(s.lot), s.state].filter(Boolean).join(' · '))
   if (c.kind === 'assigned') {
     const n = sheetItems.length || 1
+    const leads = (c.sheets ?? []).some((s) => s.lead)
     return {
       subject: `${n > 1 ? `${n} CPRD vous sont attribués` : 'Un CPRD vous est attribué'} : ${c.project}`,
       preheader: sheetItems.slice(0, 3).join(', '),
       title: n > 1 ? `${n} CPRD vous sont attribués` : 'Un CPRD vous est attribué',
-      subtitle: 'Vous êtes l’interlocuteur de ces entreprises.',
+      subtitle: 'Vous en êtes responsable : vous recevez leurs alertes.',
       quote: null,
-      paragraphs: ['Vous recevez leurs alertes (CPRD à valider, lien ouvert) et vous êtes nommé dans leurs e-mails.'],
-      lists: [{ icon: '🏢', label: 'Entreprises', tone: 'plan', items: sheetItems.slice(0, 10), more: Math.max(0, sheetItems.length - 10) }],
+      paragraphs: [
+        'CPRD à valider, lien ouvert par l’entreprise, documents diffusés : vous êtes prévenu, avec les autres responsables éventuels.',
+        ...(leads ? ['⭐ : vous en êtes l’interlocuteur, nommé dans les e-mails à l’entreprise.'] : []),
+      ],
+      lists: [{ icon: '🏢', label: 'Entreprises', tone: 'plan', items: (c.sheets ?? []).map((x, i) => `${x.lead ? '⭐ ' : ''}${sheetItems[i]}`).slice(0, 10), more: Math.max(0, sheetItems.length - 10) }],
       cta: 'Voir mes CPRD',
       reason: teamReason,
     }

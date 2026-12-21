@@ -440,7 +440,8 @@
   animation: grow-x 0.7s 0.1s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 }
 .anim-fade {
-  animation: fade-in 0.22s ease-out both;
+  /* backwards : aucun transform ne reste après l'animation (sinon les éléments fixed se calent sur la page, pas sur l'écran) */
+  animation: fade-in 0.22s ease-out backwards;
 }
 .anim-turn {
   animation: turn 0.3s cubic-bezier(0.2, 0.8, 0.3, 1.2) both;

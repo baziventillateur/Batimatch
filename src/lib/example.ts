@@ -640,6 +640,7 @@ export interface ExampleCprdSheet {
   version: number
   updated_at: string
   lead_id: string
+  helpers: string[]
   contacts: string[]
   due_date: string
   weekly: boolean
@@ -707,7 +708,7 @@ export function materializeExample(
       id, project_id: ctx.projectId, lot_id: ctx.id(`lot:${c.lot}`), company_name: c.company_name, company_email: c.company_email, trigram: c.trigram,
       token: ctx.id(`cprd-token:${c.key}`).replace(/-/g, ''), status: c.status, visa_weeks: c.visa_weeks, ged_url: c.ged_url,
       parties: EXAMPLE_CPRD_PARTIES, rows: materializeCprdRows(c.rows, now), version: 1, updated_at: ts(0),
-      lead_id: teamId(c.lead ?? 'owner'), contacts: [c.company_email], due_date: day(c.created + 14), weekly: true, created_at: ts(c.created),
+      lead_id: teamId(c.lead ?? 'owner'), helpers: (c.helpers ?? []).map(teamId), contacts: [c.company_email], due_date: day(c.created + 14), weekly: true, created_at: ts(c.created),
       company_seen_at: c.member ? ts(c.joined) : null,
     })
     if (c.member) rows.cprdMembers.push({ sheet_id: id, user_id: c.member })

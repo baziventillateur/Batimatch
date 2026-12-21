@@ -28,6 +28,7 @@ import {
   type CprdSheet,
   type CprdStatus,
   lotText,
+  staffOf,
 } from '../../lib/cprd'
 import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, askText, notice } from '../../components/confirm'
@@ -508,7 +509,7 @@ export default function CprdSheetPage() {
           <p className="truncate text-[0.75rem] font-semibold text-ink-3">
             CPRD · {s.project_name}
             {s.lot_name ? ` · ${lotText(s.lot_name)}` : ''}
-            {s.lead ? ` · 👤 ${owner ? s.lead.name : `votre interlocuteur : ${s.lead.name}`}` : ''}
+            {s.lead ? ` · 👤 ${owner ? staffOf(s).map((x) => x.name).join(', ') : `votre interlocuteur : ${s.lead.name}`}` : ''}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate font-title text-[1.625rem] leading-tight font-bold sm:text-[1.875rem]">{s.company_name}</h1>

@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Send } from 'lucide-react'
-import { addDays, beyondLimit, currentVisa, docState, fmtShort, isBlank, kpis, versionIndex, type CprdRow, type CprdSheet } from '../../lib/cprd'
+import { addDays, beyondLimit, currentVisa, docState, fmtShort, isBlank, kpis, staffLabel, versionIndex, type CprdRow, type CprdSheet } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge } from '../../lib/cprdMail'
 import { cx } from '../../components/ui'
 import { HAND_ICON, ago, handTone } from './CprdProject'
@@ -244,7 +244,7 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
                     {s.company_name}
                   </Link>
                   <span className="block truncate text-[0.6875rem] text-ink-3 max-sm:hidden">
-                    {s.lead ? `👤 ${s.lead.name.split(' ')[0]}` : '👤 sans responsable'} · {sk.total} doc.
+                    {staffLabel(s) ? `👤 ${staffLabel(s)}` : '👤 sans responsable'} · {sk.total} doc.
                   </span>
                   <span className={cx('mt-0.5 inline-block max-w-full truncate rounded-full px-1.5 py-px text-[0.6875rem] font-semibold sm:hidden', handTone(h))}>
                     {HAND_ICON[h.hand]} {h.label}

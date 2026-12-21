@@ -2500,15 +2500,19 @@ create table if not exists public.cprd_team (
 create unique index if not exists cprd_team_project_user_idx on public.cprd_team (project_id, user_id) where user_id is not null;
 create index if not exists cprd_team_user_idx on public.cprd_team (user_id);
 
--- Responsable du CPRD d'une entreprise (un seul : l'interlocuteur nommé dans les e-mails), contacts de l'entreprise,
+-- Responsables du CPRD d'une entreprise : l'interlocuteur (lead_id, nommé dans les e-mails à l'entreprise) et les
+-- co-responsables (helpers, lignes de cprd_team du projet : mêmes droits et mêmes alertes) ; contacts de l'entreprise,
 -- date de remise du CPRD, relance hebdomadaire, dernière action de l'entreprise (pour arrêter les relances sans effet)
 alter table public.cprd_sheets add column if not exists lead_id uuid references public.cprd_team (id) on delete set null;
+alter table public.cprd_sheets add column if not exists helpers uuid[] not null default '{}';
 alter table public.cprd_sheets add column if not exists contacts text[] not null default '{}';
 alter table public.cprd_sheets add column if not exists due_date date;
 alter table public.cprd_sheets add column if not exists weekly boolean not null default true;
 alter table public.cprd_sheets add column if not exists company_seen_at timestamptz;
 alter table public.cprd_sheets drop constraint if exists cprd_sheets_contacts_check;
 alter table public.cprd_sheets add constraint cprd_sheets_contacts_check check (cardinality(contacts) <= 10);
+alter table public.cprd_sheets drop constraint if exists cprd_sheets_helpers_check;
+alter table public.cprd_sheets add constraint cprd_sheets_helpers_check check (cardinality(helpers) <= 20);
 
 create table if not exists public.cprd_settings (
   project_id uuid primary key references public.projects (id) on delete cascade,
@@ -2565,7 +2569,8 @@ $$;
 revoke all on function public.cprd_role(uuid) from public, anon;
 grant execute on function public.cprd_role(uuid) to authenticated;
 
--- Côté entreprise générale sur une feuille : administrateur du projet, ou collaborateur qui en est responsable.
+-- Côté entreprise générale sur une feuille : administrateur du projet, ou collaborateur qui en est responsable
+-- (interlocuteur ou co-responsable).
 -- (Nom historique : il désignait le seul propriétaire ; les politiques, le stockage et cprd_can s'appuient dessus.)
 create or replace function public.cprd_is_owner(p_sheet uuid)
 returns boolean
@@ -2579,12 +2584,16 @@ as $$
     where s.id = p_sheet
       and (public.cprd_role(s.project_id) = 'admin'
            or (public.cprd_role(s.project_id) = 'member'
-               and exists (select 1 from public.cprd_team t where t.id = s.lead_id and t.user_id = auth.uid())))
+               and exists (select 1 from public.cprd_team t
+                           where (t.id = s.lead_id or t.id = any(s.helpers)) and t.user_id = auth.uid())))
   )
 $$;
 
 -- Même règle à partir des colonnes de la feuille (politiques : la ligne qu'on insère n'est pas encore relisible)
-create or replace function public.cprd_staff_row(p_project uuid, p_lead uuid)
+drop policy if exists cprd_sheets_select on public.cprd_sheets;
+drop policy if exists cprd_sheets_update on public.cprd_sheets;
+drop function if exists public.cprd_staff_row(uuid, uuid);
+create or replace function public.cprd_staff_row(p_project uuid, p_lead uuid, p_helpers uuid[])
 returns boolean
 language sql
 stable
@@ -2592,10 +2601,12 @@ security definer
 set search_path = public
 as $$
   select public.cprd_role(p_project) = 'admin'
-      or (public.cprd_role(p_project) = 'member' and exists (select 1 from public.cprd_team t where t.id = p_lead and t.user_id = auth.uid()))
+      or (public.cprd_role(p_project) = 'member'
+          and exists (select 1 from public.cprd_team t
+                      where (t.id = p_lead or t.id = any(coalesce(p_helpers, '{}'))) and t.user_id = auth.uid()))
 $$;
-revoke all on function public.cprd_staff_row(uuid, uuid) from public, anon;
-grant execute on function public.cprd_staff_row(uuid, uuid) to authenticated;
+revoke all on function public.cprd_staff_row(uuid, uuid, uuid[]) from public, anon;
+grant execute on function public.cprd_staff_row(uuid, uuid, uuid[]) to authenticated;
 
 -- Ligne d'équipe du propriétaire : créée à la demande (administrateur qu'on ne retire pas)
 create or replace function public.cprd_team_owner(p_project uuid)
@@ -2624,7 +2635,8 @@ end;
 $$;
 revoke all on function public.cprd_team_owner(uuid) from public, anon, authenticated;
 
--- Comptes de l'entreprise générale à prévenir pour une feuille : son responsable s'il a un compte, sinon les administrateurs
+-- Comptes de l'entreprise générale à prévenir pour une feuille : ses responsables (interlocuteur et co-responsables)
+-- qui ont un compte, sinon les administrateurs
 create or replace function public.cprd_eg_members(p_sheet uuid)
 returns setof public.cprd_team
 language sql
@@ -2632,12 +2644,12 @@ stable
 security definer
 set search_path = public
 as $$
-  with s as (select project_id, lead_id from public.cprd_sheets where id = p_sheet),
-  lead as (select t.* from public.cprd_team t, s where t.id = s.lead_id and t.user_id is not null)
-  select * from lead
+  with s as (select project_id, lead_id, helpers from public.cprd_sheets where id = p_sheet),
+  staff as (select t.* from public.cprd_team t, s where (t.id = s.lead_id or t.id = any(s.helpers)) and t.user_id is not null)
+  select * from staff
   union all
   select t.* from public.cprd_team t, s
-  where not exists (select 1 from lead) and t.project_id = s.project_id and t.role = 'admin' and t.user_id is not null
+  where not exists (select 1 from staff) and t.project_id = s.project_id and t.role = 'admin' and t.user_id is not null
 $$;
 revoke all on function public.cprd_eg_members(uuid) from public, anon, authenticated;
 
@@ -2774,7 +2786,8 @@ $$;
 
 -- ─── Garde-fous de la feuille ─────────────────────────────────────────────────
 -- Contacts nettoyés (e-mails valides, sans doublon), le premier recopié dans company_email ; responsable par défaut :
--- celui qui ajoute l'entreprise ; seul un administrateur change le responsable, et le nouveau est prévenu.
+-- celui qui ajoute l'entreprise ; seul un administrateur change les responsables (interlocuteur et co-responsables),
+-- et ceux qui arrivent sont prévenus.
 create or replace function public.cprd_sheets_guard()
 returns trigger
 language plpgsql
@@ -2786,6 +2799,7 @@ declare
   v_me uuid;
   v_lead public.cprd_team;
   v_project text;
+  v_before uuid[] := '{}';
 begin
   if tg_op = 'INSERT' and coalesce(cardinality(new.contacts), 0) = 0 and coalesce(new.company_email, '') <> '' then
     new.contacts := array[new.company_email];
@@ -2802,27 +2816,47 @@ begin
   if cardinality(new.contacts) > 10 then raise exception 'cprd_contacts'; end if;
   new.company_email := coalesce(new.contacts[1], '');
 
-  if auth.uid() is null then return new; end if; -- base de données (exemples, maintenance)
-  if tg_op = 'INSERT' then
-    if v_role is null then raise exception 'cprd_forbidden'; end if;
-    select id into v_me from public.cprd_team where project_id = new.project_id and user_id = auth.uid();
-    if v_me is null then v_me := public.cprd_team_owner(new.project_id); end if;
-    if v_role = 'member' or new.lead_id is null then new.lead_id := v_me; end if;
-    if new.due_date is null then new.due_date := (now() at time zone 'Europe/Paris')::date + 14; end if;
-  elsif new.lead_id is distinct from old.lead_id then
-    if v_role is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
-  end if;
-  if new.lead_id is not null then
-    select * into v_lead from public.cprd_team where id = new.lead_id;
-    if v_lead.project_id is distinct from new.project_id then raise exception 'cprd_lead'; end if;
-    if (tg_op = 'INSERT' or new.lead_id is distinct from old.lead_id) and v_lead.user_id is distinct from auth.uid() then
-      select name into v_project from public.projects where id = new.project_id;
-      perform public.cprd_notify(v_lead.user_id, 'cprd_assigned', new.project_id, new.lot_id,
-        jsonb_build_object('sheet', new.id, 'company', new.company_name, 'project', v_project));
-      perform public.cprd_mail_queue(new.project_id, null, 'assigned', v_lead.id, '', jsonb_build_object('sheets', jsonb_build_array(new.id)),
-        now() + interval '2 minutes', true);
+  if auth.uid() is not null then
+    if tg_op = 'INSERT' then
+      if v_role is null then raise exception 'cprd_forbidden'; end if;
+      select id into v_me from public.cprd_team where project_id = new.project_id and user_id = auth.uid();
+      if v_me is null then v_me := public.cprd_team_owner(new.project_id); end if;
+      if v_role = 'member' or new.lead_id is null then new.lead_id := v_me; end if;
+      if v_role = 'member' then new.helpers := '{}'; end if;
+      if new.due_date is null then new.due_date := (now() at time zone 'Europe/Paris')::date + 14; end if;
+    elsif new.lead_id is distinct from old.lead_id or new.helpers is distinct from old.helpers then
+      if v_role is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
     end if;
   end if;
+
+  -- Co-responsables : sans doublon ni l'interlocuteur, tous de l'équipe du projet
+  new.helpers := coalesce((select array_agg(h order by o) from (
+      select h, min(o) as o from unnest(coalesce(new.helpers, '{}')) with ordinality u(h, o)
+      where h is not null and h is distinct from new.lead_id group by h) x), '{}');
+  if cardinality(new.helpers) > 20 then raise exception 'cprd_helpers'; end if;
+  if exists (select 1 from unnest(new.helpers) h
+             where not exists (select 1 from public.cprd_team t where t.id = h and t.project_id = new.project_id)) then
+    raise exception 'cprd_lead';
+  end if;
+  if new.lead_id is not null and not exists (select 1 from public.cprd_team t where t.id = new.lead_id and t.project_id = new.project_id) then
+    raise exception 'cprd_lead';
+  end if;
+  if auth.uid() is null then return new; end if; -- base de données (exemples, maintenance)
+
+  -- Prévenir ceux qui arrivent sur l'entreprise (pas celui qui fait le changement, ni qui y était déjà)
+  if tg_op = 'UPDATE' then v_before := array_remove(array_append(old.helpers, old.lead_id), null); end if;
+  select name into v_project from public.projects where id = new.project_id;
+  for v_lead in
+    select t.* from public.cprd_team t
+    where (t.id = new.lead_id or t.id = any(new.helpers))
+      and t.user_id is distinct from auth.uid()
+      and not (t.id = any(v_before))
+  loop
+    perform public.cprd_notify(v_lead.user_id, 'cprd_assigned', new.project_id, new.lot_id,
+      jsonb_build_object('sheet', new.id, 'company', new.company_name, 'project', v_project));
+    perform public.cprd_mail_queue(new.project_id, null, 'assigned', v_lead.id, '', jsonb_build_object('sheets', jsonb_build_array(new.id)),
+      now() + interval '2 minutes', true);
+  end loop;
   return new;
 end;
 $$;
@@ -2831,17 +2865,17 @@ drop trigger if exists cprd_sheets_guard on public.cprd_sheets;
 create trigger cprd_sheets_guard before insert or update on public.cprd_sheets
   for each row execute function public.cprd_sheets_guard();
 
-grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
-grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
+grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, helpers, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
+grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, helpers, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
 
 drop policy if exists cprd_sheets_select on public.cprd_sheets;
 create policy cprd_sheets_select on public.cprd_sheets for select to authenticated
-  using (public.cprd_staff_row(project_id, lead_id) or exists (select 1 from public.cprd_members m where m.sheet_id = id and m.user_id = auth.uid()));
+  using (public.cprd_staff_row(project_id, lead_id, helpers) or exists (select 1 from public.cprd_members m where m.sheet_id = id and m.user_id = auth.uid()));
 drop policy if exists cprd_sheets_insert on public.cprd_sheets;
 create policy cprd_sheets_insert on public.cprd_sheets for insert to authenticated with check (public.cprd_role(project_id) is not null);
 drop policy if exists cprd_sheets_update on public.cprd_sheets;
 create policy cprd_sheets_update on public.cprd_sheets for update to authenticated
-  using (public.cprd_staff_row(project_id, lead_id)) with check (public.cprd_role(project_id) is not null);
+  using (public.cprd_staff_row(project_id, lead_id, helpers)) with check (public.cprd_role(project_id) is not null);
 drop policy if exists cprd_sheets_delete on public.cprd_sheets;
 create policy cprd_sheets_delete on public.cprd_sheets for delete to authenticated using (public.cprd_role(project_id) = 'admin');
 
@@ -2883,6 +2917,9 @@ as $$
                  'name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), t.email),
                  'phone', case when eg or t.user_id is not null then coalesce(pr.phone, '') end)
                from public.cprd_team t left join public.profiles pr on pr.id = t.user_id where t.id = s.lead_id),
+      'helpers', case when eg then (select coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'email', t.email, 'user_id', t.user_id,
+                   'name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), t.email)) order by array_position(s.helpers, t.id)), '[]'::jsonb)
+                 from public.cprd_team t left join public.profiles pr on pr.id = t.user_id where t.id = any(s.helpers)) else '[]'::jsonb end,
       'last_mail', case when eg then (select jsonb_build_object('at', coalesce(m.emailed_at, m.created_at), 'kind', m.kind, 'status', m.status,
                    'by', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), case when m.sent_by is null then 'auto' end, ''))
                  from public.cprd_mails m left join public.profiles pr on pr.id = m.sent_by
@@ -2943,7 +2980,7 @@ begin
       'name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), ''),
       'phone', coalesce(pr.phone, ''),
       'joined_at', t.joined_at, 'created_at', t.created_at,
-      'sheets', (select count(*) from public.cprd_sheets s where s.lead_id = t.id),
+      'sheets', (select count(*) from public.cprd_sheets s where s.lead_id = t.id or t.id = any(s.helpers)),
       'token', case when public.cprd_role(p_project) = 'admin' and t.user_id is null then t.token end
     ) order by t.is_owner desc, t.role, t.created_at), '[]'::jsonb)
     from public.cprd_team t left join public.profiles pr on pr.id = t.user_id
@@ -3012,7 +3049,8 @@ $$;
 revoke all on function public.cprd_team_set_role(uuid, text) from public, anon;
 grant execute on function public.cprd_team_set_role(uuid, text) to authenticated;
 
--- Retirer un collègue : ses CPRD passent à un autre membre de l'équipe (ou restent sans responsable)
+-- Retirer un collègue : là où il est l'interlocuteur, le premier co-responsable prend sa place ; s'il était seul
+-- responsable, l'entreprise passe au membre choisi (ou reste sans responsable) ; il quitte celles où il est co-responsable
 create or replace function public.cprd_team_remove(p_member uuid, p_transfer uuid default null)
 returns void
 language plpgsql
@@ -3028,7 +3066,9 @@ begin
   if p_transfer is not null and not exists (select 1 from public.cprd_team where id = p_transfer and project_id = t.project_id and id <> p_member) then
     raise exception 'cprd_lead';
   end if;
-  update public.cprd_sheets set lead_id = p_transfer where lead_id = p_member;
+  update public.cprd_sheets set lead_id = coalesce((array_remove(helpers, p_member))[1], p_transfer), helpers = array_remove(helpers, p_member)
+  where lead_id = p_member;
+  update public.cprd_sheets set helpers = array_remove(helpers, p_member) where p_member = any(helpers);
   delete from public.cprd_team where id = p_member;
 end;
 $$;
@@ -3500,10 +3540,12 @@ begin
     v_lot := null;
     select id into v_lot from public.lots where id = md5(p_project::text || ':lot:' || (c ->> 'lot'))::uuid and project_id = p_project;
     insert into public.cprd_sheets (project_id, lot_id, company_name, company_email, contacts, trigram, status, visa_weeks, ged_url, rows,
-                                    lead_id, due_date, created_at, updated_at, company_seen_at)
+                                    lead_id, helpers, due_date, created_at, updated_at, company_seen_at)
     values (p_project, v_lot, c ->> 'company_name', coalesce(c ->> 'company_email', ''), array[coalesce(c ->> 'company_email', '')], coalesce(c ->> 'trigram', ''), c ->> 'status',
             (c ->> 'visa_weeks')::numeric, coalesce(c ->> 'ged_url', ''), public.example_cprd_rows(c -> 'rows', p_today, p_now),
-            coalesce((v_team ->> (c ->> 'lead'))::uuid, v_owner_row), p_today + (c ->> 'created')::int + 14,
+            coalesce((v_team ->> (c ->> 'lead'))::uuid, v_owner_row),
+            (select coalesce(array_agg((v_team ->> x.h)::uuid), '{}') from jsonb_array_elements_text(coalesce(c -> 'helpers', '[]'::jsonb)) x(h) where v_team ? x.h),
+            p_today + (c ->> 'created')::int + 14,
             p_now + make_interval(days => (c ->> 'created')::int), p_now,
             case when c ->> 'member' is not null then p_now + make_interval(days => (c ->> 'joined')::int) end)
     returning id into v_sheet;
@@ -3525,3 +3567,24 @@ begin
 end;
 $$;
 revoke all on function public.example_add_cprd(uuid, jsonb, date, timestamptz) from public, authenticated, anon;
+
+-- ─── Import des offres par e-mail : clé Resend de lecture des mails reçus, gardée chiffrée dans Vault ──────────
+-- (secret « resend_inbound_key », lu par la fonction offer-inbox avec la clé de service ; la variable
+-- RESEND_INBOUND_KEY des fonctions reste prioritaire si elle est définie)
+create or replace function public.inbox_resend_key()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v text;
+begin
+  execute 'select decrypted_secret from vault.decrypted_secrets where name = $1 limit 1' into v using 'resend_inbound_key';
+  return v;
+exception when others then
+  return null;
+end;
+$$;
+revoke all on function public.inbox_resend_key() from public, anon, authenticated;

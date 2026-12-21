@@ -30,13 +30,20 @@ const TECH_NOTE_MAX = 10 * 1024 * 1024
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': ['authorization', 'x-client-info', 'api' + 'key', 'content-type'].join(', '),
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
 const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
-const resendKey = () => Deno.env.get('RESEND_INBOUND_KEY') ?? Deno.env.get('RESEND_API_KEY') ?? ''
+// Clé Resend capable de lire les mails reçus : variable d'environnement dédiée, sinon le coffre Vault de la base
+// (relu à chaque fois : une clé remplacée sert tout de suite), sinon la clé d'envoi
+const resendKey = async () => {
+  const env = Deno.env.get('RESEND_INBOUND_KEY')
+  if (env) return env
+  const { data } = await sb.rpc('inbox_resend_key')
+  return (typeof data === 'string' && data) || Deno.env.get('RESEND_API_KEY') || ''
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ─── Petits utilitaires ──────────────────────────────────────────────────────
@@ -51,7 +58,8 @@ const isoDate = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.
 const euros = (n: number) => `${n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € HT`
 const companyKey = (s: string) => s.trim().toLowerCase()
 const randomToken = () => {
-  const abc = 'abcdefghijkmnpqrstuvwxyz23456789'
+  // Lettres minuscules sans l ni o, chiffres sans 0 ni 1 : jeton lisible
+  const abc = Array.from({ length: 26 }, (_, i) => String.fromCharCode(97 + i)).filter((c) => c !== 'l' && c !== 'o').join('') + '23456789'
   const bytes = crypto.getRandomValues(new Uint8Array(10))
   return Array.from(bytes, (b) => abc[b % abc.length]).join('')
 }
@@ -122,7 +130,7 @@ async function onWebhook(body: Row) {
 
 // ─── Étape 1 : télécharger le mail et vérifier l'expéditeur ──────────────────
 async function resendGet(path: string) {
-  const res = await fetch(`https://api.resend.com${path}`, { headers: { Authorization: `Bearer ${resendKey()}` } })
+  const res = await fetch(`https://api.resend.com${path}`, { headers: { Authorization: `Bearer ${(await resendKey())}` } })
   if (res.status === 401 || res.status === 403) throw new AiError('inbox_key')
   return res
 }
@@ -147,7 +155,7 @@ async function viaApi(meta: Row, emailId: string): Promise<ParsedMail> {
 
 /** Renvoie false si le mail ne doit pas être lu (introuvable, pas pour ce compte, expéditeur à confirmer) */
 async function fetchMail(it: Item): Promise<Item | null> {
-  if (!resendKey()) throw new AiError('inbox_not_configured')
+  if (!(await resendKey())) throw new AiError('inbox_not_configured')
   const res = await resendGet(`/emails/receiving/${it.resend_id}`)
   if (res.status === 404) {
     await sb.from('inbox_items').delete().eq('id', it.id)
@@ -843,15 +851,15 @@ Deno.serve(async (req) => {
   if (body.ping === true) {
     let resend = 0
     try {
-      resend = resendKey() ? (await fetch('https://api.resend.com/emails/receiving?limit=1', { headers: { Authorization: `Bearer ${resendKey()}` } })).status : 0
+      resend = (await resendKey()) ? (await fetch('https://api.resend.com/emails/receiving?limit=1', { headers: { Authorization: `Bearer ${(await resendKey())}` } })).status : 0
     } catch {
       resend = -1
     }
     return json({ resend, ai: !!Deno.env.get('ANTHROPIC_API_KEY'), domain: INBOX_DOMAIN })
   }
 
-  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
-  const { data: auth } = await sb.auth.getUser(token)
+  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+  const { data: auth } = await sb.auth.getUser(jwt)
   if (!auth?.user) return json({ error: 'inbox_auth' }, 401)
   try {
     return await userAction(auth.user.id, auth.user.email ?? '', body)

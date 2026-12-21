@@ -639,14 +639,32 @@ assert.equal((await as(E, `select public.cprd_send($1::uuid[], '') as r`, [[shee
 const sheet4 = (await as(B, `insert into public.cprd_sheets (project_id, company_name, lead_id) values ($1, 'Serrurerie Oise', $2) returning id`, [cprdProject, eId])).rows[0]
 assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_assigned' and data->>'sheet' = $1`, [sheet4.id])).rows[0].n, 1, 'responsable choisi à l’ajout prévenu')
 await fails(B, `select public.cprd_team_invite('${cprdProject}', 'sophie@eg.fr', 'admin')`, 'invitation renvoyée trop tôt')
-// Retirer un collaborateur : ses CPRD passent à l'administratrice
+// Plusieurs responsables : l'administratrice interlocutrice, le collaborateur co-responsable (mêmes droits, mêmes alertes)
+const sheet5 = (await as(B, `insert into public.cprd_sheets (project_id, company_name, lead_id, helpers) values ($1, 'Carrelages Oise', $2, $3::uuid[]) returning id, token, helpers`, [cprdProject, a2Id, [eId, eId, a2Id]])).rows[0]
+assert.deepEqual(sheet5.helpers, [eId], 'co-responsables sans doublon ni l’interlocuteur')
+assert.equal((await as(E, `select count(*)::int as n from public.notifications where kind = 'cprd_assigned' and data->>'sheet' = $1`, [sheet5.id])).rows[0].n, 1, 'co-responsable prévenu')
+const l5 = (await as(E, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l
+assert.equal(l5.length, 1, 'le co-responsable voit l’entreprise')
+assert.equal(l5[0].access, 'member')
+assert.equal(l5[0].helpers[0].name, 'Paul Martin')
+assert.equal((await as(E, `select public.cprd_save($1, '[]'::jsonb, 1) as v`, [sheet5.id])).rows[0].v, 2, 'le co-responsable modifie le CPRD')
+await fails(E, `update public.cprd_sheets set helpers = '{}' where id = '${sheet5.id}'`, 'collaborateur qui change les co-responsables')
+await fails(B, `update public.cprd_sheets set helpers = array['99999999-9999-4999-8999-999999999999']::uuid[] where id = '${sheet5.id}'`, 'co-responsable hors de l’équipe')
+await as(C1, `select public.cprd_join($1)`, [sheet5.token])
+assert.equal((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].helpers.length, 0, 'l’entreprise ne voit que son interlocutrice')
+await as(C1, `select public.cprd_set_status($1, 'proposed')`, [sheet5.id])
+for (const u of [E, A2]) assert.equal((await as(u, `select count(*)::int as n from public.notifications where kind = 'cprd_proposed' and data->>'sheet' = $1`, [sheet5.id])).rows[0].n, 1, 'interlocutrice et co-responsable prévenus')
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_mails where kind = 'to_validate' and sheet_id = $1`, [sheet5.id])).rows[0].n, 2)
+await db.query(`update public.cprd_sheets set weekly = false where id = $1`, [sheet5.id])
+// Retirer un collaborateur : ses CPRD passent à l'administratrice, il quitte ceux où il est co-responsable
 await as(B, `select public.cprd_team_remove($1, $2)`, [eId, a2Id])
-assert.equal((await db.query(`select count(*)::int as n from public.cprd_sheets where lead_id = $1`, [a2Id])).rows[0].n, 3)
+assert.equal((await db.query(`select count(*)::int as n from public.cprd_sheets where lead_id = $1`, [a2Id])).rows[0].n, 4)
+assert.deepEqual((await db.query(`select helpers from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].helpers, [])
 assert.equal((await as(E, `select public.cprd_list() as l`)).rows[0].l.length, 0, 'plus d’accès après retrait')
 // Relance du lundi : pas d'e-mail moins de 3 jours après un envoi
 await db.query(`update public.cprd_mails set created_at = now() - interval '4 days'`)
 assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n, 2, 'seules les entreprises contactées (lien ouvert) sont relancées')
 assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n, 0, 'pas deux relances')
-console.log('✓ CPRD équipe : rôles, responsable, attribution, envois, à reprendre, date de référence, refus, relance du lundi')
+console.log('✓ CPRD équipe : rôles, responsables (plusieurs par entreprise), attribution, envois, à reprendre, date de référence, refus, relance du lundi')
 
 console.log('\nTous les tests de sécurité passent.')

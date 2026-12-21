@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -145,5 +145,15 @@ describe('CPRD', () => {
     expect(recognizeFile('GO-021 rev C.pdf', rows).indice).toBe('C')
     expect(recognizeFile('GO-02.pdf', rows)).toMatchObject({ row: { id: '2' }, indice: null })
     expect(recognizeFile('GO-021_3.pdf', rows).indice).toBe('3')
+  })
+})
+
+describe('toggleStaff : plusieurs responsables par entreprise', () => {
+  it('ajoute, retire et garde toujours un interlocuteur', () => {
+    expect(toggleStaff(null, [], 'a')).toEqual({ lead_id: 'a', helpers: [] })
+    expect(toggleStaff('a', [], 'b')).toEqual({ lead_id: 'a', helpers: ['b'] })
+    expect(toggleStaff('a', ['b', 'c'], 'b')).toEqual({ lead_id: 'a', helpers: ['c'] })
+    expect(toggleStaff('a', ['b', 'c'], 'a')).toEqual({ lead_id: 'b', helpers: ['c'] })
+    expect(toggleStaff('a', [], 'a')).toBeNull()
   })
 })

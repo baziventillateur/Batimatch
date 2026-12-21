@@ -221,8 +221,8 @@ export interface Backend {
   // CPRD : calendrier prévisionnel de remise des documents
   /** Feuilles visibles (acheteur du projet ou entreprise invitée), ou une seule */
   listCprd(sheetId?: string): Promise<CprdSheet[]>
-  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; contacts?: string[]; lead_id?: string | null; due_date?: string | null; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
-  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'contacts' | 'due_date' | 'weekly' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'> & { lead_id: string | null }>): Promise<void>
+  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; contacts?: string[]; lead_id?: string | null; helpers?: string[]; due_date?: string | null; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
+  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'contacts' | 'due_date' | 'weekly' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'> & { lead_id: string | null; helpers: string[] }>): Promise<void>
   deleteCprdSheet(id: string): Promise<void>
   /** Enregistre les lignes ; refusé (cprd_conflict) si quelqu'un a enregistré depuis `version` ; renvoie la nouvelle version */
   saveCprdRows(id: string, rows: CprdRow[], version: number): Promise<number>
@@ -288,6 +288,7 @@ export function errorMessage(e: unknown): string {
   if (/cprd_email/.test(raw)) return 'Adresse e-mail invalide.'
   if (/cprd_limit/.test(raw)) return 'Trop d’invitations en une heure : réessayez plus tard.'
   if (/cprd_lead/.test(raw)) return 'Ce responsable ne fait pas partie de l’équipe du projet.'
+  if (/cprd_helpers/.test(raw)) return 'Pas plus de 20 responsables par entreprise.'
   if (/cprd_contacts/.test(raw)) return '10 adresses au plus par entreprise.'
   if (/cprd_recent/.test(raw)) return 'Invitation déjà envoyée il y a moins de 10 minutes.'
   if (/inbox_auth/.test(raw)) return 'Reconnectez-vous pour continuer.'

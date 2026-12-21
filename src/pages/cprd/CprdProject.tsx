@@ -1,12 +1,12 @@
 // CPRD d'un projet, côté entreprise générale : entreprises, suivi, équipe et réglages.
 // Administrateur : tout le projet ; collaborateur : les entreprises dont il est responsable.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil, Plus, Send, Trash2, UserRound, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil, Plus, Send, Trash2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { addDays, fmtFr, fmtShort, inviteUrl, kpis, todayIso, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
+import { addDays, fmtFr, fmtShort, inviteUrl, kpis, staffOf, todayIso, toggleStaff, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge, type Hand, type HandInfo } from '../../lib/cprdMail'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
@@ -94,7 +94,7 @@ export default function CprdProject() {
   const setTab = (t: Tab) => setParams((p) => (t === 'entreprises' ? (p.delete('t'), p) : (p.set('t', t), p)), { replace: true })
   // Administrateur : bascule « Mes entreprises / Tout le projet »
   const [scope, setScope] = useState<'all' | 'mine'>('all')
-  const mine = useCallback((s: CprdSheet) => !!profile && s.lead?.user_id === profile.id, [profile])
+  const mine = useCallback((s: CprdSheet) => !!profile && staffOf(s).some((x) => x.user_id === profile.id), [profile])
   const visible = useMemo(() => (sheets ?? []).filter((s) => !admin || scope === 'all' || mine(s)), [sheets, admin, scope, mine])
 
   // ⚡ À faire : ce qui attend une action, d'un coup d'œil
@@ -260,7 +260,7 @@ export default function CprdProject() {
       )}
       {log && <MailLogDialog sheet={log} onClose={() => setLog(null)} />}
       {toast && (
-        <div role="status" className="fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-[10px] bg-night px-3.5 py-2 text-[0.875rem] text-white shadow-lg">
+        <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-[10px] bg-night px-3.5 py-2 text-[0.875rem] text-white shadow-lg">
           <Check size={15} className="shrink-0 text-good" />
           <span className="min-w-0">{toast}</span>
         </div>
@@ -301,6 +301,8 @@ function CompanyList({
   onChanged: () => void
   onToast: (t: string) => void
 }) {
+  const { profile } = useAuth()
+  const meId = profile?.id ?? ''
   const [all, setAll] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
   const sorted = useMemo(
@@ -329,16 +331,19 @@ function CompanyList({
       setTimeout(() => setCopied(null), 1800)
     }
   }
-  const assign = async (s: CprdSheet, memberId: string) => {
+  const setStaff = async (s: CprdSheet, next: { lead_id: string | null; helpers: string[] }, msg: string | null) => {
     try {
-      await api.updateCprdSheet(s.id, { lead_id: memberId })
-      const m = team.find((t) => t.id === memberId)
-      onToast(`${s.company_name} : ${m?.name || m?.email || 'responsable'} est prévenu.`)
-      onChanged()
+      await api.updateCprdSheet(s.id, next)
+      if (msg) onToast(msg)
+      return true
     } catch (e) {
       notice(errorMessage(e))
+      return false
+    } finally {
+      onChanged()
     }
   }
+
 
   if (!sheets.length)
     return (
@@ -386,7 +391,7 @@ function CompanyList({
                 {HAND_ICON[h.hand]} {h.label}
               </span>
             </Link>
-            <LeadChip sheet={s} team={team} admin={admin} onAssign={(id) => assign(s, id)} />
+            <StaffChip sheet={s} team={team} admin={admin} meId={meId} onChange={(next, msg) => setStaff(s, next, msg)} />
             {h.hand === 'us' ? (
               <Link to={`/cprd/s/${s.id}`} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[5px] bg-plan px-2 text-[0.8125rem] font-semibold text-white hover:brightness-110" title="Ouvrir pour valider">
                 ✅<span className="max-sm:hidden"> Valider</span>
@@ -433,23 +438,125 @@ function CompanyList({
   )
 }
 
-/** « 👤 Paul ▾ » : le responsable ; l'administrateur le change d'un clic */
-function LeadChip({ sheet, team, admin, onAssign }: { sheet: CprdSheet; team: CprdMember[]; admin: boolean; onAssign: (id: string) => void }) {
-  const name = sheet.lead ? sheet.lead.name.split(' ')[0] || sheet.lead.email : null
-  const label = name ? `👤 ${name}` : '👤 ?'
-  if (!admin) return null
-  if (team.length < 2) return <span className={cx('hidden shrink-0 text-[0.75rem] sm:inline', name ? 'text-ink-3' : 'font-semibold text-warn')} title={sheet.lead ? `Responsable : ${sheet.lead.name}` : 'Sans responsable'}>{label}</span>
+/**
+ * « 👤 Paul +1 ▾ » : les responsables de l'entreprise. L'administrateur en coche plusieurs (le menu reste ouvert ;
+ * état local et écritures en file, pour que des clics rapides ne s'écrasent pas) ; ⭐ marque l'interlocuteur, nommé
+ * dans les e-mails à l'entreprise, ☆ en fait un autre l'interlocuteur. Collaborateur : lecture seule.
+ */
+function StaffChip({
+  sheet,
+  team,
+  admin,
+  meId,
+  onChange,
+}: {
+  sheet: CprdSheet
+  team: CprdMember[]
+  admin: boolean
+  meId: string
+  onChange: (next: { lead_id: string | null; helpers: string[] }, msg: string | null) => Promise<boolean>
+}) {
+  const fromSheet = () => ({ lead_id: sheet.lead?.id ?? null, helpers: (sheet.helpers ?? []).map((h) => h.id) })
+  const [cur, setCur] = useState(fromSheet)
+  const pending = useRef(0)
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const latest = useRef(fromSheet)
+  useEffect(() => {
+    latest.current = fromSheet
+  })
+  const key = `${sheet.lead?.id ?? ''}|${(sheet.helpers ?? []).map((h) => h.id).join(',')}`
+  useEffect(() => {
+    if (!pending.current) setCur(latest.current())
+  }, [key])
+
+  const nameOf = (id: string | null) => {
+    const m = team.find((t) => t.id === id)
+    return m ? m.name || m.email : ''
+  }
+  const ids = [...(cur.lead_id ? [cur.lead_id] : []), ...cur.helpers]
+  const first = ids.length ? nameOf(ids[0]).split(' ')[0] || (sheet.lead?.name ?? '') : ''
+  const label = ids.length ? `👤 ${first}${ids.length > 1 ? ` +${ids.length - 1}` : ''}` : '👤 ?'
+  const tone = ids.length ? 'text-ink-2' : 'font-semibold text-warn'
+
+  if (!admin || team.length < 2) {
+    if (!admin && ids.length < 2) return null
+    return (
+      <span className={cx('hidden shrink-0 text-[0.75rem] sm:inline', tone)} title={ids.map(nameOf).join(', ') || 'Sans responsable'}>
+        {label}
+      </span>
+    )
+  }
+
+  const apply = (next: { lead_id: string | null; helpers: string[] }, msg: string | null) => {
+    setCur(next)
+    pending.current++
+    queue.current = queue.current.then(async () => {
+      const ok = await onChange(next, msg)
+      if (!--pending.current && !ok) setCur(latest.current())
+    })
+  }
+  const toggle = (m: CprdMember) => {
+    const next = toggleStaff(cur.lead_id, cur.helpers, m.id)
+    if (!next) return
+    const added = next.lead_id === m.id ? !ids.includes(m.id) : next.helpers.includes(m.id)
+    const msg = added
+      ? m.user_id === meId
+        ? `${sheet.company_name} : vous en êtes responsable.`
+        : `${sheet.company_name} : ${m.name || m.email} fait partie des responsables.`
+      : next.lead_id !== cur.lead_id && next.lead_id
+        ? `⭐ ${sheet.company_name} : ${nameOf(next.lead_id)} devient l’interlocuteur.`
+        : null
+    apply(next, msg)
+  }
+  const promote = (m: CprdMember) =>
+    apply({ lead_id: m.id, helpers: [...cur.helpers.filter((h) => h !== m.id), ...(cur.lead_id ? [cur.lead_id] : [])] }, `⭐ ${sheet.company_name} : ${m.name || m.email} devient l’interlocuteur.`)
+
   return (
-    <Menu label={`Responsable de ${sheet.company_name} : ${sheet.lead?.name ?? 'aucun'}`} icon={<span className={cx('text-[0.75rem] font-medium whitespace-nowrap', name ? 'text-ink-2' : 'font-semibold text-warn')}>{label} ▾</span>}>
-      {(close) => (
+    <Menu label={`Responsables de ${sheet.company_name} : ${ids.map(nameOf).join(', ') || 'aucun'}`} icon={<span className={cx('text-[0.75rem] font-medium whitespace-nowrap', tone)}>{label} ▾</span>}>
+      {() => (
         <>
-          <p className="px-3 pt-1.5 pb-1 text-[0.6875rem] font-semibold text-ink-3">Responsable (nommé dans ses e-mails)</p>
-          {team.map((m) => (
-            <MenuItem key={m.id} icon={m.id === sheet.lead?.id ? <Check /> : <UserRound />} onClick={() => (close(), m.id !== sheet.lead?.id && onAssign(m.id))}>
-              {m.name || m.email}
-              <span className="ml-1 text-[0.75rem] text-ink-3">{m.is_owner ? '(vous)' : m.user_id ? '' : '(invité)'}</span>
-            </MenuItem>
-          ))}
+          <p className="px-3 pt-1.5 pb-1 text-[0.6875rem] font-semibold text-ink-3">👥 Responsables</p>
+          {team.map((m) => {
+            const isLead = m.id === cur.lead_id
+            const on = isLead || cur.helpers.includes(m.id)
+            const last = on && ids.length === 1
+            return (
+              <div key={m.id} className="flex items-center pr-1 hover:bg-paper">
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={on}
+                  disabled={last}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-3 text-left text-[0.875rem] disabled:cursor-default"
+                  onClick={() => toggle(m)}
+                >
+                  {last ? (
+                    <span className="grid size-4 shrink-0 place-items-center text-[0.75rem]" title="Seul responsable : ajoutez-en un autre avant de le retirer">
+                      🔒
+                    </span>
+                  ) : (
+                    <span className={cx('grid size-4 shrink-0 place-items-center rounded-[4px] border', on ? 'border-plan bg-plan text-white' : 'border-line')}>{on && <Check size={12} strokeWidth={3} />}</span>
+                  )}
+                  <span className="min-w-0 truncate">
+                    {m.name || m.email}
+                    <span className="ml-1 text-[0.75rem] text-ink-3">{m.user_id === meId ? '(vous)' : m.user_id ? '' : '(invité)'}</span>
+                  </span>
+                </button>
+                {isLead ? (
+                  <span className="grid size-8 shrink-0 place-items-center text-[0.9375rem]" title="Interlocuteur : nommé dans les e-mails à l’entreprise">
+                    ⭐
+                  </span>
+                ) : on ? (
+                  <button type="button" className="grid size-8 shrink-0 place-items-center rounded-[5px] text-[1rem] text-ink-3 hover:bg-plan-soft hover:text-plan" title="En faire l’interlocuteur de l’entreprise" aria-label={`Faire de ${m.name || m.email} l’interlocuteur`} onClick={() => promote(m)}>
+                    ☆
+                  </button>
+                ) : (
+                  <span className="size-8 shrink-0" />
+                )}
+              </div>
+            )
+          })}
+          <p className="border-t border-line-2 px-3 pt-1.5 pb-1 text-[0.6875rem] whitespace-nowrap text-ink-3">⭐ nommé dans les e-mails · 🔔 alertes pour tous</p>
         </>
       )}
     </Menu>
@@ -486,7 +593,8 @@ function CompanyDialog({
     lot_id: sheet?.lot_id ?? '',
     contacts: (sheet?.contacts ?? (sheet?.company_email ? [sheet.company_email] : [])).join(', '),
     trigram: sheet?.trigram ?? '',
-    lead_id: sheet?.lead?.id ?? meMember?.id ?? '',
+    lead_id: sheet ? (sheet.lead?.id ?? '') : (meMember?.id ?? ''),
+    helpers: (sheet?.helpers ?? []).map((h) => h.id),
     due_date: sheet?.due_date ?? addDays(todayIso(), 14),
     weekly: sheet?.weekly ?? true,
   })
@@ -498,8 +606,22 @@ function CompanyDialog({
   const [error, setError] = useState<string | null>(null)
   const emails = form.contacts.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
   const bad = emails.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
-  const set = (k: 'company_name' | 'lot_id' | 'contacts' | 'trigram' | 'lead_id' | 'due_date') => (e: { target: { value: string } }) =>
+  const set = (k: 'company_name' | 'lot_id' | 'contacts' | 'trigram' | 'due_date') => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: k === 'trigram' ? e.target.value.toUpperCase() : e.target.value }))
+  // Responsables : mêmes règles que le menu 👤 (le premier coché devient l'interlocuteur, on ne retire pas le dernier)
+  const toggleStaffIn = (id: string) =>
+    setForm((f) => {
+      const next = toggleStaff(f.lead_id || null, f.helpers, id)
+      return next ? { ...f, lead_id: next.lead_id ?? '', helpers: next.helpers } : f
+    })
+  const promote = (id: string) => setForm((f) => ({ ...f, lead_id: id, helpers: [...f.helpers.filter((h) => h !== id), ...(f.lead_id ? [f.lead_id] : [])] }))
+  const short = (m: CprdMember) => {
+    const [a, b] = (m.name || m.email).split(' ')
+    return b ? `${a} ${b[0]}.` : a
+  }
+  const staffIds = [...(form.lead_id ? [form.lead_id] : []), ...form.helpers]
+  const staffOrder = [...staffIds.map((id) => team.find((t) => t.id === id)).filter(Boolean), ...team.filter((t) => !staffIds.includes(t.id))] as CprdMember[]
+  const staffChanged = !!sheet && (form.lead_id !== (sheet.lead?.id ?? '') || form.helpers.join() !== (sheet.helpers ?? []).map((h) => h.id).join())
 
   const submit = async () => {
     if (bad.length) return setError(`Adresse invalide : ${bad[0]}`)
@@ -508,7 +630,7 @@ function CompanyDialog({
     try {
       const data = { company_name: form.company_name.trim(), lot_id: form.lot_id || null, contacts: emails, trigram: form.trigram.trim(), due_date: form.due_date || null }
       if (sheet) {
-        await api.updateCprdSheet(sheet.id, { ...data, weekly: form.weekly, ...(admin && form.lead_id && form.lead_id !== sheet.lead?.id ? { lead_id: form.lead_id } : {}) })
+        await api.updateCprdSheet(sheet.id, { ...data, weekly: form.weekly, ...(admin && form.lead_id && staffChanged ? { lead_id: form.lead_id, helpers: form.helpers } : {}) })
         onDone('Entreprise enregistrée.')
         onClose()
         return
@@ -519,7 +641,7 @@ function CompanyDialog({
         (await api.createCprdSheet({
           project_id: projectId,
           ...data,
-          ...(admin && form.lead_id ? { lead_id: form.lead_id } : {}),
+          ...(admin && form.lead_id ? { lead_id: form.lead_id, helpers: form.helpers } : {}),
           ...(model ? { ged_url: model.ged_url, parties: model.parties, visa_weeks: model.visa_weeks } : {}),
         }))
       setCreatedId(id)
@@ -584,24 +706,52 @@ function CompanyDialog({
         <Field label="E-mails de l’entreprise" htmlFor="cc-mail" className="sm:col-span-2" hint="Plusieurs adresses : séparez-les par une virgule.">
           <input id="cc-mail" className={cx('field py-1.5', bad.length > 0 && 'border-bad')} value={form.contacts} onChange={set('contacts')} placeholder="conducteur@plomberie-durand.fr, etudes@…" inputMode="email" />
         </Field>
-        <Field label="👤 Responsable" htmlFor="cc-lead">
-          <select id="cc-lead" className="field py-1.5" value={form.lead_id} onChange={set('lead_id')} disabled={!admin}>
-            {!form.lead_id && <option value="">Aucun</option>}
-            {team.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.email}
-                {m.user_id ? '' : ' (invité)'}
-              </option>
-            ))}
-          </select>
-        </Field>
+        {team.length > 1 && (
+          <fieldset className="grid gap-1 sm:col-span-2">
+            <legend className="mb-1 flex items-center gap-1 text-[0.8125rem] font-semibold text-ink-2">
+              👥 Responsables
+              <InfoTip>Tous reçoivent les alertes de l’entreprise et peuvent suivre son CPRD. ⭐ L’interlocuteur est nommé dans les e-mails à l’entreprise ; ☆ pour le changer.</InfoTip>
+            </legend>
+            {admin ? (
+              <span className="flex flex-wrap gap-1">
+                {staffOrder.map((m) => {
+                  const isLead = m.id === form.lead_id
+                  const on = isLead || form.helpers.includes(m.id)
+                  const last = on && staffIds.length === 1
+                  return (
+                    <span key={m.id} className={cx('inline-flex items-center rounded-full border text-[0.8125rem]', on ? 'border-plan bg-plan-soft font-semibold text-plan' : 'border-line-2 text-ink-2')}>
+                      <button type="button" aria-pressed={on} disabled={last} title={last ? 'Seul responsable' : undefined} className="inline-flex items-center gap-1 py-0.5 pr-1 pl-2 disabled:cursor-default" onClick={() => toggleStaffIn(m.id)}>
+                        {last ? <span className="text-[0.6875rem]">🔒</span> : on ? <Check size={13} strokeWidth={3} /> : <Plus size={13} />}
+                        {short(m)}
+                        {!m.user_id && <span className="font-normal text-ink-3">(invité)</span>}
+                      </button>
+                      {isLead ? (
+                        <span className="pr-2" title="Interlocuteur : nommé dans les e-mails à l’entreprise">
+                          ⭐
+                        </span>
+                      ) : on ? (
+                        <button type="button" className="pr-2 pl-0.5 text-ink-3 hover:text-plan" title="En faire l’interlocuteur" aria-label={`Faire de ${m.name || m.email} l’interlocuteur`} onClick={() => promote(m.id)}>
+                          ☆
+                        </button>
+                      ) : (
+                        <span className="pr-1" />
+                      )}
+                    </span>
+                  )
+                })}
+              </span>
+            ) : (
+              <span className="text-[0.875rem] text-ink-2">{staffOrder.filter((m) => staffIds.includes(m.id)).map((m) => `${short(m)}${m.id === form.lead_id ? ' ⭐' : ''}`).join(', ') || 'Aucun'}</span>
+            )}
+          </fieldset>
+        )}
         <Field label="CPRD à rendre avant le" htmlFor="cc-due">
           <input id="cc-due" type="date" className="field py-1.5" value={form.due_date ?? ''} onChange={set('due_date')} />
         </Field>
         {sheet ? (
-          <label className="flex items-center gap-2 text-[0.875rem] sm:col-span-2">
+          <label className="flex items-center gap-2 text-[0.875rem] sm:self-end sm:pb-2">
             <input type="checkbox" className="size-4 accent-[var(--color-plan)]" checked={form.weekly} onChange={(e) => setForm((f) => ({ ...f, weekly: e.target.checked }))} />
-            Relance du lundi pour cette entreprise
+            Relance du lundi
             <InfoTip>Le lundi à 8 h, un point lui part seulement s’il y a quelque chose à faire, et jamais moins de 3 jours après un autre e-mail.</InfoTip>
           </label>
         ) : (

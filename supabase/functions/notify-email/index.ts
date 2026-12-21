@@ -352,7 +352,7 @@ async function sendCprdMail(sb: any, key: string, id: string) {
   const owner = await profile(pr.owner_id)
 
   const sheetInfo = async (sid: string) => {
-    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, lead_id, due_date').eq('id', sid).maybeSingle()
+    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, lead_id, helpers, due_date').eq('id', sid).maybeSingle()
     if (!s) return null
     const { data: lot } = s.lot_id ? await sb.from('lots').select('code, name').eq('id', s.lot_id).maybeSingle() : { data: null }
     const { data: mem } = await sb.from('cprd_members').select('user_id').eq('sheet_id', sid)
@@ -381,12 +381,17 @@ async function sendCprdMail(sb: any, key: string, id: string) {
     if (!t) return skip('destinataire')
     to = [(t.user_id ? await emailOf(t.user_id) : null) ?? t.email]
     const ids: string[] = m.kind === 'to_validate' ? [m.sheet_id] : (m.data?.sheets ?? [])
-    const infos = (await Promise.all(ids.slice(0, 30).map((x) => sheetInfo(x)))).filter(Boolean)
+    let infos = (await Promise.all(ids.slice(0, 30).map((x) => sheetInfo(x)))).filter(Boolean)
+    // Attribution : seulement les entreprises dont il est encore responsable (une case décochée entre-temps n'écrit pas)
+    if (m.kind === 'assigned') {
+      infos = infos.filter((s) => s!.lead_id === m.to_member || ((s!.helpers ?? []) as string[]).includes(m.to_member))
+      if (!infos.length) return skip('plus attribué')
+    }
     const first = infos[0]
     content = (composeCprdMail as (c: unknown) => MailContent | null)({
       kind: m.kind, project: pr.name, lot: first?.lot ?? null, company: first?.company_name ?? '', eg, lead: null, sender: who, message: m.message ?? '',
       due: null, today, role: t.role,
-      sheets: infos.map((s) => ({ company: s!.company_name, lot: s!.lot, state: handOf(s!, today).label })),
+      sheets: infos.map((s) => ({ company: s!.company_name, lot: s!.lot, state: handOf(s!, today).label, lead: s!.lead_id === m.to_member })),
       docs: first ? pointOf(first.rows, first.parties, first.status, today).total : 0,
     })
     url = m.kind === 'team' ? `${SITE}/#/cprd/equipe/${t.token}` : m.kind === 'to_validate' && first ? `${SITE}/#/cprd/s/${first.id}` : `${SITE}/#/cprd/p/${pr.id}`

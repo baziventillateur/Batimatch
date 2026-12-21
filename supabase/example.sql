@@ -2565,6 +2565,9 @@ values (1, $exemple${
     }
    ],
    "lead": "paul",
+   "helpers": [
+    "sophie"
+   ],
    "mails": [
     {
      "kind": "invite",

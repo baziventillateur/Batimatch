@@ -47,6 +47,8 @@ export interface ExampleCprd {
   created: number
   /** Responsable dans l'équipe (clé de EXAMPLE_CPRD_TEAM) ; null : le propriétaire du projet */
   lead: string | null
+  /** Co-responsables (clés de EXAMPLE_CPRD_TEAM) */
+  helpers?: string[]
   /** Journal des e-mails déjà envoyés à l'entreprise (en jours relatifs) */
   mails: { kind: 'invite' | 'point' | 'weekly'; at: number; auto?: boolean; message?: string }[]
   rows: ExampleCprdRow[]
@@ -243,7 +245,7 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
     created: number,
     specs: Spec[],
     notes: ExampleCprdNote[] = [],
-    opts: { member?: boolean; ged?: boolean; lead?: string; mails?: ExampleCprd['mails'] } = {},
+    opts: { member?: boolean; ged?: boolean; lead?: string; helpers?: string[]; mails?: ExampleCprd['mails'] } = {},
   ): ExampleCprd => ({
     key,
     lot,
@@ -259,6 +261,7 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
     rows: cprdRows(key, trigram, co.company_name, created + 2, specs),
     notes,
     lead: opts.lead ?? null,
+    ...(opts.helpers ? { helpers: opts.helpers } : {}),
     mails: [{ kind: 'invite', at: created }, ...(opts.mails ?? [])],
   })
   const C = companies
@@ -269,7 +272,7 @@ export function buildExampleCprd(companies: Record<'vexin' | 'oise' | 'toits' | 
       { row: 'go-05', party: null, body: 'Indice C visé par tous : on peut lancer le coulage des longrines.', at: -16 },
       { row: 'go-09', party: 'BC', body: 'Refus BC : recouvrements insuffisants en pied de voile (axe C). Reprendre et rediffuser à l’indice B.', at: -18 },
       { row: 'go-12', party: null, body: 'Relancé par téléphone : diffusion promise pour la fin de semaine.', at: -1 },
-    ], { lead: 'paul', mails: [{ kind: 'weekly', at: -7, auto: true }, { kind: 'point', at: -2, message: 'Merci de diffuser les coffrages et armatures du RDC cette semaine : le ferrailleur attend.' }] }),
+    ], { lead: 'paul', helpers: ['sophie'], mails: [{ kind: 'weekly', at: -7, auto: true }, { kind: 'point', at: -2, message: 'Merci de diffuser les coffrages et armatures du RDC cette semaine : le ferrailleur attend.' }] }),
     sheet('vrd', 'vrd', C.vexin, 'VTP', 'validated', -74, vrd(), [
       { row: 'vrd-05-a', party: 'MOEX', body: 'Refus : tracé Enedis à reprendre selon la convention de raccordement.', at: -30 },
       { row: 'vrd-07', party: null, body: 'Retard : attente des cotes de seuil de l’architecte. Relance envoyée.', at: -13 },

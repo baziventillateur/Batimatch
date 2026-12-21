@@ -144,7 +144,7 @@ export async function callTool(key: string, content: Block[], tool: { name: stri
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, tools: [tool], tool_choice: { type: 'tool', name: tool.name }, messages: [{ role: 'user', content }] }),
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, tools: [tool], tool_choice: { type: 'auto' }, messages: [{ role: 'user', content }] }),
     })
   } catch {
     throw new AiError('ai_timeout')

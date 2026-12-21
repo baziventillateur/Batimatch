@@ -92,6 +92,8 @@ export interface CprdSheet {
   company_seen_at?: string | null
   /** Responsable du CPRD dans l'équipe de l'entreprise générale */
   lead?: CprdLead | null
+  /** Co-responsables (équipe de l'entreprise générale) : mêmes droits et mêmes alertes que l'interlocuteur */
+  helpers?: CprdLead[]
   /** Dernier e-mail d'action envoyé à l'entreprise (invitation, point, relance du lundi) */
   last_mail?: { at: string; kind: CprdMailKind; status: string; by: string } | null
   /** Relances du lundi envoyées depuis la dernière action de l'entreprise */
@@ -109,6 +111,27 @@ export interface CprdLead {
   user_id: string | null
   name: string
   phone?: string | null
+}
+
+/** Responsables d'une entreprise : l'interlocuteur d'abord, puis les co-responsables */
+export const staffOf = (s: Pick<CprdSheet, 'lead' | 'helpers'>): CprdLead[] => [...(s.lead ? [s.lead] : []), ...(s.helpers ?? [])]
+
+/**
+ * Ajouter ou retirer un membre des responsables d'une entreprise. Sans interlocuteur, le premier ajouté le devient ;
+ * si l'on retire l'interlocuteur, le premier co-responsable prend sa place ; null : on ne retire pas le dernier.
+ */
+export function toggleStaff(lead: string | null, helpers: string[], id: string): { lead_id: string | null; helpers: string[] } | null {
+  if (id === lead) return helpers.length ? { lead_id: helpers[0], helpers: helpers.slice(1) } : null
+  if (helpers.includes(id)) return { lead_id: lead, helpers: helpers.filter((h) => h !== id) }
+  return lead ? { lead_id: lead, helpers: [...helpers, id] } : { lead_id: id, helpers }
+}
+
+/** « Paul », « Paul +1 » : les responsables en bref */
+export const staffLabel = (s: Pick<CprdSheet, 'lead' | 'helpers'>): string | null => {
+  const all = staffOf(s)
+  if (!all.length) return null
+  const first = all[0].name.split(' ')[0] || all[0].email
+  return all.length > 1 ? `${first} +${all.length - 1}` : first
 }
 
 /** Membre de l'équipe CPRD d'un projet (entreprise générale) */

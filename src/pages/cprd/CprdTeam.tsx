@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Building2, Copy, Mail, MoreHorizontal, Trash2, UserPlus } from 'lucide-react'
 import { api, errorMessage } from '../../data'
-import type { CprdMember, CprdSheet } from '../../lib/cprd'
+import { staffOf, toggleStaff, type CprdMember, type CprdSheet } from '../../lib/cprd'
 import { Button, Dialog, Field, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { notice } from '../../components/confirm'
 import { copyText, ago } from './CprdProject'
@@ -32,7 +32,7 @@ export function TeamTab({
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<CprdMember | null>(null)
   const [assigning, setAssigning] = useState<CprdMember | null>(null)
-  const companies = (m: CprdMember) => sheets.filter((s) => s.lead?.id === m.id)
+  const companies = (m: CprdMember) => sheets.filter((s) => staffOf(s).some((x) => x.id === m.id))
 
   const invite = async (e?: string, r?: 'admin' | 'member') => {
     const to = (e ?? email).trim()
@@ -80,16 +80,6 @@ export function TeamTab({
                     {m.name && m.email ? `${m.email} · ` : ''}
                     {m.user_id ? (m.phone ? m.phone : '✓ actif') : `✉️ invité ${ago(m.created_at)}`}
                   </span>
-                  {cs.length > 0 && (
-                    <span className="mt-0.5 flex flex-wrap gap-1">
-                      {cs.slice(0, 5).map((s) => (
-                        <span key={s.id} className="rounded-full bg-paper px-1.5 text-[0.6875rem] whitespace-nowrap text-ink-2">
-                          {s.company_name}
-                        </span>
-                      ))}
-                      {cs.length > 5 && <span className="text-[0.6875rem] text-ink-3">+{cs.length - 5}</span>}
-                    </span>
-                  )}
                 </span>
                 {m.is_owner ? (
                   <span className="rounded-full bg-plan-soft px-2 py-0.5 text-[0.7188rem] font-semibold text-plan">👑 Propriétaire</span>
@@ -100,6 +90,25 @@ export function TeamTab({
                   </select>
                 ) : (
                   <span className="text-[0.75rem] text-ink-3">{m.role === 'admin' ? '👑 Admin' : '👤 Collaborateur'}</span>
+                )}
+                {(cs.length > 0 || admin) && (
+                  <span className="order-last flex basis-full flex-wrap items-center gap-1 pl-10">
+                    {cs.slice(0, 3).map((s) => {
+                      const lead = s.lead?.id === m.id
+                      return (
+                        <span key={s.id} className="rounded-full bg-paper px-1.5 text-[0.6875rem] whitespace-nowrap text-ink-2" title={lead ? 'Interlocuteur de l’entreprise' : 'Co-responsable'}>
+                          {lead ? (staffOf(s).length > 1 ? '⭐ ' : '') : '👥 '}
+                          {s.company_name}
+                        </span>
+                      )
+                    })}
+                    {cs.length > 3 && <span className="text-[0.6875rem] text-ink-3">+{cs.length - 3}</span>}
+                    {admin && sheets.length > 0 && (
+                      <button type="button" className="rounded-full border border-dashed border-plan/50 px-1.5 text-[0.6875rem] font-semibold text-plan hover:bg-plan-soft" onClick={() => setAssigning(m)}>
+                        🏢 Attribuer
+                      </button>
+                    )}
+                  </span>
                 )}
                 {admin && (
                   <Menu label={`Actions pour ${m.name || m.email}`} icon={<MoreHorizontal size={18} />}>
@@ -162,7 +171,7 @@ export function TeamTab({
               <Button variant="primary" type="submit" className="flex-1" disabled={busy || !email.trim()} icon={busy ? <Spinner /> : undefined}>
                 ✉️ Inviter
               </Button>
-              <InfoTip>Il reçoit un e-mail et se connecte avec cette adresse. Attribuez-lui ensuite ses entreprises (menu ••• de sa ligne, ou 👤 sur chaque entreprise).</InfoTip>
+              <InfoTip>Il reçoit un e-mail et se connecte avec cette adresse. Attribuez-lui ensuite ses entreprises : 🏢 Attribuer sur sa ligne, ou 👤 sur chaque entreprise. Une entreprise peut avoir plusieurs responsables.</InfoTip>
             </span>
           </form>
         </section>
@@ -173,18 +182,18 @@ export function TeamTab({
           sheets={sheets}
           owner={team.find((t) => t.is_owner) ?? null}
           onClose={() => setAssigning(null)}
-          onDone={(n) => {
+          onDone={(added, removed) => {
             setAssigning(null)
-            onToast(`${assigning.name || assigning.email} : ${n} entreprise${n > 1 ? 's' : ''} attribuée${n > 1 ? 's' : ''}.`)
-            onChanged()
+            onToast(`${assigning.name || assigning.email} : ${[added && `+${added} entreprise${added > 1 ? 's' : ''}`, removed && `−${removed}`].filter(Boolean).join(' · ')}.`)
           }}
+          onChanged={onChanged}
         />
       )}
       {removing && (
         <RemoveDialog
           member={removing}
           team={team}
-          count={companies(removing).length}
+          count={sheets.filter((s) => s.lead?.id === removing.id && staffOf(s).length === 1).length}
           onClose={() => setRemoving(null)}
           onDone={() => {
             setRemoving(null)
@@ -233,7 +242,7 @@ function RemoveDialog({ member, team, count, onClose, onDone }: { member: CprdMe
         {count > 0 && (
           <label className="grid gap-1">
             <span className="font-semibold">
-              Ses {count} CPRD passent à
+              {count > 1 ? `Les ${count} entreprises dont il est seul responsable passent à` : 'L’entreprise dont il est seul responsable passe à'}
             </span>
             <select className="field py-1.5" value={to} onChange={(e) => setTo(e.target.value)}>
               {others.map((t) => (
@@ -249,25 +258,47 @@ function RemoveDialog({ member, team, count, onClose, onDone }: { member: CprdMe
   )
 }
 
-/** Attribuer des entreprises à un membre : celles qu'on décoche repassent au propriétaire */
-function AssignDialog({ member, sheets, owner, onClose, onDone }: { member: CprdMember; sheets: CprdSheet[]; owner: CprdMember | null; onClose: () => void; onDone: (n: number) => void }) {
-  const [picked, setPicked] = useState(() => new Set(sheets.filter((s) => s.lead?.id === member.id).map((s) => s.id)))
+/**
+ * Attribuer des entreprises à un membre : il s'ajoute à leurs responsables (sans en retirer personne). Décoché, il les
+ * quitte ; s'il en était le seul responsable, l'entreprise repasse au propriétaire (le propriétaire seul ne se retire pas).
+ */
+function AssignDialog({
+  member,
+  sheets,
+  owner,
+  onClose,
+  onDone,
+  onChanged,
+}: {
+  member: CprdMember
+  sheets: CprdSheet[]
+  owner: CprdMember | null
+  onClose: () => void
+  onDone: (added: number, removed: number) => void
+  onChanged: () => void
+}) {
+  const isStaff = (s: CprdSheet) => staffOf(s).some((x) => x.id === member.id)
+  const sole = (s: CprdSheet) => isStaff(s) && staffOf(s).length === 1
+  const [picked, setPicked] = useState(() => new Set(sheets.filter(isStaff).map((s) => s.id)))
   const [busy, setBusy] = useState(false)
+  const changes = sheets.filter((s) => picked.has(s.id) !== isStaff(s))
+  const sorted = [...sheets].sort((a, b) => (a.lot_name ?? '~').localeCompare(b.lot_name ?? '~', 'fr', { numeric: true }) || a.company_name.localeCompare(b.company_name, 'fr'))
   const go = async () => {
     setBusy(true)
     try {
-      for (const s of sheets) {
-        const was = s.lead?.id === member.id
-        const now = picked.has(s.id)
-        if (now && !was) await api.updateCprdSheet(s.id, { lead_id: member.id })
-        if (!now && was && owner && owner.id !== member.id) await api.updateCprdSheet(s.id, { lead_id: owner.id })
+      for (const s of changes) {
+        const next = toggleStaff(s.lead?.id ?? null, (s.helpers ?? []).map((h) => h.id), member.id) ?? (owner && owner.id !== member.id ? { lead_id: owner.id, helpers: [] } : null)
+        if (next) await api.updateCprdSheet(s.id, next)
       }
-      onDone(picked.size)
+      onDone(changes.filter((s) => picked.has(s.id)).length, changes.filter((s) => !picked.has(s.id)).length)
     } catch (e) {
       notice(errorMessage(e))
       setBusy(false)
+    } finally {
+      onChanged()
     }
   }
+  const ownerFirst = owner ? (owner.name || owner.email).split(' ')[0] : 'le propriétaire'
   return (
     <Dialog
       open
@@ -278,35 +309,58 @@ function AssignDialog({ member, sheets, owner, onClose, onDone }: { member: Cprd
           <Button variant="ghost" onClick={onClose}>
             Annuler
           </Button>
-          <Button variant="primary" disabled={busy} icon={busy ? <Spinner /> : undefined} onClick={go}>
-            Enregistrer
+          <Button variant="primary" disabled={busy || !changes.length} icon={busy ? <Spinner /> : undefined} onClick={go}>
+            Enregistrer{changes.length ? ` (${changes.length})` : ''}
           </Button>
         </>
       }
     >
-      <p className="mb-2 text-[0.8125rem] text-ink-2">Il devient leur responsable : leurs alertes lui arrivent et son nom figure dans leurs e-mails.</p>
+      <p className="mb-2 flex items-center gap-1 text-[0.8125rem] text-ink-2">
+        ☑️ ses entreprises · les autres responsables restent
+        <InfoTip>Cocher l’ajoute aux responsables de l’entreprise : il reçoit ses alertes, sans retirer personne. Décocher le retire ; s’il était seul, l’entreprise repasse à {ownerFirst}.</InfoTip>
+      </p>
       <ul className="max-h-[50vh] divide-y divide-line-2 overflow-y-auto rounded-[8px] border border-line-2 text-[0.875rem]">
-        {sheets.map((s) => (
-          <li key={s.id}>
-            <label className="flex items-center gap-2 px-2.5 py-1.5">
-              <input
-                type="checkbox"
-                className="size-4 accent-[var(--color-plan)]"
-                checked={picked.has(s.id)}
-                onChange={() => setPicked((cur) => {
-                  const n = new Set(cur)
-                  if (n.has(s.id)) n.delete(s.id)
-                  else n.add(s.id)
-                  return n
-                })}
-              />
-              <span className="min-w-0 flex-1 truncate">{s.company_name}</span>
-              {s.lead && s.lead.id !== member.id && <span className="shrink-0 text-[0.75rem] text-ink-3">👤 {s.lead.name.split(' ')[0]}</span>}
-            </label>
-          </li>
-        ))}
+        {sorted.map((s) => {
+          const on = picked.has(s.id)
+          const locked = sole(s) && member.id === owner?.id
+          const others = staffOf(s).filter((x) => x.id !== member.id)
+          const lot = s.lot_name ? s.lot_name.split(' – ')[0].replace(/^Lot\s*/i, 'L') : ''
+          return (
+            <li key={s.id}>
+              <label className={cx('flex items-center gap-2 px-2.5 py-1.5', locked && 'cursor-default')}>
+                {locked ? (
+                  <span className="grid size-4 place-items-center text-[0.75rem]">🔒</span>
+                ) : (
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-[var(--color-plan)]"
+                    checked={on}
+                    onChange={() =>
+                      setPicked((cur) => {
+                        const n = new Set(cur)
+                        if (n.has(s.id)) n.delete(s.id)
+                        else n.add(s.id)
+                        return n
+                      })
+                    }
+                  />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {lot && <span className="text-[0.75rem] text-ink-3">{lot} · </span>}
+                  {s.company_name}
+                </span>
+                {locked ? (
+                  <span className="shrink-0 text-[0.75rem] text-ink-3">seul</span>
+                ) : !on && sole(s) ? (
+                  <span className="shrink-0 text-[0.75rem] font-semibold text-warn">→ {ownerFirst}</span>
+                ) : (
+                  others.length > 0 && <span className="max-w-[45%] shrink-0 truncate text-[0.75rem] text-ink-3">👤 {others.map((x) => x.name.split(' ')[0] || x.email).join(', ')}</span>
+                )}
+              </label>
+            </li>
+          )
+        })}
       </ul>
     </Dialog>
   )
 }
-
