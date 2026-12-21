@@ -1730,3 +1730,14 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-tabbtn:hover { color: var(--color-ink); }
 .cprd-tabbtn.is-on { border-color: var(--color-plan); color: var(--color-ink); }
 
+/* Pastilles d'initiales : teinte propre à chaque personne (--av), lisible en clair comme en sombre */
+.avatar {
+  background: hsl(var(--av, 212) 62% 90%);
+  color: hsl(var(--av, 212) 55% 27%);
+}
+@media screen {
+  :root[data-theme='dark'] .avatar {
+    background: hsl(var(--av, 212) 32% 27%);
+    color: hsl(var(--av, 212) 70% 86%);
+  }
+}

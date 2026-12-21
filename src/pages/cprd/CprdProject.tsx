@@ -6,7 +6,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { addDays, fmtFr, fmtShort, inviteUrl, kpis, staffOf, todayIso, toggleStaff, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
+import { addDays, fmtFr, fmtShort, inviteUrl, kpis, staffOf, todayIso, toggleStaff, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge, type Hand, type HandInfo } from '../../lib/cprdMail'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
@@ -14,6 +14,10 @@ import { DocBar, StatusChip } from './parts'
 import { SendDialog, recentMail } from './SendDialog'
 import { TeamTab } from './CprdTeam'
 import { InfoTip } from './IndiceDialog'
+import { Avatar, AvatarStack } from '../../components/Avatar'
+import { StaffAvatars } from './Staff'
+import { personName, shortName } from '../../lib/person'
+import { useProjectContext } from '../../lib/projectContext'
 
 const CprdDashboard = lazy(() => import('./CprdDashboard'))
 
@@ -58,13 +62,16 @@ export default function CprdProject() {
   const [params, setParams] = useSearchParams()
   const [sheets, setSheets] = useState<CprdSheet[] | null>(null)
   const [info, setInfo] = useState<CprdProjectInfo | null | undefined>(undefined)
+  // Le bouton Consultation du bandeau ramène au même projet (si on en est propriétaire)
+  const setCtx = useProjectContext((x) => x.set)
   const [team, setTeam] = useState<CprdMember[]>([])
   const [project, setProject] = useState<ProjectListItem | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<CprdSheet | 'new' | null>(null)
   const [sending, setSending] = useState<{ ids: string[]; all: boolean } | null>(null)
   const [log, setLog] = useState<CprdSheet | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToastState] = useState<{ text: string; undo?: () => void } | null>(null)
+  const setToast = useCallback((text: string | null, undo?: () => void) => setToastState(text ? { text, undo } : null), [])
   const [quick, setQuick] = useState<Quick | null>(null)
   const today = todayIso()
 
@@ -75,19 +82,21 @@ export default function CprdProject() {
         setProject(own)
         // Projet à soi sans CPRD encore : on démarre en administrateur
         const mineNew = own && own.project.owner_id === profile?.id ? { id: pid, name: own.project.name, is_example: !!own.project.is_example, role: 'admin' as const, owner: true, weekly: true, paused_until: null } : null
-        setInfo(ps.find((p) => p.id === pid) ?? mineNew)
+        const found = ps.find((p) => p.id === pid) ?? mineNew
+        setInfo(found)
+        if (found) setCtx({ pid, name: found.name, consult: !!found.owner, cprd: true })
         setSheets(xs.filter((s) => s.project_id === pid && s.role === 'owner'))
       },
       (e) => setError(errorMessage(e)),
     )
     api.listCprdTeam(pid).then(setTeam, () => setTeam([]))
-  }, [pid, profile?.id])
+  }, [pid, profile?.id, setCtx])
   useEffect(load, [load])
   useEffect(() => {
     if (!toast) return
-    const t = window.setTimeout(() => setToast(null), 4500)
+    const t = window.setTimeout(() => setToast(null), toast.undo ? 7000 : 4500)
     return () => window.clearTimeout(t)
-  }, [toast])
+  }, [toast, setToast])
 
   const admin = info?.role === 'admin'
   const tab = ((params.get('t') as Tab | null) ?? 'entreprises') as Tab
@@ -139,13 +148,12 @@ export default function CprdProject() {
   return (
     <div className="mx-auto flex max-w-[1100px] flex-col gap-3">
       <Link to="/cprd" className="inline-flex items-center gap-1 self-start text-[0.8438rem] text-ink-2 hover:text-ink">
-        <ChevronLeft size={15} /> CPRD
+        <ChevronLeft size={15} /> Mes projets
       </Link>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[0.75rem] font-semibold text-ink-3">
-            CPRD du projet · {admin ? '👑 Administrateur' : '👤 Collaborateur'}
-            {info.is_example ? ' · projet exemple : aucun e-mail ne part' : ''}
+            {[project?.project.reference, admin ? '👑 Admin' : '👤 Collaborateur', info.is_example && 'projet exemple : aucun e-mail ne part'].filter(Boolean).join(' · ')}
           </p>
           <h1 className="truncate font-title text-[1.625rem] leading-none font-bold sm:text-[2rem]">{info.name}</h1>
         </div>
@@ -260,9 +268,22 @@ export default function CprdProject() {
       )}
       {log && <MailLogDialog sheet={log} onClose={() => setLog(null)} />}
       {toast && (
-        <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-[10px] bg-night px-3.5 py-2 text-[0.875rem] text-white shadow-lg">
+        <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-50 flex w-max max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-[10px] bg-night px-3.5 py-2 text-[0.875rem] text-white shadow-lg">
           <Check size={15} className="shrink-0 text-good" />
-          <span className="min-w-0">{toast}</span>
+          <span className="min-w-0">{toast.text}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              className="pointer-events-auto -my-1 -mr-1.5 shrink-0 rounded-[6px] px-2 py-1 font-semibold text-marker hover:bg-white/10"
+              onClick={() => {
+                const undo = toast.undo
+                setToast(null)
+                undo?.()
+              }}
+            >
+              Annuler
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -274,6 +295,8 @@ const lotsFromSheets = (sheets: CprdSheet[]) => {
   for (const s of sheets) if (s.lot_id && s.lot_name && !seen.has(s.lot_id)) seen.set(s.lot_id, { id: s.lot_id, name: s.lot_name, code: '', due_date: null })
   return [...seen.values()]
 }
+
+type Staff = { lead_id: string | null; helpers: string[] }
 
 // ─── Liste des entreprises, triées par urgence (« la main ») ───────────────────
 function CompanyList({
@@ -299,7 +322,7 @@ function CompanyList({
   onSend: (s: CprdSheet) => void
   onLog: (s: CprdSheet) => void
   onChanged: () => void
-  onToast: (t: string) => void
+  onToast: (t: string, undo?: () => void) => void
 }) {
   const { profile } = useAuth()
   const meId = profile?.id ?? ''
@@ -331,10 +354,10 @@ function CompanyList({
       setTimeout(() => setCopied(null), 1800)
     }
   }
-  const setStaff = async (s: CprdSheet, next: { lead_id: string | null; helpers: string[] }, msg: string | null) => {
+  const setStaff = async (s: CprdSheet, next: Staff, msg: string | null, undo?: () => void) => {
     try {
       await api.updateCprdSheet(s.id, next)
-      if (msg) onToast(msg)
+      if (msg) onToast(msg, undo)
       return true
     } catch (e) {
       notice(errorMessage(e))
@@ -371,7 +394,9 @@ function CompanyList({
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate font-semibold">{s.company_name}</span>
-                  <StatusChip status={s.status} />
+                  <span className="max-sm:hidden">
+                    <StatusChip status={s.status} />
+                  </span>
                 </span>
                 <span className="block truncate text-[0.7812rem] text-ink-3 max-sm:hidden">
                   {[s.lot_name && lotText(s.lot_name), `${k.total} doc.`, k.next && `prochaine diffusion ${fmtShort(k.next)}`, s.last_mail && `✉️ ${ago(s.last_mail.at)}${s.last_mail.by === 'auto' ? ' (auto)' : ''}`]
@@ -379,11 +404,16 @@ function CompanyList({
                     .join(' · ')}
                 </span>
                 {/* Téléphone : qui doit agir d'abord, puis le dernier envoi */}
-                <span className="block truncate text-[0.7812rem] sm:hidden">
-                  <span className={cx('font-semibold', h.urgent ? 'text-bad' : h.hand === 'us' ? 'text-warn' : 'text-ink-2')}>
-                    {HAND_ICON[h.hand]} {h.label}
+                <span className="flex min-w-0 items-center gap-1.5 text-[0.7812rem] sm:hidden">
+                  <span className="[&>span]:px-1.5 [&>span]:py-0 [&>span]:text-[0.6875rem]">
+                    <StatusChip status={s.status} />
                   </span>
-                  <span className="text-ink-3">{s.last_mail ? ` · ✉️ ${ago(s.last_mail.at)}` : ''}</span>
+                  <span className="min-w-0 truncate">
+                    <span className={cx('font-semibold', h.urgent ? 'text-bad' : h.hand === 'us' ? 'text-warn' : 'text-ink-2')}>
+                      {HAND_ICON[h.hand]} {h.label}
+                    </span>
+                    <span className="text-ink-3">{s.last_mail ? ` · ✉️ ${ago(s.last_mail.at)}` : ''}</span>
+                  </span>
                 </span>
                 <DocBar k={k} className="mt-1 max-w-[320px]" />
               </span>
@@ -391,7 +421,7 @@ function CompanyList({
                 {HAND_ICON[h.hand]} {h.label}
               </span>
             </Link>
-            <StaffChip sheet={s} team={team} admin={admin} meId={meId} onChange={(next, msg) => setStaff(s, next, msg)} />
+            <StaffChip sheet={s} team={team} admin={admin} meId={meId} onChange={(next, msg, undo) => setStaff(s, next, msg, undo)} />
             {h.hand === 'us' ? (
               <Link to={`/cprd/s/${s.id}`} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[5px] bg-plan px-2 text-[0.8125rem] font-semibold text-white hover:brightness-110" title="Ouvrir pour valider">
                 ✅<span className="max-sm:hidden"> Valider</span>
@@ -454,10 +484,12 @@ function StaffChip({
   team: CprdMember[]
   admin: boolean
   meId: string
-  onChange: (next: { lead_id: string | null; helpers: string[] }, msg: string | null) => Promise<boolean>
+  onChange: (next: Staff, msg: string | null, undo?: () => void) => Promise<boolean>
 }) {
   const fromSheet = () => ({ lead_id: sheet.lead?.id ?? null, helpers: (sheet.helpers ?? []).map((h) => h.id) })
   const [cur, setCur] = useState(fromSheet)
+  // Ordre figé à l'ouverture du menu : rien ne bouge sous le doigt pendant qu'on coche
+  const [order, setOrder] = useState<string[]>([])
   const pending = useRef(0)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const latest = useRef(fromSheet)
@@ -469,59 +501,61 @@ function StaffChip({
     if (!pending.current) setCur(latest.current())
   }, [key])
 
+  // Membre de l'équipe, ou à défaut la fiche (responsable pas encore dans la liste chargée)
+  const personOf = (id: string): CprdLead | CprdMember | undefined => team.find((t) => t.id === id) ?? staffOf(sheet).find((x) => x.id === id)
   const nameOf = (id: string | null) => {
-    const m = team.find((t) => t.id === id)
-    return m ? m.name || m.email : ''
+    const m = id ? personOf(id) : undefined
+    return m ? personName(m) : ''
   }
   const ids = [...(cur.lead_id ? [cur.lead_id] : []), ...cur.helpers]
-  const first = ids.length ? nameOf(ids[0]).split(' ')[0] || (sheet.lead?.name ?? '') : ''
-  const label = ids.length ? `👤 ${first}${ids.length > 1 ? ` +${ids.length - 1}` : ''}` : '👤 ?'
-  const tone = ids.length ? 'text-ink-2' : 'font-semibold text-warn'
+  const people = ids.map(personOf).filter(Boolean) as (CprdLead | CprdMember)[]
 
   if (!admin || team.length < 2) {
     if (!admin && ids.length < 2) return null
-    return (
-      <span className={cx('hidden shrink-0 text-[0.75rem] sm:inline', tone)} title={ids.map(nameOf).join(', ') || 'Sans responsable'}>
-        {label}
-      </span>
-    )
+    return <StaffAvatars people={people} company={sheet.company_name} meId={meId} />
   }
 
-  const apply = (next: { lead_id: string | null; helpers: string[] }, msg: string | null) => {
+  const apply = (next: Staff, msg: string | null, undo?: () => void) => {
     setCur(next)
     pending.current++
     queue.current = queue.current.then(async () => {
-      const ok = await onChange(next, msg)
+      const ok = await onChange(next, msg, undo)
       if (!--pending.current && !ok) setCur(latest.current())
     })
   }
   const toggle = (m: CprdMember) => {
     const next = toggleStaff(cur.lead_id, cur.helpers, m.id)
     if (!next) return
+    const before = cur
     const added = next.lead_id === m.id ? !ids.includes(m.id) : next.helpers.includes(m.id)
-    const msg = added
-      ? m.user_id === meId
-        ? `${sheet.company_name} : vous en êtes responsable.`
-        : `${sheet.company_name} : ${m.name || m.email} fait partie des responsables.`
-      : next.lead_id !== cur.lead_id && next.lead_id
-        ? `⭐ ${sheet.company_name} : ${nameOf(next.lead_id)} devient l’interlocuteur.`
-        : null
-    apply(next, msg)
+    if (added) return apply(next, m.user_id === meId ? `${sheet.company_name} : vous en êtes responsable.` : `${sheet.company_name} : ${personName(m)} fait partie des responsables.`)
+    // Retrait : toujours annulable (un appui de trop sur la ligne suffit à retirer quelqu'un)
+    const lead = next.lead_id !== before.lead_id && next.lead_id ? ` · ⭐ ${nameOf(next.lead_id)} devient l’interlocuteur` : ''
+    apply(next, `${personName(m)} retiré des responsables de ${sheet.company_name}${lead}.`, () => apply(before, `${sheet.company_name} : responsables rétablis.`))
   }
   const promote = (m: CprdMember) =>
-    apply({ lead_id: m.id, helpers: [...cur.helpers.filter((h) => h !== m.id), ...(cur.lead_id ? [cur.lead_id] : [])] }, `⭐ ${sheet.company_name} : ${m.name || m.email} devient l’interlocuteur.`)
+    apply({ lead_id: m.id, helpers: [...cur.helpers.filter((h) => h !== m.id), ...(cur.lead_id ? [cur.lead_id] : [])] }, `⭐ ${sheet.company_name} : ${personName(m)} devient l’interlocuteur.`)
+  // Responsables d'abord (interlocuteur en tête), un trait, puis le reste de l'équipe
+  const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length + team.findIndex((t) => t.id === id))
+  const sorted = [...team].sort((a, b) => rank(a.id) - rank(b.id))
 
   return (
-    <Menu label={`Responsables de ${sheet.company_name} : ${ids.map(nameOf).join(', ') || 'aucun'}`} icon={<span className={cx('text-[0.75rem] font-medium whitespace-nowrap', tone)}>{label} ▾</span>}>
+    <Menu
+      wide
+      label={`Responsables de ${sheet.company_name} : ${ids.map(nameOf).join(', ') || 'aucun'}`}
+      icon={<AvatarStack people={people} empty="Attribuer un responsable" />}
+      onOpen={() => setOrder(ids)}
+    >
       {() => (
         <>
           <p className="px-3 pt-1.5 pb-1 text-[0.6875rem] font-semibold text-ink-3">👥 Responsables</p>
-          {team.map((m) => {
+          {sorted.map((m, i) => {
             const isLead = m.id === cur.lead_id
             const on = isLead || cur.helpers.includes(m.id)
             const last = on && ids.length === 1
+            const firstOther = i > 0 && i === order.filter((id) => team.some((t) => t.id === id)).length
             return (
-              <div key={m.id} className="flex items-center pr-1 hover:bg-paper">
+              <div key={m.id} className={cx('flex items-center pr-1 hover:bg-paper', firstOther && 'border-t border-line-2')}>
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -537,9 +571,13 @@ function StaffChip({
                   ) : (
                     <span className={cx('grid size-4 shrink-0 place-items-center rounded-[4px] border', on ? 'border-plan bg-plan text-white' : 'border-line')}>{on && <Check size={12} strokeWidth={3} />}</span>
                   )}
-                  <span className="min-w-0 truncate">
-                    {m.name || m.email}
-                    <span className="ml-1 text-[0.75rem] text-ink-3">{m.user_id === meId ? '(vous)' : m.user_id ? '' : '(invité)'}</span>
+                  <Avatar p={m} />
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate">
+                      {personName(m)}
+                      {m.user_id === meId && <span className="ml-1 text-[0.75rem] text-ink-3">(vous)</span>}
+                    </span>
+                    <span className="block truncate text-[0.7188rem] text-ink-3">{m.email}</span>
                   </span>
                 </button>
                 {isLead ? (
@@ -547,7 +585,7 @@ function StaffChip({
                     ⭐
                   </span>
                 ) : on ? (
-                  <button type="button" className="grid size-8 shrink-0 place-items-center rounded-[5px] text-[1rem] text-ink-3 hover:bg-plan-soft hover:text-plan" title="En faire l’interlocuteur de l’entreprise" aria-label={`Faire de ${m.name || m.email} l’interlocuteur`} onClick={() => promote(m)}>
+                  <button type="button" className="grid size-8 shrink-0 place-items-center rounded-[5px] text-[1rem] text-ink-3 hover:bg-plan-soft hover:text-plan" title="En faire l’interlocuteur de l’entreprise" aria-label={`Faire de ${personName(m)} l’interlocuteur`} onClick={() => promote(m)}>
                     ☆
                   </button>
                 ) : (
@@ -556,7 +594,7 @@ function StaffChip({
               </div>
             )
           })}
-          <p className="border-t border-line-2 px-3 pt-1.5 pb-1 text-[0.6875rem] whitespace-nowrap text-ink-3">⭐ nommé dans les e-mails · 🔔 alertes pour tous</p>
+          <p className="border-t border-line-2 px-3 pt-1.5 pb-1 text-[0.6875rem] text-ink-3">⭐ interlocuteur (nommé dans les e-mails) · ✓ reçoivent les alertes</p>
         </>
       )}
     </Menu>
@@ -615,10 +653,6 @@ function CompanyDialog({
       return next ? { ...f, lead_id: next.lead_id ?? '', helpers: next.helpers } : f
     })
   const promote = (id: string) => setForm((f) => ({ ...f, lead_id: id, helpers: [...f.helpers.filter((h) => h !== id), ...(f.lead_id ? [f.lead_id] : [])] }))
-  const short = (m: CprdMember) => {
-    const [a, b] = (m.name || m.email).split(' ')
-    return b ? `${a} ${b[0]}.` : a
-  }
   const staffIds = [...(form.lead_id ? [form.lead_id] : []), ...form.helpers]
   const staffOrder = [...staffIds.map((id) => team.find((t) => t.id === id)).filter(Boolean), ...team.filter((t) => !staffIds.includes(t.id))] as CprdMember[]
   const staffChanged = !!sheet && (form.lead_id !== (sheet.lead?.id ?? '') || form.helpers.join() !== (sheet.helpers ?? []).map((h) => h.id).join())
@@ -720,17 +754,17 @@ function CompanyDialog({
                   const last = on && staffIds.length === 1
                   return (
                     <span key={m.id} className={cx('inline-flex items-center rounded-full border text-[0.8125rem]', on ? 'border-plan bg-plan-soft font-semibold text-plan' : 'border-line-2 text-ink-2')}>
-                      <button type="button" aria-pressed={on} disabled={last} title={last ? 'Seul responsable' : undefined} className="inline-flex items-center gap-1 py-0.5 pr-1 pl-2 disabled:cursor-default" onClick={() => toggleStaffIn(m.id)}>
+                      <button type="button" aria-pressed={on} disabled={last} title={last ? 'Seul responsable' : m.email} className="inline-flex items-center gap-1 py-0.5 pr-1 pl-2 disabled:cursor-default" onClick={() => toggleStaffIn(m.id)}>
                         {last ? <span className="text-[0.6875rem]">🔒</span> : on ? <Check size={13} strokeWidth={3} /> : <Plus size={13} />}
-                        {short(m)}
-                        {!m.user_id && <span className="font-normal text-ink-3">(invité)</span>}
+                        <Avatar p={m} size="xs" />
+                        {shortName(m)}
                       </button>
                       {isLead ? (
                         <span className="pr-2" title="Interlocuteur : nommé dans les e-mails à l’entreprise">
                           ⭐
                         </span>
                       ) : on ? (
-                        <button type="button" className="pr-2 pl-0.5 text-ink-3 hover:text-plan" title="En faire l’interlocuteur" aria-label={`Faire de ${m.name || m.email} l’interlocuteur`} onClick={() => promote(m.id)}>
+                        <button type="button" className="pr-2 pl-0.5 text-ink-3 hover:text-plan" title="En faire l’interlocuteur" aria-label={`Faire de ${personName(m)} l’interlocuteur`} onClick={() => promote(m.id)}>
                           ☆
                         </button>
                       ) : (
@@ -741,7 +775,7 @@ function CompanyDialog({
                 })}
               </span>
             ) : (
-              <span className="text-[0.875rem] text-ink-2">{staffOrder.filter((m) => staffIds.includes(m.id)).map((m) => `${short(m)}${m.id === form.lead_id ? ' ⭐' : ''}`).join(', ') || 'Aucun'}</span>
+              <span className="text-[0.875rem] text-ink-2">{staffOrder.filter((m) => staffIds.includes(m.id)).map((m) => `${shortName(m)}${m.id === form.lead_id ? ' ⭐' : ''}`).join(', ') || 'Aucun'}</span>
             )}
           </fieldset>
         )}

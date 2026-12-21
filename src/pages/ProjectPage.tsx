@@ -17,6 +17,7 @@ import { ProjectForm } from './Home'
 import { Dossier } from '../components/Dossier'
 import { PendingFiles } from '../components/PendingFiles'
 import { useUploads } from '../lib/uploads'
+import { useProjectContext } from '../lib/projectContext'
 import { ask, notice } from '../components/confirm'
 
 export default function ProjectPage() {
@@ -54,6 +55,9 @@ const lineItemsCount = (items: ProjectBundle['lots'][number]['items']) => linesO
 
 function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
   const nav = useNavigate()
+  // Le bouton CPRD du bandeau ouvre le CPRD de ce projet
+  const setCtx = useProjectContext((x) => x.set)
+  useEffect(() => setCtx({ pid: b.project.id, name: b.project.name, consult: true, cprd: true }), [b.project.id, b.project.name, setCtx])
   const [editing, setEditing] = useState(false)
   const [addingLot, setAddingLot] = useState(false)
   const [lockMode, setLockMode] = useState<LockMode>(null)

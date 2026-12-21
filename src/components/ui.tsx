@@ -387,7 +387,7 @@ export function Progress({ value, className }: { value: number; className?: stri
   )
 }
 
-export function Menu({ label, icon, children }: { label: string; icon: ReactNode; children: (close: () => void) => ReactNode }) {
+export function Menu({ label, icon, children, wide, onOpen, align = 'right' }: { label: string; icon: ReactNode; children: (close: () => void) => ReactNode; wide?: boolean; onOpen?: () => void; align?: 'left' | 'right' }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -403,11 +403,14 @@ export function Menu({ label, icon, children }: { label: string; icon: ReactNode
   }, [open])
   return (
     <div ref={ref} className="relative">
-      <IconButton label={label} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)}>
+      <IconButton label={label} aria-expanded={open} aria-haspopup="menu" className={wide ? 'w-auto min-w-9 px-1' : undefined} onClick={() => {
+          if (!open) onOpen?.()
+          setOpen(!open)
+        }}>
         {icon}
       </IconButton>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 min-w-[220px] rounded-md border border-line bg-sheet py-1 shadow-xl">
+        <div role="menu" className={cx('absolute z-30 mt-1 max-w-[min(92vw,340px)]', align === 'left' ? 'left-0' : 'right-0', 'min-w-[220px] rounded-md border border-line bg-sheet py-1 shadow-xl')}>
           {children(() => setOpen(false))}
         </div>
       )}

@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import { Building2, Copy, Mail, MoreHorizontal, Trash2, UserPlus } from 'lucide-react'
 import { api, errorMessage } from '../../data'
+import { Avatar } from '../../components/Avatar'
+import { personName } from '../../lib/person'
 import { staffOf, toggleStaff, type CprdMember, type CprdSheet } from '../../lib/cprd'
 import { Button, Dialog, Field, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { notice } from '../../components/confirm'
@@ -70,21 +72,21 @@ export function TeamTab({
             const cs = companies(m)
             return (
               <li key={m.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
-                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-plan-soft text-[0.75rem] font-bold text-plan">{(m.name || m.email).slice(0, 2).toUpperCase()}</span>
+                <Avatar p={m} size="md" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">
-                    {m.name || m.email}
+                    {personName(m)}
                     {m.user_id === meId && <span className="font-normal text-ink-3"> (vous)</span>}
                   </span>
                   <span className="block truncate text-[0.75rem] text-ink-3">
-                    {m.name && m.email ? `${m.email} · ` : ''}
+                    {m.email ? `${m.email} · ` : ''}
                     {m.user_id ? (m.phone ? m.phone : '✓ actif') : `✉️ invité ${ago(m.created_at)}`}
                   </span>
                 </span>
                 {m.is_owner ? (
                   <span className="rounded-full bg-plan-soft px-2 py-0.5 text-[0.7188rem] font-semibold text-plan">👑 Propriétaire</span>
                 ) : admin ? (
-                  <select className="field h-8 w-auto py-0 text-[0.8125rem]" value={m.role} onChange={(e) => changeRole(m, e.target.value as 'admin' | 'member')} aria-label={`Rôle de ${m.name || m.email}`}>
+                  <select className="field h-8 w-auto py-0 text-[0.8125rem]" value={m.role} onChange={(e) => changeRole(m, e.target.value as 'admin' | 'member')} aria-label={`Rôle de ${personName(m)}`}>
                     <option value="admin">👑 Admin</option>
                     <option value="member">👤 Collaborateur</option>
                   </select>
@@ -111,7 +113,7 @@ export function TeamTab({
                   </span>
                 )}
                 {admin && (
-                  <Menu label={`Actions pour ${m.name || m.email}`} icon={<MoreHorizontal size={18} />}>
+                  <Menu label={`Actions pour ${personName(m)}`} icon={<MoreHorizontal size={18} />}>
                     {(close) => (
                       <>
                         <MenuItem icon={<Building2 />} onClick={() => (close(), setAssigning(m))}>
@@ -184,7 +186,7 @@ export function TeamTab({
           onClose={() => setAssigning(null)}
           onDone={(added, removed) => {
             setAssigning(null)
-            onToast(`${assigning.name || assigning.email} : ${[added && `+${added} entreprise${added > 1 ? 's' : ''}`, removed && `−${removed}`].filter(Boolean).join(' · ')}.`)
+            onToast(`${personName(assigning)} : ${[added && `+${added} entreprise${added > 1 ? 's' : ''}`, removed && `−${removed}`].filter(Boolean).join(' · ')}.`)
           }}
           onChanged={onChanged}
         />
@@ -197,7 +199,7 @@ export function TeamTab({
           onClose={() => setRemoving(null)}
           onDone={() => {
             setRemoving(null)
-            onToast(`${removing.name || removing.email} ne fait plus partie de l’équipe.`)
+            onToast(`${personName(removing)} ne fait plus partie de l’équipe.`)
             onChanged()
           }}
         />
@@ -225,7 +227,7 @@ function RemoveDialog({ member, team, count, onClose, onDone }: { member: CprdMe
     <Dialog
       open
       onClose={onClose}
-      title={`Retirer ${member.name || member.email} ?`}
+      title={`Retirer ${personName(member)} ?`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -247,7 +249,7 @@ function RemoveDialog({ member, team, count, onClose, onDone }: { member: CprdMe
             <select className="field py-1.5" value={to} onChange={(e) => setTo(e.target.value)}>
               {others.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name || t.email}
+                  {personName(t)}
                 </option>
               ))}
             </select>
@@ -298,12 +300,12 @@ function AssignDialog({
       onChanged()
     }
   }
-  const ownerFirst = owner ? (owner.name || owner.email).split(' ')[0] : 'le propriétaire'
+  const ownerFirst = owner ? personName(owner).split(' ')[0] : 'le propriétaire'
   return (
     <Dialog
       open
       onClose={onClose}
-      title={`🏢 Entreprises de ${member.name || member.email}`}
+      title={`🏢 Entreprises de ${personName(member)}`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>

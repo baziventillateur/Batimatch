@@ -1,6 +1,7 @@
 // CPRD : calendrier prévisionnel de remise des documents.
 // Une feuille par entreprise sur un projet : ses documents, leur date de diffusion prévue, la diffusion
 // réelle (cochée par l'entreprise, la GED restant extérieure) et le visa de chaque intervenant.
+import { personName } from './person'
 import { uid } from './id'
 
 /** VSO : visa sans observation ; VAO : avec observations ; REF : refusé ; SO : sans objet pour cet intervenant */
@@ -130,7 +131,7 @@ export function toggleStaff(lead: string | null, helpers: string[], id: string):
 export const staffLabel = (s: Pick<CprdSheet, 'lead' | 'helpers'>): string | null => {
   const all = staffOf(s)
   if (!all.length) return null
-  const first = all[0].name.split(' ')[0] || all[0].email
+  const first = personName(all[0]).split(' ')[0]
   return all.length > 1 ? `${first} +${all.length - 1}` : first
 }
 

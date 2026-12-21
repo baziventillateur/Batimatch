@@ -13,6 +13,7 @@ import { InviteCompanyDialog } from '../components/InviteCompany'
 import { useQuestions } from '../components/Questions'
 import { Button, Dialog, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx } from '../components/ui'
 import { ask, notice } from '../components/confirm'
+import { useProjectContext } from '../lib/projectContext'
 
 export const useC = () => useOutletContext<Consultation>()
 
@@ -59,6 +60,11 @@ export default function ConsultationLayout() {
   const [editing, setEditing] = useState(false)
   const [inviting, setInviting] = useState(false)
   const syncRef = useRef<ReturnType<typeof startLotSync> | null>(null)
+  const setCtx = useProjectContext((x) => x.set)
+  const projectName = c?.affaire ?? ''
+  useEffect(() => {
+    if (pid && projectName) setCtx({ pid, name: projectName, consult: true, cprd: true })
+  }, [pid, projectName, setCtx])
 
   useEffect(() => {
     let alive = true

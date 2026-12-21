@@ -30,6 +30,9 @@ import {
   lotText,
   staffOf,
 } from '../../lib/cprd'
+import { useProjectContext } from '../../lib/projectContext'
+import { personName } from '../../lib/person'
+import { StaffAvatars } from './Staff'
 import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, askText, notice } from '../../components/confirm'
 import { CprdGrid, useColumnWidths, type GridCtx } from './CprdGrid'
@@ -136,6 +139,21 @@ export default function CprdSheetPage() {
     live.current.blocked = false
     setSaveState('saved')
   }, [])
+
+  // Bandeau : Consultation ramène au projet de la fiche (propriétaire), CPRD reste sur son CPRD
+  const setCtx = useProjectContext((x) => x.set)
+  const sheetPid = sheet?.role === 'owner' ? sheet.project_id : null
+  const sheetProject = sheet?.project_name ?? ''
+  useEffect(() => {
+    if (!sheetPid) return
+    const cur = useProjectContext.getState().ctx
+    if (cur?.pid === sheetPid) return setCtx({ ...cur, sid })
+    setCtx({ pid: sheetPid, name: sheetProject, sid, consult: false, cprd: true })
+    api.listCprdProjects().then((ps) => {
+      const p = ps.find((x) => x.id === sheetPid)
+      if (p?.owner) setCtx({ pid: sheetPid, name: sheetProject, sid, consult: true, cprd: true })
+    }, () => {})
+  }, [sheetPid, sheetProject, sid, setCtx])
 
   const load = useCallback(() => {
     setError(null)
@@ -501,16 +519,25 @@ export default function CprdSheetPage() {
   return (
     <div className="flex flex-col gap-3">
       <Link to={owner ? `/cprd/p/${s.project_id}` : '/cprd'} className="inline-flex items-center gap-1 self-start text-[0.8438rem] text-ink-2 hover:text-ink">
-        <ChevronLeft size={15} /> {owner ? `CPRD ${s.project_name}` : 'Mes CPRD'}
+        <ChevronLeft size={15} /> {owner ? s.project_name : 'Mes CPRD'}
       </Link>
 
       <div className="flex items-end justify-between gap-x-4 gap-y-2 sm:flex-wrap">
         <div className="min-w-0">
-          <p className="truncate text-[0.75rem] font-semibold text-ink-3">
-            CPRD · {s.project_name}
-            {s.lot_name ? ` · ${lotText(s.lot_name)}` : ''}
-            {s.lead ? ` · 👤 ${owner ? staffOf(s).map((x) => x.name).join(', ') : `votre interlocuteur : ${s.lead.name}`}` : ''}
-          </p>
+          {owner ? (
+            // Entreprise générale : le lot, puis les responsables en ronds (un appui montre leurs e-mails)
+            <div className={cx('-my-1.5 flex min-w-0 items-center gap-1 text-[0.75rem] font-semibold text-ink-3', !s.lot_name && '-ml-1')}>
+              {s.lot_name && <span className="truncate">{lotText(s.lot_name)}</span>}
+              {s.lot_name && <span aria-hidden="true">·</span>}
+              <StaffAvatars people={staffOf(s)} company={s.company_name} meId={userId ?? ''} align="left" />
+            </div>
+          ) : (
+            <p className="truncate text-[0.75rem] font-semibold text-ink-3">
+              CPRD · {s.project_name}
+              {s.lot_name ? ` · ${lotText(s.lot_name)}` : ''}
+              {s.lead ? ` · 👤 votre interlocuteur : ${personName(s.lead)}` : ''}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate font-title text-[1.625rem] leading-tight font-bold sm:text-[1.875rem]">{s.company_name}</h1>
             <StatusChip status={s.status} />
