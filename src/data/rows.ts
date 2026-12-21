@@ -394,6 +394,8 @@ export interface InboxQuestion {
   text: string
   /** Simple information : ne bloque pas l'import */
   info?: boolean
+  /** Correction proposée : « reprice » = relire les prix du devis */
+  fix?: 'reprice'
 }
 
 /** Ce que l'IA a lu dans le mail transféré */

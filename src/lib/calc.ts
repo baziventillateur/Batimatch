@@ -63,7 +63,8 @@ export const offerQtyOf = (offer: Offer, it: DpgfItem): number => offer.quantiti
 export function lineAmount(price: PriceValue | undefined, it: DpgfItem, qty: number = qtyOf(it)): number | null {
   if (price === undefined) return null
   if (price === 'inclus') return 0
-  return price * qty
+  // Arrondi au centime, comme les montants de ligne d'un devis (le total est la somme des lignes arrondies)
+  return Math.round(Number((price * qty).toFixed(6)) * 100) / 100
 }
 
 /** Montant de base déclaré par l'offre (avant remise, lignes non chiffrées exclues) */

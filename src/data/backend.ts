@@ -214,7 +214,7 @@ export interface Backend {
   /** Mails reçus, les plus récents d'abord */
   listInbox(): Promise<InboxItemRow[]>
   /** approve : autoriser l'expéditeur et lire le mail ; retry : relancer ; ignore ; delete : supprimer avec ses pièces jointes */
-  inboxAction(id: string, action: 'approve' | 'retry' | 'ignore' | 'delete'): Promise<void>
+  inboxAction(id: string, action: 'approve' | 'retry' | 'reprice' | 'ignore' | 'delete'): Promise<void>
   /** Réponses de l'acheteur : crée l'offre, ou relance la lecture des prix si le lot a changé */
   importInboxItem(id: string, answers: InboxAnswers): Promise<{ status: 'imported' | 'to_price'; offer_id?: string; project_id?: string; lot_id?: string }>
   inboxFileUrl(path: string, download?: string): Promise<string>

@@ -432,6 +432,9 @@ async function priceStep(it: Item) {
 
   const prices: Record<string, number | 'inclus'> = {}
   const quantities: Record<string, number> = {}
+  // Lignes dont le montant écrit sur le devis ne fait pas quantité × prix : la quantité retenue est celle que
+  // l'entreprise a réellement chiffrée (souvent masquée par l'arrondi d'affichage : 289,7 pour 289,68)
+  const aligned: Row[] = []
   for (const l of (Array.isArray(r.lignes) ? r.lignes : []) as Row[]) {
     const x = keys.get(String(l.ref))
     if (!x) continue
@@ -440,6 +443,18 @@ async function priceStep(it: Item) {
     else if (pu != null && Math.abs(pu) < 1e9) prices[x.id] = round2(pu)
     const q = num(l.quantite)
     if (q != null && q >= 0 && q !== x.qty) quantities[x.id] = q
+    const m = num(l.montant)
+    const pv = prices[x.id]
+    if (typeof pv === 'number' && pv !== 0 && m != null) {
+      const used = quantities[x.id] ?? x.qty ?? 0
+      if (Math.abs(round2(pv * used) - m) > 0.011) {
+        const real = Math.round((m / pv) * 1000) / 1000
+        if (real >= 0 && Math.abs(round2(pv * real) - m) <= 0.011) {
+          quantities[x.id] = real
+          aligned.push({ ref: x.ref || '', label: String(x.label ?? '').slice(0, 80), from: used, to: real })
+        }
+      }
+    }
   }
   const extras = ((Array.isArray(r.variantes_options) ? r.variantes_options : []) as Row[]).slice(0, 30).flatMap((v) => {
     const amount = num(v.montant)
@@ -452,13 +467,13 @@ async function priceStep(it: Item) {
   let sum = 0
   for (const x of base) {
     const v = prices[x.id]
-    if (typeof v === 'number') sum += v * (quantities[x.id] ?? x.qty ?? 0)
+    if (typeof v === 'number') sum += round2(v * (quantities[x.id] ?? x.qty ?? 0))
   }
   const remisePct = num(r.remise_pct) ?? it.reading?.remise_pct ?? null
   const remiseMontant = num(r.remise_montant) ?? it.reading?.remise_montant ?? null
   const discount = remiseMontant ? Math.abs(remiseMontant) : remisePct ? (sum * Math.abs(remisePct)) / 100 : 0
   const docTotal = num(r.total_ht) ?? it.reading?.total_ht ?? null
-  const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(2, Math.abs(b) * 0.01)
+  const close = (a: number, b: number) => Math.abs(a - b) <= 0.05
   const totalOk = docTotal == null ? null : close(sum - discount, docTotal) || close(sum, docTotal)
   const priced = base.filter((x) => x.id in prices).length
 
@@ -478,6 +493,7 @@ async function priceStep(it: Item) {
     delai_semaines: num(r.delai_semaines) ?? it.reading?.delai_semaines ?? null,
     validite: isoDate(r.validite) ?? it.reading?.validite ?? null,
     reserves: text(r.reserves, 1500) ?? it.reading?.reserves ?? null,
+    aligned,
     sans_correspondance: ((Array.isArray(r.postes_sans_correspondance) ? r.postes_sans_correspondance : []) as unknown[]).map((s) => text(s, 200)).filter(Boolean).slice(0, 20),
     commentaire: text(r.commentaire, 600),
     truncated,
@@ -540,7 +556,8 @@ async function questionsFor(it: Item): Promise<Row[]> {
   if (pr && pr.lot_id === lotId) {
     if (!pr.priced) q.push({ key: 'prices', text: 'Je n’ai trouvé aucun prix à rapprocher des lignes du DPGF.' })
     else {
-      if (pr.total_ok === false) q.push({ key: 'total', text: `Le total du devis (${euros(pr.doc_total)}) ne correspond pas à la somme des lignes (${euros(pr.total)}). Vérifie les prix après l’import.` })
+      if (pr.total_ok === false) q.push({ key: 'total', text: `Le total du devis (${euros(pr.doc_total)}) et la somme des lignes lues (${euros(pr.total)}) diffèrent de ${euros(Math.abs(pr.total - pr.doc_total))} : relisez les prix du devis pour retrouver le bon total.`, fix: 'reprice' })
+      if (pr.aligned?.length) q.push({ key: 'aligned', text: `Quantité réellement chiffrée reprise du montant écrit sur le devis : ${pr.aligned.slice(0, 4).map((a: Row) => `${a.ref || a.label} ${String(a.from).replace('.', ',')} → ${String(a.to).replace('.', ',')}`).join(' ; ')}${pr.aligned.length > 4 ? '…' : ''}.`, info: true })
       if (pr.priced < pr.lines && pr.total_ok !== true) q.push({ key: 'missing', text: `${pr.lines - pr.priced} ligne${pr.lines - pr.priced > 1 ? 's' : ''} du DPGF sans prix sur ${pr.lines}.` })
       if (pr.sans_correspondance?.length) q.push({ key: 'unmatched', text: `Postes du devis sans ligne dans le DPGF : ${pr.sans_correspondance.slice(0, 5).join(' ; ')}${pr.sans_correspondance.length > 5 ? '…' : ''}`, info: true })
     }
@@ -781,6 +798,12 @@ async function userAction(userId: string, email: string, body: Row) {
     await update(id, { status: 'error', error: null })
     await update(id, { status: next })
     return json({ status: next })
+  }
+  if (action === 'reprice') {
+    if (!['questions', 'error'].includes(it.status) || !it.reading || !(it.answers?.lot_id ?? it.lot_id)) return json({ error: 'inbox_state' }, 409)
+    await update(id, { status: 'error', error: null })
+    await update(id, { status: 'to_price' })
+    return json({ status: 'to_price' })
   }
   if (action === 'ignore') {
     if (it.status === 'imported') return json({ error: 'inbox_state' }, 409)

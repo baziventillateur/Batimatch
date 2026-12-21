@@ -434,6 +434,11 @@ function Detail({ it, lots, reload, reloadProjects }: { it: InboxItemRow; lots: 
               <li key={q.key}>{q.text}</li>
             ))}
           </ul>
+          {blocking.some((q) => q.fix === 'reprice') && (
+            <Button size="sm" variant="primary" className="mt-2" icon={busy === 'reprice' ? <Spinner /> : <RotateCcw size={15} />} disabled={!!busy} onClick={() => act('reprice', () => api.inboxAction(it.id, 'reprice'))}>
+              Relire les prix du devis
+            </Button>
+          )}
         </div>
       )}
       {!!info.length && (

@@ -67,6 +67,7 @@ export const PRICE_TOOL = {
             pu: { ...num, description: 'Prix unitaire HT en euros.' },
             inclus: { type: 'boolean', description: 'Vrai si le devis écrit « inclus », « compris » ou « pm » pour cette ligne.' },
             quantite: { ...num, description: "Seulement si le devis retient une quantité différente de celle du DPGF." },
+            montant: { ...num, description: 'Montant HT de la ligne tel qu’il est écrit sur le devis (colonne des montants), recopié sans le recalculer.' },
           },
           required: ['ref'],
         },
@@ -128,6 +129,7 @@ Pour chaque ligne du DPGF que l'offre chiffre, donne le prix unitaire HT (pu).
 Règles :
 - Rapproche par le n° quand l'entreprise a rempli le DPGF de l'acheteur, sinon par le sens de la désignation.
 - Si le devis ne donne qu'un montant pour la ligne, pu = montant ÷ quantité.
+- montant : recopie le montant de la ligne écrit sur le devis, chiffre pour chiffre, même s'il ne fait pas exactement quantité × prix (il sert à vérifier les quantités réellement chiffrées).
 - « Inclus », « compris », « pm » : inclus = vrai, sans pu.
 - N'écris quantite que si le devis retient une autre quantité que le DPGF.
 - Une ligne que l'offre ne chiffre pas n'apparaît pas.
