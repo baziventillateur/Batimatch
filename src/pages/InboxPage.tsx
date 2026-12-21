@@ -2,7 +2,7 @@
 // l'IA lit le devis, retrouve le projet et le lot, puis crée l'offre ou pose ses questions ici.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Check, ChevronDown, ChevronLeft, Copy, Download, Eye, FileText, Inbox, MailWarning, Plus, RotateCcw, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, Copy, Download, Eye, FileText, Inbox, MailWarning, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import type { ProjectListItem } from '../data/backend'
@@ -11,9 +11,18 @@ import { fmtEur2 } from '../lib/format'
 import { fmtSize, viewable, type FileRow } from '../lib/files'
 import { Button, EmptyState, ErrorBox, Field, IconButton, Loading, Spinner, cx } from '../components/ui'
 import { ask, notice } from '../components/confirm'
+import { LotPicker, dpgfFromQuote, type LotChoice } from './LotPicker'
 
 // La visionneuse (PDF, Word, Excel) n'est chargée qu'à l'ouverture d'une pièce jointe
 const FileViewer = lazy(() => import('../components/FileViewer'))
+
+/** « Lot 01 – VRD » plutôt que « Lot 01 – VRD Lot VRD » quand le code dit déjà le nom */
+const lotLabel = (code: string | null, name: string | null) => {
+  const k = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^lot\s+/, '').trim()
+  const c = (code ?? '').trim()
+  const n = (name ?? '').trim()
+  return (c && n && k(c).includes(k(n)) ? c : [c, n].filter(Boolean).join(' ')) || 'Lot'
+}
 
 const WORKING: InboxStatus[] = ['queued', 'reading', 'to_price', 'pricing']
 const TODO: InboxStatus[] = ['questions', 'sender', 'error']
@@ -82,6 +91,7 @@ export default function InboxPage() {
     api.inboxAddress().then(setAddress, (e) => setError(errorMessage(e)))
     api.listProjects().then(setProjects, () => {})
   }, [load])
+  const reloadProjects = useCallback(() => api.listProjects().then(setProjects, () => {}), [])
 
   // Tant qu'un mail est en cours de lecture, la liste se met à jour toute seule
   const working = !!items?.some((it) => WORKING.includes(it.status))
@@ -100,8 +110,7 @@ export default function InboxPage() {
     () =>
       projects
         .filter((p) => p.project.owner_id === profile?.id && !p.project.is_example)
-        .map((p) => ({ id: p.project.id, name: p.project.name, lots: p.lots.map((l) => ({ id: l.id, label: [l.code, l.name].filter(Boolean).join(' ') || 'Lot' })) }))
-        .filter((p) => p.lots.length),
+        .map((p) => ({ id: p.project.id, name: p.project.name, created_at: p.project.created_at, lots: p.lots.map((l) => ({ id: l.id, label: lotLabel(l.code, l.name) })) })),
     [projects, profile?.id],
   )
 
@@ -137,7 +146,7 @@ export default function InboxPage() {
       {!!shown.length && (
         <ul className="flex flex-col gap-2">
           {shown.map((it) => (
-            <InboxRow key={it.id} it={it} lots={lots} open={open === it.id} onToggle={() => setOpen(open === it.id ? null : it.id)} reload={load} />
+            <InboxRow key={it.id} it={it} lots={lots} open={open === it.id} onToggle={() => setOpen(open === it.id ? null : it.id)} reload={load} reloadProjects={reloadProjects} />
           ))}
         </ul>
       )}
@@ -238,9 +247,8 @@ function AddressCard({ address, onChange }: { address: InboxAddress | null; onCh
 
 // ————————————————————————— Un mail reçu —————————————————————————
 
-type LotChoice = { id: string; name: string; lots: { id: string; label: string }[] }
 
-function InboxRow({ it, lots, open, onToggle, reload }: { it: InboxItemRow; lots: LotChoice[]; open: boolean; onToggle: () => void; reload: () => void }) {
+function InboxRow({ it, lots, open, onToggle, reload, reloadProjects }: { it: InboxItemRow; lots: LotChoice[]; open: boolean; onToggle: () => void; reload: () => void; reloadProjects: () => Promise<void> }) {
   const orig = it.original?.email ? `${it.original.name || it.original.email}` : it.from_name || it.from_email
   return (
     <li id={`mail-${it.id}`} className={cx('panel overflow-hidden', TODO.includes(it.status) && 'border-warn/40')}>
@@ -255,7 +263,7 @@ function InboxRow({ it, lots, open, onToggle, reload }: { it: InboxItemRow; lots
         <StatusChip it={it} />
         <ChevronDown size={16} className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-180')} />
       </button>
-      {open && <Detail it={it} lots={lots} reload={reload} />}
+      {open && <Detail it={it} lots={lots} reload={reload} reloadProjects={reloadProjects} />}
     </li>
   )
 }
@@ -269,7 +277,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; reload: () => void }) {
+function Detail({ it, lots, reload, reloadProjects }: { it: InboxItemRow; lots: LotChoice[]; reload: () => void; reloadProjects: () => Promise<void> }) {
   const nav = useNavigate()
   const [busy, setBusy] = useState<string | null>(null)
   const [viewing, setViewing] = useState<FileRow | null>(null)
@@ -308,6 +316,9 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
       if (out.status === 'imported' && out.project_id && out.lot_id && out.offer_id) nav(`/p/${out.project_id}/l/${out.lot_id}/offres/${out.offer_id}`)
     })
 
+  // Devis principal (PDF) et lot choisi : de quoi créer le DPGF d'un lot vide à partir de l'offre
+  const quote = it.files.find((f) => f.name === r?.document_principal && f.type === 'application/pdf') ?? it.files.find((f) => f.type === 'application/pdf') ?? null
+  const lotId = it.answers?.lot_id ?? it.lot_id ?? null
   const asFile = (f: InboxFile): FileRow => ({ id: f.path, project_id: '', lot_id: null, path: f.path, name: f.name, folder: '', size: f.size, mime: f.type, created_at: it.received_at })
   const files = it.files.map(asFile)
   const stuck = WORKING.includes(it.status) && Date.now() - new Date(it.updated_at).getTime() > 5 * 60 * 1000
@@ -353,7 +364,40 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
         </div>
       )}
 
-      {it.status === 'error' && (
+      {it.status === 'error' && it.error === 'inbox_empty_dpgf' && quote && lotId ? (
+        <div className="flex flex-col gap-2 rounded-[8px] bg-plan-soft p-2.5 text-[0.8438rem]">
+          <p>
+            <strong>📋 Le DPGF de {found ? `« ${found.lot.label} »` : 'ce lot'} est vide.</strong> Créer le DPGF à partir de cette offre ? L’IA recopie les lignes du devis (désignations, unités, quantités), puis range les prix de {r?.entreprise?.nom || 'l’entreprise'} dans le comparatif.
+          </p>
+          {busy === 'dpgf' ? (
+            <p className="flex items-center gap-2 text-ink-2" role="status">
+              <Spinner /> Lecture des lignes du devis… comptez 20 secondes à 2 minutes.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Sparkles size={15} />}
+                disabled={!!busy}
+                onClick={() =>
+                  act('dpgf', async () => {
+                    await dpgfFromQuote(lotId, quote)
+                    await api.inboxAction(it.id, 'retry')
+                  })
+                }
+              >
+                Créer le DPGF depuis l’offre
+              </Button>
+              {found && (
+                <Button size="sm" variant="ghost" onClick={() => nav(`/p/${found.project.id}/l/${found.lot.id}`)}>
+                  Le remplir moi-même
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : it.status === 'error' && (
         <div className="flex flex-wrap items-center gap-2 rounded-[8px] bg-bad-soft p-2.5 text-[0.8438rem] text-bad">
           <span className="min-w-0 flex-1">{FAILURES[it.error ?? ''] ?? 'La lecture du mail a échoué.'}</span>
           {it.error === 'ai_paywall' ? (
@@ -409,18 +453,15 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
           }}
         >
           <Field label="Projet et lot" htmlFor={`lot-${it.id}`} className="sm:col-span-2">
-            <select id={`lot-${it.id}`} className="field py-1 text-[0.875rem]" value={form.lot_id} onChange={set('lot_id')} required>
-              <option value="">Choisir le lot…</option>
-              {lots.map((p) => (
-                <optgroup key={p.id} label={p.name}>
-                  {p.lots.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {p.name} › {l.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <LotPicker
+              id={`lot-${it.id}`}
+              value={form.lot_id}
+              choices={lots}
+              hint={r?.lot_lu ?? null}
+              quote={quote}
+              onChange={(lotId) => setForm((f) => ({ ...f, lot_id: lotId }))}
+              onCreated={reloadProjects}
+            />
           </Field>
           <Field label="Entreprise" htmlFor={`co-${it.id}`}>
             <input id={`co-${it.id}`} className="field py-1 text-[0.875rem]" value={form.company} onChange={set('company')} autoComplete="organization" />
@@ -448,7 +489,7 @@ function Detail({ it, lots, reload }: { it: InboxItemRow; lots: LotChoice[]; rel
                 Ignorer
               </Button>
             )}
-            {!lots.length && <span className="text-[0.8125rem] text-ink-3">Créez d’abord un projet et un lot.</span>}
+            {!lots.length && <span className="text-[0.8125rem] text-ink-3">Créez d’abord un projet.</span>}
           </div>
         </form>
       )}
