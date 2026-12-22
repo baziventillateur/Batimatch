@@ -387,7 +387,7 @@ export function Progress({ value, className }: { value: number; className?: stri
   )
 }
 
-export function Menu({ label, icon, children, wide, onOpen, align = 'right' }: { label: string; icon: ReactNode; children: (close: () => void) => ReactNode; wide?: boolean; onOpen?: () => void; align?: 'left' | 'right' }) {
+export function Menu({ label, icon, children, wide, onOpen, align = 'right', up }: { label: string; icon: ReactNode; children: (close: () => void) => ReactNode; wide?: boolean; onOpen?: () => void; align?: 'left' | 'right'; up?: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -410,7 +410,7 @@ export function Menu({ label, icon, children, wide, onOpen, align = 'right' }: {
         {icon}
       </IconButton>
       {open && (
-        <div role="menu" className={cx('absolute z-30 mt-1 max-w-[min(92vw,340px)]', align === 'left' ? 'left-0' : 'right-0', 'min-w-[220px] rounded-md border border-line bg-sheet py-1 shadow-xl')}>
+        <div role="menu" className={cx('absolute z-30 max-w-[min(92vw,340px)]', up ? 'bottom-full mb-2' : 'mt-1', align === 'left' ? 'left-0' : 'right-0', 'min-w-[220px] rounded-md border border-line bg-sheet py-1 shadow-xl')}>
           {children(() => setOpen(false))}
         </div>
       )}

@@ -612,7 +612,11 @@ function LineRow({ l, order, showAmounts }: { l: LineStat; order: number[]; show
         const strong = cell.flag === 'high' || cell.flag === 'low'
         return (
           <td key={cell.offerId} className="num px-3 py-1.5 text-right whitespace-nowrap">
-            {cell.flag === 'missing' ? (
+            {cell.flag === 'na' ? (
+              <span className="text-[0.8125rem] text-ink-3" title={`Ligne sans prix au DPGF (unité « ${l.item.unit} »)`}>
+                ∅
+              </span>
+            ) : cell.flag === 'missing' ? (
               <span className="text-[0.8125rem] text-warn italic">non chiffré</span>
             ) : cell.flag === 'included' ? (
               <span className="text-[0.8125rem] text-good italic">inclus</span>

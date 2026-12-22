@@ -1,4 +1,5 @@
 import type { DpgfItem, PriceValue } from './types'
+import { noPriceMark } from './calc'
 import { levelFromRef } from './chapters'
 import { uid } from './id'
 
@@ -43,11 +44,11 @@ export function parseNumber(raw: string | number | null | undefined): number | n
   return negative ? -n : n
 }
 
-/** Lit un prix unitaire : nombre, ou « inclus / PM / compris ». */
+/** Lit un prix unitaire : nombre, ou « inclus / compris / PM / SO » (prestation sans prix propre). */
 export function parsePrice(raw: string): PriceValue | null {
   const t = raw.trim()
   if (!t) return null
-  if (INCLUDED_WORDS.test(t)) return 'inclus'
+  if (INCLUDED_WORDS.test(t) || noPriceMark(t)) return 'inclus'
   return parseNumber(t)
 }
 
@@ -146,9 +147,10 @@ export function auditDpgfImport(
     const label = col(r, 'label')
     const ref = col(r, 'ref')
     if (!label && !ref) continue
-    const rawUnit = col(r, 'unit')
-    const unit = normalizeUnit(rawUnit)
-    const qty = parseNumber(col(r, 'qty'))
+    const mark = [col(r, 'qty'), col(r, 'pu')].find((t) => noPriceMark(t))
+    const rawUnit = mark ?? col(r, 'unit')
+    const unit = mark ?? normalizeUnit(rawUnit)
+    const qty = mark ? null : parseNumber(col(r, 'qty'))
     const pu = parseNumber(col(r, 'pu'))
     const name = ref || (label.length > 24 ? `${label.slice(0, 23)}…` : label)
     if (chaptersFromEmpty && !unit && qty == null) {
@@ -156,9 +158,11 @@ export function auditDpgfImport(
       if (pu != null) lists.lostPrice.push(name)
       continue
     }
-    if (unit && !(UNITS as readonly string[]).includes(unit)) lists.unit.push(`${name} (${rawUnit})`)
+    // « SO », « PM », « compris en 2.1.4 » : ligne sans prix, ni quantité attendue
+    const noPrice = !!noPriceMark(rawUnit)
+    if (unit && !noPrice && !(UNITS as readonly string[]).includes(unit)) lists.unit.push(`${name} (${rawUnit})`)
     if (!unit && qty != null) lists.noUnit.push(name)
-    if (unit && qty == null) lists.noQty.push(name)
+    if (unit && !noPrice && qty == null) lists.noQty.push(name)
     if (pu != null && qty != null) {
       priced++
       all += pu * qty
@@ -194,8 +198,10 @@ export function rowsToItems(
   for (const r of rows) {
     const label = col(r, 'label')
     const ref = col(r, 'ref')
-    const unit = normalizeUnit(col(r, 'unit'))
-    const qty = parseNumber(col(r, 'qty'))
+    // « SO », « PM », « compris… » écrit dans la colonne quantité ou prix : ligne sans prix, la mention devient son unité
+    const mark = [col(r, 'qty'), col(r, 'pu')].find((t) => noPriceMark(t))
+    const unit = mark ?? normalizeUnit(col(r, 'unit'))
+    const qty = mark ? null : parseNumber(col(r, 'qty'))
     const pu = parseNumber(col(r, 'pu'))
     if (!label && !ref) continue
     const isChapter = chaptersFromEmpty && !unit && qty == null

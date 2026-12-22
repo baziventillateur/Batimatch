@@ -56,6 +56,47 @@ export function linesOf(items: DpgfItem[]): LineRef[] {
 
 export const qtyOf = (it: DpgfItem) => it.qty ?? 0
 
+// ————————————————————————————————————————————————————————————
+// Lignes sans prix : « SO », « PM », « compris en 2.1.4 »…
+// ————————————————————————————————————————————————————————————
+
+/** SO = sans objet ; PM = pour mémoire ; Compris = chiffré dans une autre ligne */
+export type NoPrice = 'SO' | 'PM' | 'Compris'
+
+export const NO_PRICE_LABEL: Record<NoPrice, string> = {
+  SO: 'Sans objet',
+  PM: 'Pour mémoire',
+  Compris: 'Compris ailleurs',
+}
+
+const plain = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+// Le mot doit être entier : « so » oui, « sol » non ; « pm voir art. concerné » oui
+const END = '(?=$|[\\s,;:()/.-])'
+const MARKS: [RegExp, NoPrice][] = [
+  [new RegExp(`^(s\\s*[./]?\\s*o\\.?|sans\\s+objet|neant|non\\s+concernee?)${END}`), 'SO'],
+  [new RegExp(`^(p\\s*\\.?\\s*m\\.?|pour\\s+memoire)${END}`), 'PM'],
+  [new RegExp(`^(compris|inclus?|incl\\.?)${END}`), 'Compris'],
+]
+
+/** Texte (unité ou case prix) qui veut dire « rien à chiffrer ici » */
+export function noPriceMark(text: string | null | undefined): NoPrice | null {
+  const t = plain(text ?? '')
+  if (!t) return null
+  for (const [re, mark] of MARKS) if (re.test(t)) return mark
+  return null
+}
+
+/** Ligne du DPGF qui ne se chiffre pas : son unité est « SO », « PM », « compris… » */
+export const noPriceOf = (it: DpgfItem): NoPrice | null => (it.kind === 'line' ? noPriceMark(it.unit) : null)
+
+/** La ligne attend un prix de l'entreprise (ni titre, ni SO / PM / compris) */
+export const needsPrice = (it: DpgfItem) => it.kind === 'line' && !noPriceOf(it)
+
 /** Quantité retenue pour une offre : celle de l'entreprise si elle l'a modifiée, sinon celle du DPGF */
 export const offerQtyOf = (offer: Offer, it: DpgfItem): number => offer.quantities?.[it.id] ?? qtyOf(it)
 
@@ -76,9 +117,9 @@ export function declaredBase(offer: Offer, items: DpgfItem[]): number {
   )
 }
 
-/** Nombre de lignes de base renseignées (prix ou « inclus ») */
+/** Nombre de lignes de base renseignées (prix ou « inclus ») ; les lignes SO / PM / compris ne comptent pas */
 export function filledCount(offer: Offer, items: DpgfItem[]) {
-  const base = linesOf(items).filter((l) => l.item.scope === 'base')
+  const base = linesOf(items).filter((l) => l.item.scope === 'base' && needsPrice(l.item))
   const filled = base.filter((l) => offer.prices[l.item.id] !== undefined).length
   return { filled, total: base.length }
 }
@@ -110,7 +151,8 @@ export function offerLabel(o: Offer, all: Offer[]): string {
 // Analyse comparative
 // ————————————————————————————————————————————————————————————
 
-export type CellFlag = 'ok' | 'missing' | 'included' | 'high' | 'low'
+/** na = ligne sans prix au DPGF (SO, PM, compris) : ni manquante, ni remise à niveau */
+export type CellFlag = 'ok' | 'missing' | 'included' | 'high' | 'low' | 'na'
 
 export interface LineCell {
   offerId: string
@@ -248,7 +290,8 @@ export function analyze(c: Consultation): Analysis {
       const amount = lineAmount(price, item, qty)
       let deviation: number | null = null
       let flag: CellFlag = 'ok'
-      if (price === undefined) flag = 'missing'
+      if (typeof price !== 'number' && noPriceOf(item)) flag = 'na'
+      else if (price === undefined) flag = 'missing'
       else if (price === 'inclus') flag = 'included'
       else {
         // Écart à la médiane des AUTRES offres pour ne pas s'auto-référencer
@@ -264,7 +307,7 @@ export function analyze(c: Consultation): Analysis {
         }
       }
       let filled = 0
-      if (price === undefined && fillMode !== 'none') {
+      if (flag === 'missing' && fillMode !== 'none') {
         const ref = fillMode === 'max' ? max : med
         filled = (ref ?? 0) * qtyOf(item)
       }

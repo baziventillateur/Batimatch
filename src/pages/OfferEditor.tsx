@@ -5,7 +5,8 @@ import { useC } from './ConsultationLayout'
 import { useStore } from '../store'
 import { useAuth } from '../data/auth'
 import { api, errorMessage } from '../data'
-import { activeOffers, ANOMALY_THRESHOLD, companyKey, discountOf, linesOf, median, offerLabel, offerQtyOf } from '../lib/calc'
+import { activeOffers, ANOMALY_THRESHOLD, companyKey, discountOf, linesOf, median, needsPrice, noPriceOf, offerLabel, offerQtyOf } from '../lib/calc'
+import { NoPricePill } from '../components/NoPricePill'
 import { CHAPTER_STYLE, pruneChapters } from '../lib/chapters'
 import { fmtDate, fmtEur, fmtEur2, fmtEurSigned, fmtNum, fmtPct } from '../lib/format'
 import { UNITS, guessPriceColumn, parsePrice, splitClipboard } from '../lib/parse'
@@ -239,7 +240,8 @@ export function ContactLine({ offer, name }: { offer: Offer; name?: string }) {
 export function useOfferTotals(c: Consultation, offer: Offer) {
   return useMemo(() => {
     const lines = linesOf(c.items)
-    const baseLines = lines.filter((l) => l.item.scope === 'base')
+    // Les lignes SO / PM / compris du DPGF ne sont pas à chiffrer : hors compteur
+    const baseLines = lines.filter((l) => l.item.scope === 'base' && needsPrice(l.item))
     let base = 0
     let pse = 0
     let filled = 0
@@ -248,7 +250,7 @@ export function useOfferTotals(c: Consultation, offer: Offer) {
       const amount = p === undefined ? 0 : p === 'inclus' ? 0 : p * offerQtyOf(offer, l.item)
       if (l.item.scope === 'base') {
         base += amount
-        if (p !== undefined) filled++
+        if (p !== undefined && needsPrice(l.item)) filled++
       } else pse += amount
     }
     const discount = discountOf(offer, base)
@@ -444,18 +446,24 @@ export function PriceGrid({
   }, [c.items, offer.prices, filter, todoSnapshot, query])
   const visibleLines = useMemo(() => rows.filter((r): r is Extract<Row, { kind: 'line' }> => r.kind === 'line'), [rows])
 
-  const focusIdx = (i: number) => {
-    const el = tableRef.current?.querySelector<HTMLInputElement>(`[data-pidx="${i}"]`)
-    if (!el) return false
-    el.focus()
-    el.scrollIntoView({ block: 'nearest' })
-    return true
+  // Saute les lignes sans case prix (SO, PM, compris)
+  const focusIdx = (i: number, dir: 1 | -1 = 1) => {
+    for (let j = i; j >= 0 && j < visibleLines.length; j += dir) {
+      const el = tableRef.current?.querySelector<HTMLInputElement>(`[data-pidx="${j}"]`)
+      if (!el) continue
+      el.focus()
+      el.scrollIntoView({ block: 'nearest' })
+      return true
+    }
+    return false
   }
   const applyMany = (startIdx: number, values: (PriceValue | null)[]) => {
+    // Une valeur par ligne affichée, comme dans le tableur d'origine ; les lignes SO / PM / compris n'en prennent pas
     const targets = visibleLines.slice(startIdx, startIdx + values.length)
     const prev: Record<string, PriceValue | null> = {}
     const next: Record<string, PriceValue | null> = {}
     targets.forEach((r, k) => {
+      if (!needsPrice(r.item)) return
       prev[r.item.id] = offer.prices[r.item.id] ?? null
       next[r.item.id] = values[k]
     })
@@ -463,7 +471,7 @@ export function PriceGrid({
     const n = Object.values(next).filter((v) => v != null).length
     setUndo({ text: `${n} prix collés à partir de la ligne ${targets[0]?.item.ref || targets[0]?.item.label || ''}`.trim(), prev })
   }
-  const todoCount = lines.filter((l) => offer.prices[l.item.id] === undefined).length
+  const todoCount = lines.filter((l) => offer.prices[l.item.id] === undefined && needsPrice(l.item)).length
 
   return (
     <div className="flex flex-col gap-3">
@@ -474,7 +482,7 @@ export function PriceGrid({
             size="sm"
             value={filter}
             onChange={(f) => {
-              if (f === 'todo') setTodoSnapshot(new Set(lines.filter((l) => offer.prices[l.item.id] === undefined).map((l) => l.item.id)))
+              if (f === 'todo') setTodoSnapshot(new Set(lines.filter((l) => offer.prices[l.item.id] === undefined && needsPrice(l.item)).map((l) => l.item.id)))
               setFilter(f)
             }}
             options={[
@@ -562,7 +570,7 @@ export function PriceGrid({
                 onQty={(v) => setQty(r.item.id, v, r.item.qty)}
                 budget={showBudget && budgetPrices ? (budgetPrices[r.item.id] ?? null) : undefined}
                 onCommit={(v) => setPrice(c.id, offer.id, r.item.id, v)}
-                onNav={(d) => focusIdx(r.idx + d)}
+                onNav={(d) => focusIdx(r.idx + d, d < 0 ? -1 : 1)}
                 onPasteMany={(vals) => applyMany(r.idx, vals)}
               />
             ),
@@ -674,6 +682,8 @@ const PriceRow = memo(function PriceRow({
   const deviation = typeof value === 'number' && med != null && med > 0 ? (value - med) / med : null
   const strong = deviation != null && Math.abs(deviation) > ANOMALY_THRESHOLD
   const included = value === 'inclus'
+  // Ligne SO / PM / compris au DPGF : rien à chiffrer, pas de case prix (sauf si un prix a déjà été saisi)
+  const np = typeof value === 'number' ? null : noPriceOf(item)
   // « Inclus » est porté par le bouton : la case reste libre pour taper un prix, qui le remplace
   const display = draft ?? (value === undefined || included ? '' : fmtNum(value))
 
@@ -720,7 +730,8 @@ const PriceRow = memo(function PriceRow({
     <li
       className={cx(
         'grid grid-cols-[minmax(0,1fr)_8.25rem] items-center gap-x-3 border-b border-line-2 px-3 py-2 last:border-0 md:grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem] md:gap-x-2 md:py-1',
-        value === undefined && !readOnly && 'bg-[linear-gradient(90deg,var(--color-warn-soft)_0_3px,transparent_3px)]',
+        value === undefined && !readOnly && !np && 'bg-[linear-gradient(90deg,var(--color-warn-soft)_0_3px,transparent_3px)]',
+        np && 'text-ink-2',
         item.scope === 'option' && 'border-l-[3px] border-l-plan bg-plan-soft/60',
       )}
     >
@@ -732,7 +743,7 @@ const PriceRow = memo(function PriceRow({
           {item.scope === 'option' && <span className="ml-2 rounded-[3px] bg-plan px-1.5 text-[0.7188rem] font-bold text-white">PSE</span>}
         </p>
         <Descriptif className="-ml-1.5" value={item.description ?? ''} />
-        <p className="num mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7812rem] text-ink-3 md:hidden">
+        <p className={cx('num mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7812rem] text-ink-3 md:hidden', np && 'hidden')}>
           {readOnly ? (
             <span>
               {fmtNum(offerQty)} {item.unit}
@@ -757,8 +768,12 @@ const PriceRow = memo(function PriceRow({
           </p>
         )}
       </div>
-      <span className="hidden text-[0.875rem] text-ink-2 md:block">{item.unit}</span>
-      {readOnly ? (
+      <span className="hidden truncate text-[0.875rem] text-ink-2 md:block" title={item.unit}>
+        {np ? '' : item.unit}
+      </span>
+      {np ? (
+        <span className="hidden md:block" />
+      ) : readOnly ? (
         <span className={cx('num hidden text-right text-[0.875rem] md:block', offerQty == null && 'text-warn')}>{offerQty == null ? 'à définir' : fmtNum(offerQty)}</span>
       ) : (
         <div className="hidden md:block">
@@ -772,7 +787,9 @@ const PriceRow = memo(function PriceRow({
           {offerQty !== item.qty && <span className="num block text-right text-[0.6875rem] text-plan-dark">DPGF {item.qty == null ? '—' : fmtNum(item.qty)}</span>}
         </div>
       )}
-      {readOnly ? (
+      {np ? (
+        <NoPricePill item={item} className="justify-self-end md:h-6" />
+      ) : readOnly ? (
         <span className={cx('num pr-3 text-right text-[0.9688rem] font-medium text-sst', value === 'inclus' && 'text-good italic', value === undefined && 'text-[0.8125rem] font-normal text-warn italic')}>
           {value === undefined ? 'non chiffré' : value === 'inclus' ? 'inclus' : fmtNum(value)}
         </span>
@@ -818,7 +835,7 @@ const PriceRow = memo(function PriceRow({
         />
         </div>
       )}
-      <span className="num hidden text-right text-[0.9062rem] md:block">{amount == null ? '' : value === 'inclus' ? 'inclus' : fmtEur2(amount)}</span>
+      <span className="num hidden text-right text-[0.9062rem] md:block">{np || amount == null ? '' : value === 'inclus' ? 'inclus' : fmtEur2(amount)}</span>
       <span className="hidden text-right md:block">
         <DeviationChip value={deviation} strong={strong} />
       </span>

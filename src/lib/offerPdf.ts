@@ -5,7 +5,7 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type RowInput } from 'jspdf-autotable'
 import type { Consultation, Offer } from './types'
-import { discountOf, offerQtyOf } from './calc'
+import { discountOf, noPriceOf, offerQtyOf } from './calc'
 
 const INK: [number, number, number] = [27, 42, 58]
 const INK2: [number, number, number] = [70, 88, 106]
@@ -127,8 +127,8 @@ export async function buildOfferPdf({ c, offer, buyer, email }: OfferPdfInput): 
       it.description ? { content: `${label}\n${latin(it.description)}`, styles: { fontSize: 8 } } : label,
       latin(it.unit),
       qty ? num(qty) : '',
-      p === undefined ? '-' : p === 'inclus' ? 'Inclus' : eur(p),
-      p === undefined ? 'Non chiffré' : p === 'inclus' ? 'Inclus' : eur(amount),
+      typeof p !== 'number' && noPriceOf(it) ? latin(it.unit) : p === undefined ? '-' : p === 'inclus' ? 'Inclus' : eur(p),
+      typeof p !== 'number' && noPriceOf(it) ? '' : p === undefined ? 'Non chiffré' : p === 'inclus' ? 'Inclus' : eur(amount),
     ])
   }
   autoTable(doc, {

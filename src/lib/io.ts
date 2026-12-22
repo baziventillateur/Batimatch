@@ -64,7 +64,7 @@ export function exportComparison(c: Consultation) {
     const l = lineMap.get(it.id)!
     const r: (string | number | null)[] = [it.ref, it.scope === 'option' ? `${it.label} (PSE)` : it.label, it.unit, it.qty, l.median]
     l.cells.forEach((cellv) => {
-      r.push(cellv.price === 'inclus' ? 'inclus' : (cellv.price ?? 'non chiffré'), cellv.amount)
+      r.push(cellv.flag === 'na' ? it.unit : cellv.price === 'inclus' ? 'inclus' : (cellv.price ?? 'non chiffré'), cellv.amount)
     })
     rows.push(r)
   }

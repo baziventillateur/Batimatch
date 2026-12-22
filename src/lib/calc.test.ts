@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyze, median, activeOffers, statusOf } from './calc'
+import { analyze, median, activeOffers, statusOf, filledCount, noPriceMark } from './calc'
 import { parseNumber, parsePrice, guessDpgfColumns, rowsToItems, splitClipboard, guessPriceColumn } from './parse'
 import { DEFAULT_CRITERIA, type Consultation, type DpgfItem, type Offer } from './types'
 import { scoreOffers, strengthsAndWeaknesses } from './decision'
@@ -160,5 +160,33 @@ describe('démo', () => {
     expect(a.insights.length).toBeGreaterThan(3)
     expect(statusOf(c)).toBe('analysis')
     expect(median([3, 1, 2])).toBe(2)
+  })
+})
+
+describe('lignes sans prix : SO, PM, compris', () => {
+  it('reconnaît les mentions usuelles, sans attraper les vraies unités', () => {
+    for (const t of ['SO', 's.o.', 'S/O', 'Sans objet', 'néant', 'Non concerné']) expect(noPriceMark(t)).toBe('SO')
+    for (const t of ['PM', 'P.M.', 'PM voir art concerné', 'pour mémoire']) expect(noPriceMark(t)).toBe('PM')
+    for (const t of ['compris', 'compris en 2.1.4', 'Inclus', 'incl.']) expect(noPriceMark(t)).toBe('Compris')
+    for (const t of ['m²', 'ml', 'u', 'ens', 'sol', 'Pro', 'PROV', 'pmr', 'forfait', '']) expect(noPriceMark(t)).toBeNull()
+    expect(parsePrice('SO')).toBe('inclus')
+    expect(parsePrice('sans objet')).toBe('inclus')
+  })
+  it('ne compte ni comme manquante, ni dans la remise à niveau', () => {
+    const items = [item('a', 10), item('so', 0, { unit: 'SO', qty: null }), item('pm', 0, { unit: 'PM voir art concerné', qty: null })]
+    const c = consultation(items, [offer('o1', 'A', { a: 5 }), offer('o2', 'B', { a: 7, pm: 'inclus' })], { fillMode: 'median' })
+    const a = analyze(c)
+    for (const r of a.ranked) {
+      expect(r.missingCount).toBe(0)
+      expect(r.fill).toBe(0)
+      expect(r.completeness).toBe(1)
+    }
+    expect(a.lines.find((l) => l.item.id === 'so')!.cells.every((x) => x.flag === 'na')).toBe(true)
+    expect(filledCount(c.offers[0], items)).toEqual({ filled: 1, total: 1 })
+  })
+  it('garde un prix saisi malgré tout sur une ligne SO', () => {
+    const items = [item('a', 10), item('so', 2, { unit: 'SO' })]
+    const r = analyze(consultation(items, [offer("o1", "A", { a: 5, so: 3 })])).ranked[0]
+    expect(r.declared).toBe(56)
   })
 })

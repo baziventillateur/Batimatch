@@ -405,6 +405,17 @@ async function lotOf(userId: string, lotId: string) {
 
 const lotLabel = (lot: Row) => [lot.code, lot.name].filter(Boolean).join(' ') || 'Lot'
 
+// Ligne du DPGF sans prix : unité « SO », « PM », « compris en 2.1.4 »… (même règle que src/lib/calc.ts)
+const NO_PRICE = /^(s\s*[./]?\s*o\.?|sans\s+objet|neant|non\s+concernee?|p\s*\.?\s*m\.?|pour\s+memoire|compris|inclus?|incl\.?)(?=$|[\s,;:()/.-])/
+const noPriceUnit = (unit: unknown) =>
+  NO_PRICE.test(
+    String(unit ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim(),
+  )
+
 async function priceStep(it: Item) {
   const lotId = it.answers?.lot_id ?? it.lot_id
   if (!lotId) {
@@ -421,7 +432,7 @@ async function priceStep(it: Item) {
     else {
       const k = `L${keys.size + 1}`
       keys.set(k, x)
-      dpgf.push([k, x.ref ?? '', String(x.label ?? '').replace(/\s+/g, ' ').slice(0, 300), x.unit ?? '', x.qty ?? '', x.scope === 'option' ? 'PSE' : ''].join('\t'))
+      dpgf.push([k, x.ref ?? '', String(x.label ?? '').replace(/\s+/g, ' ').slice(0, 300), x.unit ?? '', x.qty ?? '', x.scope === 'option' ? 'PSE' : '', noPriceUnit(x.unit) ? 'SANS PRIX' : ''].join('\t'))
     }
   }
   if (!keys.size) throw new AiError('inbox_empty_dpgf')
@@ -475,14 +486,16 @@ async function priceStep(it: Item) {
   const docTotal = num(r.total_ht) ?? it.reading?.total_ht ?? null
   const close = (a: number, b: number) => Math.abs(a - b) <= 0.05
   const totalOk = docTotal == null ? null : close(sum - discount, docTotal) || close(sum, docTotal)
-  const priced = base.filter((x) => x.id in prices).length
+  // Les lignes SO / PM / compris du DPGF n'attendent pas de prix : hors compteur
+  const toPrice = base.filter((x) => !noPriceUnit(x.unit))
+  const priced = toPrice.filter((x) => x.id in prices).length
 
   const pricing = {
     lot_id: lot.id,
     prices,
     quantities,
     extras,
-    lines: base.length,
+    lines: toPrice.length,
     priced,
     total: round2(sum - discount),
     subtotal: round2(sum),

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles, FileUp,
-  ArrowDown,
-  ArrowUp,
   ClipboardPaste,
   FileSpreadsheet,
   Heading,
@@ -15,16 +13,19 @@ import { Sparkles, FileUp,
 import { api, errorMessage } from '../data'
 import { useC } from './ConsultationLayout'
 import { newItem, useStore } from '../store'
-import { linesOf } from '../lib/calc'
+import { linesOf, NO_PRICE_LABEL, noPriceOf } from '../lib/calc'
 import { UNITS, auditDpgfImport, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole, type ImportCheck } from '../lib/parse'
 import { exportBlankDpgf } from '../lib/io'
 import { ProPaywall } from '../components/ProPaywall'
 import { fmtEur } from '../lib/format'
 import type { ChapterLevel, DpgfItem } from '../lib/types'
-import { CHAPTER_STYLE, levelBefore, renumber } from '../lib/chapters'
+import { CHAPTER_STYLE, levelBefore, levelFromRef, renumber } from '../lib/chapters'
 import { DossierStrip } from '../components/DossierStrip'
 import { AnimatedNumber, Button, Descriptif, Dialog, EmptyState, Menu, MenuItem, NumberInput, Progress, Segmented, Toggle, cx } from '../components/ui'
 import { ask } from '../components/confirm'
+import { blockIds, insertAt, moveInto, nudge, restoreOrder } from '../lib/dpgfMove'
+import { DpgfDragArea, DropLine, MoveToast, RowHandle, SelectionBar, useRowSelection } from './DpgfDrag'
+import { NoPricePill } from '../components/NoPricePill'
 
 /** Propose le numéro suivant : « 2.3 » → « 2.4 », « PSE 1 » → « PSE 2 » */
 function nextRef(prev: string | undefined): string {
@@ -38,7 +39,6 @@ export default function DpgfTab() {
   const c = useC()
   const updateItem = useStore((s) => s.updateItem)
   const removeItem = useStore((s) => s.removeItem)
-  const moveItem = useStore((s) => s.moveItem)
   const importItems = useStore((s) => s.importItems)
   const insertItems = useStore((s) => s.insertItems)
   const setItems = useStore((s) => s.setItems)
@@ -65,10 +65,47 @@ export default function DpgfTab() {
   )
   const [focusId, setFocusId] = useState<string | null>(null)
   const [addedId, setAddedId] = useState<string | null>(null)
+  // Sélection de plusieurs lignes, déplacement par glisser-déposer ou Monter / Descendre, annulable
+  const sel = useRowSelection(c.items)
+  // Annulation : on remet l'ordre d'avant la série de déplacements (les textes corrigés entre-temps restent)
+  const [moved, setMoved] = useState<{ text: string; order: string[]; at: number } | null>(null)
+  useEffect(() => {
+    if (!moved) return
+    const t = window.setTimeout(() => setMoved(null), 7000)
+    return () => window.clearTimeout(t)
+  }, [moved])
+  const applyMove = (next: DpgfItem[], ids: Set<string>, dest?: string) => {
+    if (next === c.items) return
+    const n = ids.size
+    const text = `${n} ligne${n > 1 ? 's' : ''} déplacée${n > 1 ? 's' : ''}${dest ? ` dans ${dest}` : ''}`
+    setMoved((m) => ({ text, order: m?.order ?? c.items.map((x) => x.id), at: Date.now() }))
+    setItems(c.id, next)
+  }
+  const undoMove = () => {
+    if (!moved) return
+    setItems(c.id, restoreOrder(c.items, moved.order))
+    setMoved(null)
+  }
+  const selLines = c.items.filter((x) => sel.selected.has(x.id) && x.kind === 'line')
+  const markSelected = () => {
+    const back = selLines.every((x) => noPriceOf(x))
+    for (const x of selLines) updateItem(c.id, x.id, back ? { unit: 'u' } : { unit: 'SO', qty: null })
+  }
+  const removeSelected = async () => {
+    const ids = [...sel.selected]
+    const priced = ids.filter((id) => pricedIds.has(id)).length
+    const n = ids.length
+    const msg = `Supprimer ${n > 1 ? `ces ${n} lignes` : 'cette ligne'} ?${priced ? ` ${priced > 1 ? `${priced} contiennent` : 'Une contient'} des prix saisis dans les offres.` : ''}`
+    if (!(await ask(msg))) return
+    for (const id of ids) removeItem(c.id, id)
+    sel.clear()
+    setMoved(null)
+  }
   const listRef = useRef<HTMLDivElement>(null)
 
   const lineCount = useMemo(() => linesOf(c.items).length, [c.items])
   const pseCount = useMemo(() => c.items.filter((i) => i.kind === 'line' && i.scope === 'option').length, [c.items])
+  const noPriceCount = useMemo(() => c.items.filter((i) => noPriceOf(i)).length, [c.items])
   const pricedIds = useMemo(() => new Set(c.offers.flatMap((o) => Object.keys(o.prices))), [c.offers])
 
   /** Budget estimé : somme qty × prix unitaire budget, lignes chiffrées uniquement. Jamais envoyé aux entreprises. */
@@ -120,6 +157,18 @@ export default function DpgfTab() {
     setAddedId(it.id)
   }
 
+  /** Ligne → chapitre : niveau d'après son numéro (2.3.5 → 3), sinon celui du chapitre précédent ; annonce les lignes qu'il va englober */
+  const toChapter = async (it: DpgfItem, idx: number) => {
+    const level = (/^\d+(\.\d+)*\.?$/.test(it.ref.trim()) ? levelFromRef(it.ref) : levelBefore(c.items, idx - 1)) as ChapterLevel
+    const next = c.items.map((x) => (x.id === it.id ? { ...x, kind: 'chapter' as const, unit: '', qty: null, scope: 'base' as const, level } : x))
+    const caught = blockIds(next, it.id).slice(1).map((id) => next.find((x) => x.id === id)!).filter((x) => x.kind === 'line')
+    if (caught.length) {
+      const names = caught.slice(0, 3).map((x) => x.ref || x.label).join(', ') + (caught.length > 3 ? ` +${caught.length - 3}` : '')
+      if (!(await ask(`Ce titre englobera ${caught.length} ligne${caught.length > 1 ? 's' : ''} (${names}) : leur sous-total passera sous ce chapitre. Pour une ligne sans prix, préférez « Sans objet (SO) ». Continuer ?`))) return
+    }
+    updateItem(c.id, it.id, { kind: 'chapter', unit: '', qty: null, scope: 'base', level })
+  }
+
   const remove = async (it: DpgfItem) => {
     if (pricedIds.has(it.id) && !(await ask('Supprimer cette ligne ? Elle contient des prix saisis dans les offres.'))) return
     removeItem(c.id, it.id)
@@ -129,9 +178,12 @@ export default function DpgfTab() {
   const onEnter = (e: KeyboardEvent<HTMLInputElement>, idx: number, col: string) => {
     if (e.key !== 'Enter') return
     e.preventDefault()
-    const next = listRef.current?.querySelector<HTMLInputElement>(`[data-cell="${idx + 1}-${col}"]`)
-    if (next) next.focus()
-    else add('line')
+    // Saute les chapitres et les lignes sans prix (pas de case quantité ou budget)
+    for (let k = idx + 1; k < c.items.length; k++) {
+      const next = listRef.current?.querySelector<HTMLInputElement>(`[data-cell="${k}-${col}"]`)
+      if (next) return next.focus()
+    }
+    add('line')
   }
 
   if (c.items.length === 0) {
@@ -177,6 +229,12 @@ export default function DpgfTab() {
               , dont <span className="num font-semibold text-ink">{pseCount}</span> PSE
             </>
           )}
+          {noPriceCount > 0 && (
+            <span title="Lignes SO, PM ou « compris » : rien à chiffrer pour les entreprises">
+              {' '}
+              · <span className="num font-semibold text-ink">{noPriceCount}</span> ∅ sans prix
+            </span>
+          )}
           . Les modifications sont enregistrées automatiquement.
         </p>
         <div className="flex flex-wrap gap-2">
@@ -195,8 +253,11 @@ export default function DpgfTab() {
         </div>
       </div>
 
-      <div ref={listRef} className="panel">
-        <div className="hidden grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] gap-2 border-b border-line bg-paper/70 px-3 py-2 text-[0.8125rem] text-ink-3 md:grid">
+      <div ref={listRef} className={cx('panel', sel.selected.size > 0 && 'mb-16')}>
+        <div className="relative hidden grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] gap-2 border-b border-line bg-paper/70 py-2 pr-3 pl-7 text-[0.8125rem] text-ink-3 md:grid">
+          <span className="absolute top-1/2 left-1.5 -translate-y-1/2 cursor-help text-[0.75rem]" title="⠿ à gauche de chaque ligne : appui = sélectionner (Maj : plage), glisser = déplacer. Un chapitre part avec ses lignes.">
+            ⓘ
+          </span>
           <span className="pl-2">N°</span>
           <span className="pl-2">Désignation</span>
           <span className="pl-2">Unité</span>
@@ -210,144 +271,186 @@ export default function DpgfTab() {
             <option key={u} value={u} />
           ))}
         </datalist>
-        <ul>
-          {c.items.map((it, idx) => (
-            <li
-              key={it.id}
-              className={cx(
-                'grid grid-cols-[3.5rem_minmax(0,1fr)_2rem] items-center gap-x-1.5 gap-y-0 border-b border-line-2 px-1.5 py-1 last:border-0 md:gap-x-2 md:grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] md:px-3',
-                it.kind === 'chapter' && CHAPTER_STYLE[it.level ?? 1].row,
-                it.id === addedId && 'anim-pop',
-              )}
-            >
-              <input
-                aria-label="Numéro"
-                className={cx('field-bare num text-ink-2', it.kind === 'chapter' && 'font-semibold text-ink')}
-                value={it.ref}
-                onChange={(e) => updateItem(c.id, it.id, { ref: e.target.value })}
-              />
-              <input
-                aria-label={it.kind === 'chapter' ? 'Titre du chapitre' : 'Désignation'}
-                data-label={it.id}
-                data-cell={`${idx}-label`}
-                className={cx('field-bare min-w-0', it.kind === 'chapter' && `${CHAPTER_STYLE[it.level ?? 1].title} ${CHAPTER_STYLE[it.level ?? 1].indent} md:col-span-4`)}
-                placeholder={it.kind === 'chapter' ? ((it.level ?? 1) === 1 ? 'Titre du chapitre' : 'Titre du sous-chapitre') : 'Désignation de l’ouvrage'}
-                value={it.label}
-                onChange={(e) => updateItem(c.id, it.id, { label: e.target.value })}
-                onKeyDown={(e) => onEnter(e, idx, 'label')}
-              />
-              {it.kind === 'chapter' && (
-                <div className="col-span-2 col-start-2 row-start-2 flex items-center gap-1.5 pb-1 md:col-span-1 md:col-start-auto md:row-start-auto md:pb-0" title="Niveau du chapitre">
-                  <span className="text-[0.75rem] text-ink-3">Niveau</span>
-                  <Segmented<'1' | '2' | '3'>
-                    size="sm"
-                    label="Niveau du chapitre"
-                    value={String(it.level ?? 1) as '1' | '2' | '3'}
-                    onChange={(v) => updateItem(c.id, it.id, { level: Number(v) as ChapterLevel })}
-                    options={[
-                      { value: '1', label: '1' },
-                      { value: '2', label: '2' },
-                      { value: '3', label: '3' },
-                    ]}
-                  />
-                </div>
-              )}
-              {it.kind === 'line' && (
-                <Descriptif
-                  className="col-span-2 col-start-2 row-start-2 md:col-start-2 md:col-end-7 md:row-start-2"
-                  label={`Descriptif, ${it.ref} ${it.label}`}
-                  value={it.description ?? ''}
-                  onChange={(description) => updateItem(c.id, it.id, { description })}
-                />
-              )}
-              {it.kind === 'line' && (
-                <div className="col-span-full row-start-3 flex items-center gap-1.5 md:contents">
-                  <input
-                    aria-label="Unité"
-                    list="units"
-                    className="field-bare w-14 min-w-0 text-ink-2 md:w-full md:text-ink"
-                    value={it.unit}
-                    onChange={(e) => updateItem(c.id, it.id, { unit: e.target.value })}
-                  />
-                  <NumberInput
-                    bare
-                    aria-label="Quantité"
-                    data-cell={`${idx}-qty`}
-                    className={cx('w-16 shrink-0 text-right md:w-full', it.qty == null && 'bg-warn-soft/60')}
-                    placeholder="Qté"
-                    value={it.qty}
-                    onCommit={(v) => updateItem(c.id, it.id, { qty: v })}
-                    onKeyDown={(e) => onEnter(e, idx, 'qty')}
-                  />
-                  <div className="flex min-w-0 shrink-0 items-center gap-1.5 md:w-full" title="Visible de vous seul, jamais par les entreprises">
-                    <NumberInput
-                      bare
-                      aria-label="Prix unitaire budget"
-                      data-cell={`${idx}-pu`}
-                      className="w-[4.75rem] shrink-0 text-right text-budget md:w-24"
-                      placeholder="PU budget"
-                      value={c.budgetPrices[it.id] ?? null}
-                      onCommit={(v) => setBudgetPrice(it.id, v)}
-                      onKeyDown={(e) => onEnter(e, idx, 'pu')}
-                    />
-                    {c.budgetPrices[it.id] != null && it.qty != null && (
-                      <span className="num hidden truncate text-[0.8125rem] text-ink-3 md:inline">= {fmtEur(c.budgetPrices[it.id] * it.qty)}</span>
-                    )}
-                  </div>
-                  <div className="ml-auto shrink-0 md:ml-0">
-                    <Segmented
-                      size="sm"
-                      label="Type de ligne"
-                      value={it.scope}
-                      onChange={(scope) => updateItem(c.id, it.id, { scope })}
-                      options={[
-                        { value: 'base', label: 'Base' },
-                        { value: 'option', label: 'PSE' },
-                      ]}
-                    />
-                  </div>
-                </div>
-              )}
-              <div className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto">
-                <Menu label="Actions sur la ligne" icon={<MoreVertical size={17} />}>
-                  {(close) => (
-                    <>
-                      <MenuItem icon={<Plus />} onClick={() => (close(), add('line', it.id))}>
-                        Insérer une ligne dessous
-                      </MenuItem>
-                      <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id))}>
-                        Insérer un chapitre dessous
-                      </MenuItem>
-                      {it.kind === 'chapter' && (it.level ?? 1) < 3 && (
-                        <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id, ((it.level ?? 1) + 1) as ChapterLevel))}>
-                          Insérer un sous-chapitre dessous
-                        </MenuItem>
-                      )}
-                      <MenuItem icon={<ArrowUp />} onClick={() => (close(), moveItem(c.id, it.id, -1))}>
-                        Monter
-                      </MenuItem>
-                      <MenuItem icon={<ArrowDown />} onClick={() => (close(), moveItem(c.id, it.id, 1))}>
-                        Descendre
-                      </MenuItem>
-                      <MenuItem
-                        icon={<Repeat />}
-                        onClick={() => {
-                          close()
-                          updateItem(c.id, it.id, it.kind === 'chapter' ? { kind: 'line', unit: 'u', level: undefined } : { kind: 'chapter', unit: '', qty: null, scope: 'base' })
-                        }}
-                      >
-                        {it.kind === 'chapter' ? 'Transformer en ligne' : 'Transformer en chapitre'}
-                      </MenuItem>
-                      <MenuItem icon={<Trash2 />} danger onClick={() => (close(), remove(it))}>
-                        Supprimer
-                      </MenuItem>
-                    </>
+        <DpgfDragArea items={c.items} selected={sel.selected} onDrop={(ids, slot, dest) => applyMove(insertAt(c.items, ids, slot), ids, dest)}>
+          {({ moving, drop }) => (
+            <ul>
+              {c.items.map((it, idx) => (
+                <li
+                  key={it.id}
+                  data-row={it.id}
+                  className={cx(
+                    'group relative grid grid-cols-[3.5rem_minmax(0,1fr)_2rem] items-center gap-x-1.5 gap-y-0 border-b border-line-2 py-1 pr-1.5 pl-6 last:border-0 md:gap-x-2 md:grid-cols-[4.5rem_minmax(0,1fr)_5.5rem_6.5rem_11rem_8rem_2.5rem] md:pr-3 md:pl-7',
+                    it.kind === 'chapter' && CHAPTER_STYLE[it.level ?? 1].row,
+                    sel.selected.has(it.id) && 'bg-plan-soft/80 shadow-[inset_3px_0_0_var(--color-plan)]',
+                    moving?.has(it.id) && 'opacity-40',
+                    it.id === addedId && 'anim-pop',
                   )}
-                </Menu>
-              </div>
-            </li>
-          ))}
-        </ul>
+                >
+                  <RowHandle
+                    item={it}
+                    selected={sel.selected.has(it.id)}
+                    selecting={sel.selected.size > 0}
+                    onToggle={(range) => sel.toggle(it.id, range)}
+                    onNudge={(dir) => {
+                      const ids = sel.selected.has(it.id) ? sel.selected : new Set(blockIds(c.items, it.id))
+                      applyMove(nudge(c.items, ids, dir), ids)
+                    }}
+                    onDelete={removeSelected}
+                  />
+                  {drop?.id === it.id && <DropLine pos={drop.pos} dest={drop.dest} />}
+                  <input
+                    aria-label="Numéro"
+                    className={cx('field-bare num text-ink-2', it.kind === 'chapter' && 'font-semibold text-ink')}
+                    value={it.ref}
+                    onChange={(e) => updateItem(c.id, it.id, { ref: e.target.value })}
+                  />
+                  <input
+                    aria-label={it.kind === 'chapter' ? 'Titre du chapitre' : 'Désignation'}
+                    data-label={it.id}
+                    data-cell={`${idx}-label`}
+                    className={cx('field-bare min-w-0', it.kind === 'chapter' && `${CHAPTER_STYLE[it.level ?? 1].title} ${CHAPTER_STYLE[it.level ?? 1].indent} md:col-span-4`)}
+                    placeholder={it.kind === 'chapter' ? ((it.level ?? 1) === 1 ? 'Titre du chapitre' : 'Titre du sous-chapitre') : 'Désignation de l’ouvrage'}
+                    value={it.label}
+                    onChange={(e) => updateItem(c.id, it.id, { label: e.target.value })}
+                    onKeyDown={(e) => onEnter(e, idx, 'label')}
+                  />
+                  {it.kind === 'chapter' && (
+                    <div className="col-span-2 col-start-2 row-start-2 flex items-center gap-1.5 pb-1 md:col-span-1 md:col-start-auto md:row-start-auto md:pb-0" title="Niveau du chapitre">
+                      <span className="text-[0.75rem] text-ink-3">Niveau</span>
+                      <Segmented<'1' | '2' | '3'>
+                        size="sm"
+                        label="Niveau du chapitre"
+                        value={String(it.level ?? 1) as '1' | '2' | '3'}
+                        onChange={(v) => updateItem(c.id, it.id, { level: Number(v) as ChapterLevel })}
+                        options={[
+                          { value: '1', label: '1' },
+                          { value: '2', label: '2' },
+                          { value: '3', label: '3' },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  {it.kind === 'line' && (
+                    <Descriptif
+                      className="col-span-2 col-start-2 row-start-2 md:col-start-2 md:col-end-7 md:row-start-2"
+                      label={`Descriptif, ${it.ref} ${it.label}`}
+                      value={it.description ?? ''}
+                      onChange={(description) => updateItem(c.id, it.id, { description })}
+                    />
+                  )}
+                  {it.kind === 'line' && (
+                    <div className="col-span-full row-start-3 flex items-center gap-1.5 md:contents">
+                      <input
+                        aria-label="Unité"
+                        list="units"
+                        className={cx('field-bare w-14 min-w-0 text-ink-2 md:w-full md:text-ink', noPriceOf(it) && 'text-ink-3 md:text-ink-3')}
+                        title={noPriceOf(it) ? `Unité « ${it.unit} » : ${NO_PRICE_LABEL[noPriceOf(it)!].toLowerCase()}, rien à chiffrer` : undefined}
+                        value={it.unit}
+                        onChange={(e) => updateItem(c.id, it.id, { unit: e.target.value })}
+                      />
+                      {noPriceOf(it) ? (
+                        // Ligne sans prix : une pastille à la place de Quantité / PU budget / Type, comme dans la saisie des offres
+                        <span className="min-w-0 md:col-span-3">
+                          <NoPricePill item={it} />
+                        </span>
+                      ) : (
+                        <>
+                          <NumberInput
+                            bare
+                            aria-label="Quantité"
+                            data-cell={`${idx}-qty`}
+                            className={cx('w-16 shrink-0 text-right md:w-full', it.qty == null && 'bg-warn-soft/60')}
+                            placeholder="Qté"
+                            value={it.qty}
+                            onCommit={(v) => updateItem(c.id, it.id, { qty: v })}
+                            onKeyDown={(e) => onEnter(e, idx, 'qty')}
+                          />
+                          <div className="flex min-w-0 shrink-0 items-center gap-1.5 md:w-full" title="Visible de vous seul, jamais par les entreprises">
+                            <NumberInput
+                              bare
+                              aria-label="Prix unitaire budget"
+                              data-cell={`${idx}-pu`}
+                              className="w-[4.75rem] shrink-0 text-right text-budget md:w-24"
+                              placeholder="PU budget"
+                              value={c.budgetPrices[it.id] ?? null}
+                              onCommit={(v) => setBudgetPrice(it.id, v)}
+                              onKeyDown={(e) => onEnter(e, idx, 'pu')}
+                            />
+                            {c.budgetPrices[it.id] != null && it.qty != null && (
+                              <span className="num hidden truncate text-[0.8125rem] text-ink-3 md:inline">= {fmtEur(c.budgetPrices[it.id] * it.qty)}</span>
+                            )}
+                          </div>
+                          <div className="ml-auto shrink-0 md:ml-0">
+                            <Segmented
+                              size="sm"
+                              label="Type de ligne"
+                              value={it.scope}
+                              onChange={(scope) => updateItem(c.id, it.id, { scope })}
+                              options={[
+                                { value: 'base', label: 'Base' },
+                                { value: 'option', label: 'PSE' },
+                              ]}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <div className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto">
+                    <Menu label="Actions sur la ligne" icon={<MoreVertical size={17} />}>
+                      {(close) => (
+                        <>
+                          <MenuItem icon={<Plus />} onClick={() => (close(), add('line', it.id))}>
+                            Insérer une ligne dessous
+                          </MenuItem>
+                          <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id))}>
+                            Insérer un chapitre dessous
+                          </MenuItem>
+                          {it.kind === 'chapter' && (it.level ?? 1) < 3 && (
+                            <MenuItem icon={<Heading />} onClick={() => (close(), add('chapter', it.id, ((it.level ?? 1) + 1) as ChapterLevel))}>
+                              Insérer un sous-chapitre dessous
+                            </MenuItem>
+                          )}
+                          {it.kind === 'line' &&
+                            (noPriceOf(it) ? (
+                              <MenuItem icon={<span className="text-[0.875rem]">↩</span>} onClick={() => (close(), updateItem(c.id, it.id, { unit: 'u' }))}>
+                                Remettre à chiffrer
+                              </MenuItem>
+                            ) : (
+                              <>
+                                <MenuItem icon={<span className="text-[0.875rem]">∅</span>} onClick={() => (close(), updateItem(c.id, it.id, { unit: 'SO', qty: null }))}>
+                                  Sans objet (SO)
+                                </MenuItem>
+                                <MenuItem icon={<span className="text-[0.875rem]">📝</span>} onClick={() => (close(), updateItem(c.id, it.id, { unit: 'PM', qty: null }))}>
+                                  Pour mémoire (PM)
+                                </MenuItem>
+                                <MenuItem icon={<span className="text-[0.875rem]">✓</span>} onClick={() => (close(), updateItem(c.id, it.id, { unit: 'compris', qty: null }))}>
+                                  Compris dans une autre ligne
+                                </MenuItem>
+                              </>
+                            ))}
+                          <MenuItem
+                            icon={<Repeat />}
+                            onClick={() => {
+                              close()
+                              if (it.kind === 'chapter') updateItem(c.id, it.id, { kind: 'line', unit: 'u', level: undefined })
+                              else toChapter(it, idx)
+                            }}
+                          >
+                            {it.kind === 'chapter' ? 'Transformer en ligne' : 'Transformer en chapitre'}
+                          </MenuItem>
+                          <MenuItem icon={<Trash2 />} danger onClick={() => (close(), remove(it))}>
+                            Supprimer
+                          </MenuItem>
+                        </>
+                      )}
+                    </Menu>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DpgfDragArea>
         <div className="no-print flex flex-wrap gap-2 border-t border-line bg-paper/50 px-3 py-2.5">
           <Button size="sm" variant="ghost" icon={<Plus size={15} />} onClick={() => add('line')}>
             Ligne
@@ -393,6 +496,25 @@ export default function DpgfTab() {
         onImport={(items, replace, prices) => importItems(c.id, items, replace, prices)}
       />
       {aiDialog}
+      {sel.selected.size > 0 && (
+        <SelectionBar
+          count={sel.selected.size}
+          chapters={c.items.filter((x) => x.kind === 'chapter' && !sel.selected.has(x.id))}
+          canMark={selLines.length > 0}
+          noPriceAll={selLines.length > 0 && selLines.every((x) => noPriceOf(x))}
+          undo={moved ? { text: moved.text, run: undoMove } : null}
+          onUp={() => applyMove(nudge(c.items, sel.selected, -1), sel.selected)}
+          onDown={() => applyMove(nudge(c.items, sel.selected, 1), sel.selected)}
+          onMoveInto={(id) => {
+            const ch = c.items.find((x) => x.id === id)
+            applyMove(moveInto(c.items, sel.selected, id), sel.selected, ch ? [ch.ref, ch.label].filter(Boolean).join(' ') : undefined)
+          }}
+          onMark={markSelected}
+          onDelete={removeSelected}
+          onClear={sel.clear}
+        />
+      )}
+      {moved && sel.selected.size === 0 && <MoveToast text={moved.text} onUndo={undoMove} />}
     </div>
   )
 }
