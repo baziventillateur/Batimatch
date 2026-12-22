@@ -46,6 +46,8 @@ export interface CprdRow {
   /** Codification du projet : lot et niveau du document (codes des réglages du CPRD) */
   lot?: string
   level?: string
+  /** N° posé par la numérotation automatique (et non saisi) : il suit le type, le lot… tant que le document n'est pas diffusé */
+  ref_auto?: boolean
 }
 
 export interface CprdFile {
@@ -180,9 +182,57 @@ export interface CprdCodes {
   types: CprdCode[]
   lots: CprdCode[]
   levels: CprdCode[]
+  /** Numérotation automatique des documents ; null : N° saisis à la main */
+  format?: RefFormat | null
 }
-export type CodeList = keyof CprdCodes
-export const EMPTY_CODES: CprdCodes = { types: [], lots: [], levels: [] }
+export type CodeList = 'types' | 'lots' | 'levels'
+export const EMPTY_CODES: CprdCodes = { types: [], lots: [], levels: [], format: null }
+
+/** Morceaux du N° composé, dans l'ordre choisi ; le n° d'ordre (chrono) ferme toujours la marche */
+export type RefPart = 'prefix' | 'trigram' | 'kind' | 'lot' | 'level'
+export interface RefFormat {
+  parts: RefPart[]
+  /** Séparateur entre les morceaux */
+  sep: '-' | '_' | '.'
+  /** Chiffres du n° d'ordre (001 : 3) */
+  digits: number
+  /** Code du projet, en tête si « prefix » fait partie du N° */
+  prefix: string
+  /** Remplace un morceau non renseigné (niveau d'un document « tous niveaux »…) */
+  joker: string
+  /** N° d'ordre : par combinaison (PLA-R1-001, PLA-R2-001) ou à la suite pour toute la fiche */
+  count: 'combo' | 'sheet'
+}
+export const REF_PARTS: { key: RefPart; label: string; icon: string }[] = [
+  { key: 'prefix', label: 'Projet', icon: '📁' },
+  { key: 'trigram', label: 'Émetteur', icon: '✍️' },
+  { key: 'kind', label: 'Type', icon: '📄' },
+  { key: 'lot', label: 'Lot', icon: '🏗️' },
+  { key: 'level', label: 'Niveau', icon: '🪜' },
+]
+export const DEFAULT_FORMAT: RefFormat = { parts: ['trigram', 'kind', 'lot', 'level'], sep: '-', digits: 3, prefix: '', joker: 'XX', count: 'combo' }
+
+/** Format relu (base, saisie) : morceaux connus sans doublon, valeurs bornées ; null s'il n'y en a pas */
+export function normalizeFormat(raw: unknown): RefFormat | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, unknown>
+  const keys = REF_PARTS.map((p) => p.key)
+  const parts = [...new Set((Array.isArray(o.parts) ? o.parts : []).filter((p): p is RefPart => keys.includes(p as RefPart)))]
+  const digits = Math.round(Number(o.digits))
+  return {
+    parts,
+    sep: o.sep === '_' || o.sep === '.' ? o.sep : '-',
+    digits: digits >= 1 && digits <= 6 ? digits : 3,
+    prefix: codeText(o.prefix, 16),
+    joker: codeText(o.joker, 4),
+    count: o.count === 'sheet' ? 'sheet' : 'combo',
+  }
+}
+const codeText = (v: unknown, max: number) =>
+  String(v ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9._-]/g, '')
+    .slice(0, max)
 export const CODE_MAX = 200
 
 const cleanCode = (c: unknown) =>
@@ -207,7 +257,7 @@ export function normalizeCodes(raw: unknown): CprdCodes {
     }
     return out.slice(0, CODE_MAX)
   }
-  return { types: list(src.types), lots: list(src.lots), levels: list(src.levels) }
+  return { types: list(src.types), lots: list(src.lots), levels: list(src.levels), format: normalizeFormat(src.format) }
 }
 
 /**
@@ -496,6 +546,7 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         prev: str(r.prev, 64) || null,
         file: asFile(r.file),
         base: isIso(r.base) ? r.base : null,
+        ...(r.ref_auto === true ? { ref_auto: true } : {}),
       }
     })
 }
@@ -864,4 +915,98 @@ export const pendingCprd = {
       /* ignoré */
     }
   },
+}
+
+// ─── Numérotation automatique : N° composé des codes du document et d'un n° d'ordre ───
+
+/** Morceau du N° pour une ligne : code renseigné, joker sinon ('' : morceau absent) */
+function refSegment(r: CprdRow, part: RefPart, f: RefFormat, codes: CprdCodes): string {
+  if (part === 'prefix') return f.prefix
+  const raw = part === 'trigram' ? r.trigram : part === 'kind' ? r.kind : part === 'lot' ? r.lot : r.level
+  const text = (raw ?? '').trim()
+  // Type saisi en toutes lettres (« Plan ») : son code s'il est dans la codification
+  const coded = part === 'kind' ? (codes.types.find((c) => c.label && c.label.toLowerCase() === text.toLowerCase())?.code ?? text) : text
+  return codeText(coded, 12) || f.joker
+}
+
+/** Racine du N° (tout sauf le n° d'ordre) : « PLD-PLA-LOT11-R1 » */
+export function refRoot(r: CprdRow, codes: CprdCodes): string {
+  const f = codes.format
+  if (!f) return ''
+  return f.parts
+    .map((p) => refSegment(r, p, f, codes))
+    .filter(Boolean)
+    .join(f.sep)
+}
+
+const refWith = (root: string, n: number, f: RefFormat) => (root ? root + f.sep : '') + String(n).padStart(f.digits, '0')
+
+/** N° d'ordre d'un N° composé (« PLD-PLA-R1-007 » → 7), sous cette racine (« combo ») ou quelle qu'elle soit (« sheet ») */
+function refNumber(ref: string, root: string | null, f: RefFormat): number | null {
+  const t = ref.trim().toUpperCase()
+  const i = t.lastIndexOf(f.sep)
+  const head = i < 0 ? '' : t.slice(0, i)
+  const tail = i < 0 ? t : t.slice(i + 1)
+  if (!/^\d+$/.test(tail)) return null
+  if (root !== null && head !== root) return null
+  return Number(tail)
+}
+
+/** Exemple du N° pour les réglages : premiers codes de chaque liste */
+export function refExample(codes: CprdCodes, trigram = 'EMT'): string {
+  const f = codes.format
+  if (!f) return ''
+  const r = { ...newRow(trigram), kind: codes.types[0]?.code ?? 'PLA', lot: codes.lots[0]?.code ?? 'LOT01', level: codes.levels[0]?.code ?? 'R0' }
+  return refWith(refRoot(r, codes), 1, f)
+}
+
+/**
+ * Pose les N° automatiques sur les lignes touchées (de « prev » à « next ») :
+ * - une ligne avec une désignation et sans N° en reçoit un (racine + n° d'ordre suivant) ;
+ * - un N° automatique suit le type, le lot, le niveau… tant que le document n'est ni diffusé ni réindicé ;
+ * - un N° tapé à la main est gardé tel quel ; l'effacer en redonne un automatique.
+ * Avec prev = [] : toutes les lignes sont revues (bouton « Numéroter ») ; all : les N° tapés hors format aussi,
+ * tant que leur document n'est ni diffusé ni réindicé.
+ */
+export function autoRefs(prev: CprdRow[], next: CprdRow[], codes: CprdCodes, all = false): CprdRow[] {
+  const f = codes.format
+  if (!f) return next
+  const before = new Map(prev.map((r) => [r.id, r]))
+  const chained = new Set<string>()
+  for (const r of next) if (r.prev) chained.add(r.id).add(r.prev)
+  // N° d'ordre déjà pris, par racine (« combo ») ou pour toute la fiche (« sheet »)
+  const taken = new Map<string, number>()
+  const key = (root: string) => (f.count === 'sheet' ? '*' : root)
+  const note = (ref: string) => {
+    const t = ref.trim().toUpperCase()
+    const i = t.lastIndexOf(f.sep)
+    const n = refNumber(t, null, f)
+    if (n === null) return
+    const k = key(i < 0 ? '' : t.slice(0, i))
+    taken.set(k, Math.max(taken.get(k) ?? 0, n))
+  }
+  for (const r of next) note(r.ref)
+  let out: CprdRow[] | null = null
+  next.forEach((r, i) => {
+    const p = before.get(r.id)
+    if (p === r || !r.title.trim()) return
+    let row = r
+    // N° retouché à la main : gardé (effacé : il redevient automatique)
+    if (p && r.ref !== p.ref && r.ref.trim()) {
+      if (r.ref_auto) row = { ...r, ref_auto: undefined }
+      if (row !== r) (out ??= [...next])[i] = row
+      return
+    }
+    if (row.ref.trim() && !row.ref_auto && !all) return
+    if (row.ref.trim() && (row.sent || chained.has(row.id))) return
+    const root = refRoot(row, codes)
+    if (row.ref.trim() && refNumber(row.ref, root, f) !== null) return
+    // À la suite pour toute la fiche : le document garde son n° d'ordre, seule la racine change
+    const own = f.count === 'sheet' && row.ref.trim() ? refNumber(row.ref, null, f) : null
+    const n = own ?? (taken.get(key(root)) ?? 0) + 1
+    if (own === null) taken.set(key(root), n)
+    const ref = refWith(root, n, f)
+    ;(out ??= [...next])[i] = { ...row, ref, ref_auto: true }
+  })
+  return out ?? next
 }

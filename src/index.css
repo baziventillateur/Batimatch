@@ -1684,6 +1684,11 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 /* Nombre d'indices précédents, à droite de l'indice : un clic les déplie sous la ligne */
 .cprd-titlecell.has-badge .dsg-input { padding-right: 26px; }
 .cprd-ref-ind { display: none; }
+/* N° automatique (non diffusé) : en gris, codes manquants en orange ; le champ reprend la main à la saisie */
+.cprd-titlecell.is-autoref .dsg-input { color: transparent; }
+.cprd-autoref { position: absolute; top: 0; bottom: 0; left: 0; display: flex; align-items: center; max-width: 100%; padding: 0 8px; overflow: hidden; font-size: 0.8438rem; white-space: nowrap; color: var(--color-ink-2); pointer-events: none; }
+.cprd-titlecell.has-refind .cprd-autoref { padding-right: 22px; }
+.cprd-joker { margin: 0 1px; padding: 0 2px; border-radius: 3px; background: var(--color-warn-soft); font-weight: 600; color: var(--color-warn); }
 @media (max-width: 639px) {
   /* Téléphone : la colonne Ind. est loin à droite, l'indice des lignes d'un même document se lit à côté du N° */
   .cprd-titlecell.has-refind .dsg-input { padding-right: 22px; }

@@ -2,7 +2,7 @@
 // sélection à la souris, poignée de recopie, ajout et suppression de lignes au clic droit.
 // En plus : N° et titre figés quand on défile vers la droite, largeurs réglables à la poignée,
 // type en étiquette libre avec suggestions, lien et date de modification par ligne.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type UIEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type UIEvent, Fragment } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DynamicDataSheetGrid,
@@ -43,6 +43,7 @@ import {
   type CprdParty,
   type CprdRow,
   type VisaCode,
+  refExample,
 } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 import { StatePill } from './parts'
@@ -372,7 +373,7 @@ const TitleCell = memo((p: CellProps<CprdRow, unknown>) => {
 // ─── N° : sur téléphone, les lignes d'un même document portent leur indice (« GO-011 B ») ───
 const refText = textCol(60)
 const RefInput = refText.component as ComponentType<CellProps<string, unknown>>
-type RefData = Pick<GridCtx, 'replaced' | 'older'>
+type RefData = Pick<GridCtx, 'replaced' | 'older'> & { sep: string; joker: string }
 
 const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   const row = useRef(p.rowData)
@@ -380,9 +381,27 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   const { setRowData } = p
   const set = useCallback((v: string) => setRowData({ ...row.current, ref: v }), [setRowData])
   const chained = p.columnData.replaced.has(p.rowData.id) || (p.columnData.older.get(p.rowData.id) ?? 0) > 0
+  // N° automatique encore modifiable (non diffusé) : en gris, les codes manquants (XX) en orange
+  const { sep, joker } = p.columnData
+  const auto = !p.focus && !!p.rowData.ref_auto && !!p.rowData.ref && !p.rowData.sent && !chained && !!sep
+  const parts = auto ? p.rowData.ref.split(sep) : []
+  const missing = auto && !!joker && parts.includes(joker)
   return (
-    <span className={cx('cprd-titlecell', chained && !p.focus && 'has-refind')}>
+    <span
+      className={cx('cprd-titlecell', chained && !p.focus && 'has-refind', auto && 'is-autoref')}
+      title={auto ? (missing ? `N° automatique : ${joker} = code manquant (type, lot ou niveau à renseigner)` : 'N° automatique : il suit le type, le lot et le niveau jusqu’à la diffusion') : undefined}
+    >
       <RefInput {...p} rowData={p.rowData.ref} setRowData={set as never} columnData={refText.columnData} />
+      {auto && (
+        <span className="cprd-autoref" aria-hidden>
+          {parts.map((s, i) => (
+            <Fragment key={i}>
+              {i > 0 && sep}
+              {joker && s === joker ? <mark className="cprd-joker">{s}</mark> : s}
+            </Fragment>
+          ))}
+        </span>
+      )}
       {chained && !p.focus && p.rowData.indice && <span className="cprd-ref-ind">{p.rowData.indice}</span>}
     </span>
   )
@@ -768,13 +787,16 @@ export function CprdGrid({
   const hasLevel = ctx.codes.levels.length > 0 || rows.some((r) => r.level)
 
   // Largeur d'une colonne : réglée par l'utilisateur, sinon celle d'origine ; Observations prend la place restante
+  // N° composés (TIL-PLD-PLA-LOT11-R1-001) : colonne N° élargie d'office à la longueur d'un N° type
+  const refChars = ctx.codes.format ? refExample(ctx.codes, 'ABC').length : 0
   const size = useCallback(
     (id: string, grow = 0) => {
       const def = DEFAULT_W[id.startsWith('visa-') ? 'visa' : id] ?? [100, 90]
-      const w = widths[id] ?? def[phone ? 1 : 0]
+      const auto = id === 'ref' && refChars ? Math.min(phone ? 120 : 200, Math.round(refChars * 7.4 + 22)) : 0
+      const w = widths[id] ?? Math.max(def[phone ? 1 : 0], auto)
       return { basis: w, minWidth: w, grow, shrink: 0 }
     },
-    [widths, phone],
+    [widths, phone, refChars],
   )
   const head = useCallback(
     (id: string, title: string, hint?: string) => (
@@ -792,10 +814,10 @@ export function CprdGrid({
     const cols: Partial<Column<CprdRow, any, any>>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       {
         id: 'ref',
-        title: head('ref', 'N°', 'N° ou code du document'),
+        title: head('ref', 'N°', ctx.codes.format ? 'N° automatique dès la désignation tapée ; tapez un N° pour le fixer à la main, effacez-le pour le redonner' : 'N° ou code du document'),
         ...size('ref'),
         component: RefCell as never,
-        columnData: { replaced: ctx.replaced, older: ctx.older } satisfies RefData,
+        columnData: { replaced: ctx.replaced, older: ctx.older, sep: ctx.codes.format?.sep ?? '', joker: ctx.codes.format?.joker ?? '' } satisfies RefData,
         copyValue: ({ rowData }) => rowData.ref,
         pasteValue: ({ rowData, value }) => ({ ...rowData, ref: oneLine(value).slice(0, 60) }),
         deleteValue: ({ rowData }) => ({ ...rowData, ref: '' }),
@@ -896,14 +918,15 @@ export function CprdGrid({
         ...c,
         disabled:
           typeof base === 'function'
-            ? (o: { rowData: CprdRow; rowIndex: number }) => replaced.has(o.rowData.id) || base(o)
+            ? // Ligne absente : la case active peut pointer un instant au-delà des lignes (après un Annuler qui en retire)
+              (o: { rowData: CprdRow | undefined; rowIndex: number }) => !o.rowData || replaced.has(o.rowData.id) || base(o as { rowData: CprdRow; rowIndex: number })
             : base === true
               ? true
-              : ({ rowData }: { rowData: CprdRow }) => replaced.has(rowData.id),
-        cellClassName: strike.has(c.id ?? '') ? ({ rowData }: { rowData: CprdRow }) => (replaced.has(rowData.id) ? 'cprd-strike' : undefined) : c.cellClassName,
+              : ({ rowData }: { rowData: CprdRow | undefined }) => !rowData || replaced.has(rowData.id),
+        cellClassName: strike.has(c.id ?? '') ? ({ rowData }: { rowData: CprdRow | undefined }) => (rowData && replaced.has(rowData.id) ? 'cprd-strike' : undefined) : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format])
 
   const sticky = useMemo(
     () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen }, basis: 40, grow: 0, minWidth: 40 }),

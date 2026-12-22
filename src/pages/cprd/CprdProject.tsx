@@ -895,7 +895,7 @@ function SettingsTab({ info, sheets, lots, onChanged, onToast }: { info: CprdPro
           🏷️ Codification des documents
           <InfoTip>Les codes de votre charte (trigrammes) : ils sont proposés dans les colonnes Type, Lot et Niveau du CPRD de chaque entreprise du projet. Une liste vide laisse la colonne libre.</InfoTip>
         </h2>
-        <CodesEditor codes={codes} onChange={saveCodes} lotSuggestions={lotCodes(lots)} usage={(list, code) => sheets.reduce((n, s) => n + codesUsage(s.rows, list, code), 0)} />
+        <CodesEditor codes={codes} onChange={saveCodes} lotSuggestions={lotCodes(lots)} usage={(list, code) => sheets.reduce((n, s) => n + codesUsage(s.rows, list, code), 0)} sampleTrigram={sheets.find((s) => s.trigram)?.trigram} />
       </section>
       <section className="panel grid gap-2.5 p-3">
         <h2 className="flex items-center gap-1 font-semibold">

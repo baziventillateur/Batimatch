@@ -7,6 +7,8 @@ import { useAuth } from '../../data/auth'
 import {
   DEFAULT_PARTIES,
   EMPTY_CODES,
+  autoRefs,
+  refExample,
   codesUsage,
   rowsChange,
   sheetLotCode,
@@ -150,6 +152,9 @@ export default function CprdSheetPage() {
 
   // État d'enregistrement gardé hors du rendu : les minuteries et les rechargements le lisent à jour
   const live = useRef({ rows: [] as CprdRow[], version: 1, dirty: false, saving: false, blocked: false, timer: 0 })
+  // Codification du projet : la numérotation automatique s'applique à chaque modification
+  const codesRef = useRef<CprdCodes>(EMPTY_CODES)
+  codesRef.current = sheet?.codes ?? EMPTY_CODES
   const today = todayIso()
   // Annuler / Rétablir : historique des lignes tenu par zundo, comme le DPGF
   const [hist] = useState(() => rowHistory())
@@ -238,9 +243,10 @@ export default function CprdSheetPage() {
     },
     [flush],
   )
+  // numbered : lignes déjà numérotées (bouton « Numéroter ») ; sinon la numérotation suit la modification
   const change = useCallback(
-    (raw: CprdRow[]) => {
-      const next = stampRows(live.current.rows, raw, author.current)
+    (raw: CprdRow[], numbered = false) => {
+      const next = stampRows(live.current.rows, numbered ? raw : autoRefs(live.current.rows, raw, codesRef.current), author.current)
       hist.store.setState({ rows: next })
       put(next)
     },
@@ -394,6 +400,38 @@ export default function CprdSheetPage() {
     })
   }, [rows, filter, filtered, sheet, today, versions, showOld, expanded])
   shownIds.current = filtered ? new Set(visible.map((r) => r.id)) : null
+  // Documents sans N° (ou au N° automatique d'un ancien format) que « Numéroter » complète, et N° tapés hors format
+  const numbering = useMemo(() => {
+    const codes = sheet?.codes
+    if (!codes?.format) return { missing: 0, other: 0 }
+    const changed = (out: CprdRow[]) => (out === rows ? 0 : out.filter((r, i) => r !== rows[i]).length)
+    const missing = changed(autoRefs([], rows, codes))
+    return { missing, other: changed(autoRefs([], rows, codes, true)) - missing }
+  }, [rows, sheet?.codes])
+  // Barre masquée (×) : elle revient si le nombre de documents à numéroter change
+  const numberingKey = `${numbering.missing}:${numbering.other}`
+  const [numberingHidden, setHiddenKey] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(`batimatch:cprd-num-hide:${sid}`)
+    } catch {
+      return null
+    }
+  })
+  const setNumberingHidden = () => {
+    setHiddenKey(numberingKey)
+    try {
+      localStorage.setItem(`batimatch:cprd-num-hide:${sid}`, numberingKey)
+    } catch {
+      /* stockage indisponible : masquée pour cette visite */
+    }
+  }
+  const renumber = (all: boolean) => {
+    const before = live.current.rows
+    const next = autoRefs([], before, codesRef.current, all)
+    const n = next.filter((r, i) => r !== before[i]).length
+    change(next, true)
+    setToast(`🔢 ${n} N° attribué${n > 1 ? 's' : ''}`, { label: 'Annuler', run: () => void step('undo') }, 5000)
+  }
   const onGridChange = useCallback(
     (after: CprdRow[]) => {
       const partial = visible.length !== live.current.rows.length
@@ -739,6 +777,25 @@ export default function CprdSheetPage() {
         menu={<ViewMenu cols={cols} onToggle={toggleCol} customWidths={Object.keys(widths).length > 0} onResetWidths={resetWidths} />}
       />
       {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r) && !versions.next.has(r.id)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
+      {(numbering.missing > 0 || numbering.other > 0) && numberingHidden !== numberingKey && (
+        <div className="flex items-center gap-2 rounded-[8px] border border-plan/25 bg-plan-soft/60 py-1 pr-1 pl-2.5 text-[0.8125rem]" role="status">
+          <span className="min-w-0 flex-1">
+            🔢 {numbering.missing > 0 ? `${numbering.missing} document${numbering.missing > 1 ? 's' : ''} sans N°` : `${numbering.other} N° hors format`}
+            <span className="text-ink-3 max-[480px]:hidden"> · ex. {refExample(s.codes ?? EMPTY_CODES, s.trigram || undefined)}</span>
+            {numbering.missing > 0 && numbering.other > 0 && (
+              <button type="button" className="ml-2 text-[0.75rem] text-plan hover:underline" onClick={() => renumber(true)} title="Les documents déjà diffusés gardent leur N°">
+                + renuméroter {numbering.other} N° hors format
+              </button>
+            )}
+          </span>
+          <Button size="sm" onClick={() => renumber(numbering.missing === 0)}>
+            {numbering.missing > 0 ? 'Numéroter' : 'Renuméroter'}
+          </Button>
+          <button type="button" className="grid size-7 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-sheet hover:text-ink" aria-label="Masquer" onClick={setNumberingHidden}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       <div ref={gridBox}>
         <CprdGrid rows={visible} onChange={onGridChange} ctx={ctx} height={height} widths={widths} onResize={resize} />
@@ -897,7 +954,7 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
           <p className="mt-1 mb-2 text-[0.75rem] text-ink-3">
             {codesAdmin ? 'Commune à toutes les entreprises du projet : proposée dans les colonnes Type, Lot et Niveau.' : '🔒 Commune à tout le projet, gérée par ses administrateurs.'}
           </p>
-          <CodesEditor codes={codes} onChange={setCodes} readOnly={!codesAdmin} usage={(list, code) => codesUsage(sheet.rows, list, code)} />
+          <CodesEditor codes={codes} onChange={setCodes} readOnly={!codesAdmin} usage={(list, code) => codesUsage(sheet.rows, list, code)} trigram={sheet.trigram} />
         </details>
         <div className="grid gap-1.5">
           <p className="text-[0.8438rem] font-medium text-ink-2">Intervenants qui visent les documents</p>

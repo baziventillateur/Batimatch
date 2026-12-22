@@ -3171,6 +3171,7 @@ declare
   v jsonb := '{}'::jsonb;
   k text;
   lst jsonb;
+  f jsonb := p_codes -> 'format';
 begin
   if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
   if jsonb_typeof(p_codes) <> 'object' or pg_column_size(p_codes) > 100000 then raise exception 'cprd_codes'; end if;
@@ -3187,6 +3188,20 @@ begin
             where jsonb_typeof(e.x) = 'object' and coalesce(e.x ->> 'code', '') ~ '\S'
             order by upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)), e.ord) c), '[]'::jsonb));
   end loop;
+  -- Numérotation automatique : morceaux connus sans doublon, valeurs bornées
+  if jsonb_typeof(f) = 'object' then
+    v := v || jsonb_build_object('format', jsonb_build_object(
+      'parts', coalesce((select jsonb_agg(t.x order by t.o)
+                         from (select distinct on (e.x) e.x, e.o
+                               from jsonb_array_elements_text(case when jsonb_typeof(f -> 'parts') = 'array' then f -> 'parts' else '[]'::jsonb end) with ordinality e(x, o)
+                               where e.x in ('prefix', 'trigram', 'kind', 'lot', 'level')
+                               order by e.x, e.o) t), '[]'::jsonb),
+      'sep', case when f ->> 'sep' in ('_', '.') then f ->> 'sep' else '-' end,
+      'digits', case when coalesce(f ->> 'digits', '') ~ '^[1-6]$' then (f ->> 'digits')::int else 3 end,
+      'prefix', left(regexp_replace(upper(coalesce(f ->> 'prefix', '')), '[^A-Z0-9._-]', '', 'g'), 16),
+      'joker', left(regexp_replace(upper(coalesce(f ->> 'joker', '')), '[^A-Z0-9._-]', '', 'g'), 4),
+      'count', case when f ->> 'count' = 'sheet' then 'sheet' else 'combo' end));
+  end if;
   insert into public.cprd_settings (project_id, codes, updated_at) values (p_project, v, now())
   on conflict (project_id) do update set codes = excluded.codes, updated_at = now();
 end;

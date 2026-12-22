@@ -673,6 +673,8 @@ const codes = (await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).ro
 assert.deepEqual(codes, { types: [{ code: 'PLA', label: 'Plan' }], lots: [{ code: 'LOT04', label: 'Gros œuvre' }], levels: [{ code: 'R1', label: '' }] }, 'l’entreprise lit la codification nettoyée')
 assert.deepEqual((await as(B, `select public.cprd_projects() as l`)).rows[0].l.find((p) => p.id === cprdProject).codes.lots[0].code, 'LOT04')
 await fails(C1, `select public.cprd_codes_set('${cprdProject}', '{}'::jsonb)`, 'entreprise qui change la codification')
+await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [], levels: [], format: { parts: ['trigram', 'kind', 'kind', 'evil'], sep: ';', digits: '9', prefix: "til'; drop", joker: 'xx', count: 'sheet' } })])
+assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].codes.format, { parts: ['trigram', 'kind'], sep: '-', digits: 3, prefix: 'TILDROP', joker: 'XX', count: 'sheet' }, 'format de numérotation nettoyé')
 await fails(B, `select public.cprd_codes_set('${cprdProject}', '{"types": "PLA"}'::jsonb)`, 'liste mal formée')
 console.log('✓ CPRD codification : administrateur seul, lue par l’entreprise, codes nettoyés')
 

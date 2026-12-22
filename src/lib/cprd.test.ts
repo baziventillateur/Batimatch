@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, codesUsage, lotCodes, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, codesUsage, DEFAULT_FORMAT, lotCodes, normalizeFormat, refExample, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -171,7 +171,7 @@ describe('codification du projet', () => {
     expect(parseCodes('TT').map((c) => c.code)).toEqual(['TT'])
   })
   it('nettoie les listes relues et garde l’ordre sans doublon', () => {
-    expect(normalizeCodes({ types: [{ code: ' pla ', label: ' Plan ' }, { code: 'PLA' }, 'cof'], lots: 'x' })).toEqual({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'COF', label: '' }], lots: [], levels: [] })
+    expect(normalizeCodes({ types: [{ code: ' pla ', label: ' Plan ' }, { code: 'PLA' }, 'cof'], lots: 'x' })).toEqual({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'COF', label: '' }], lots: [], levels: [], format: null })
     expect(mergeCodes([{ code: 'R0', label: '' }], [{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])).toEqual([{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])
     expect(lotCodes([{ code: 'Lot 8', name: 'Étanchéité' }, { code: '', name: 'Divers' }])).toEqual([{ code: 'LOT08', label: 'Étanchéité' }])
   })
@@ -201,5 +201,40 @@ describe('annuler / rétablir et lot de la fiche', () => {
     expect(sheetLotCode('08 – Étanchéité', lots)).toBe('')
     expect(sheetLotCode(null, lots)).toBe('')
     expect(codesUsage([{ ...a, lot: 'LOT11' }, b], 'lots', 'LOT11')).toBe(1)
+  })
+})
+
+describe('numérotation automatique', () => {
+  const codes = { types: [{ code: 'PLA', label: 'Plan' }], lots: [], levels: [], format: DEFAULT_FORMAT }
+  const doc = (id: string, o: Partial<CprdRow> = {}): CprdRow => ({ ...row({ id, ref: '' }), title: 'Plan', trigram: 'PLD', kind: 'PLA', lot: 'LOT11', level: 'R1', ...o })
+  it('numérote un document dès sa désignation, à la suite de sa combinaison', () => {
+    const out = autoRefs([], [doc('a', { ref: 'PLD-PLA-LOT11-R1-004' }), doc('b'), doc('c', { level: '' }), doc('d', { title: '' })], codes)
+    expect(out.map((r) => r.ref)).toEqual(['PLD-PLA-LOT11-R1-004', 'PLD-PLA-LOT11-R1-005', 'PLD-PLA-LOT11-XX-001', ''])
+    expect([out[0].ref_auto, out[1].ref_auto]).toEqual([undefined, true])
+  })
+  it('suit le type tant que le document n’est pas diffusé, garde un N° tapé', () => {
+    const [a] = autoRefs([], [doc('a')], codes)
+    const [b] = autoRefs([a], [{ ...a, kind: 'Plan', level: 'R2' }], codes)
+    expect(b.ref).toBe('PLD-PLA-LOT11-R2-001')
+    const sent = { ...b, sent: '2027-01-10' }
+    expect(autoRefs([sent], [{ ...sent, level: 'R3' }], codes)[0].ref).toBe('PLD-PLA-LOT11-R2-001')
+    const typed = autoRefs([b], [{ ...b, ref: 'GO-12' }], codes)[0]
+    expect([typed.ref, typed.ref_auto]).toEqual(['GO-12', undefined])
+    expect(autoRefs([typed], [{ ...typed, level: 'R4' }], codes)[0].ref).toBe('GO-12')
+    expect(autoRefs([typed], [{ ...typed, ref: '' }], codes)[0].ref).toBe('PLD-PLA-LOT11-R2-001')
+    // Renuméroter aussi les N° tapés hors format, sauf un document diffusé
+    const all = autoRefs([], [typed, { ...doc('z', { ref: 'OLD-1', sent: '2027-01-01' }) }], codes, true)
+    expect(all.map((r) => r.ref)).toEqual(['PLD-PLA-LOT11-R2-001', 'OLD-1'])
+  })
+  it('à la suite pour toute la fiche, préfixe projet, réindiçage figé', () => {
+    const f = { ...codes, format: { ...DEFAULT_FORMAT, parts: ['prefix', 'kind'] as const, count: 'sheet' as const, prefix: 'til', digits: 2, sep: '_' as const } }
+    const fmt = { ...f, format: normalizeFormat(f.format) }
+    const out = autoRefs([], [doc('a'), doc('b', { kind: 'NDC' })], fmt)
+    expect(out.map((r) => r.ref)).toEqual(['TIL_PLA_01', 'TIL_NDC_02'])
+    expect(autoRefs([out[1]], [{ ...out[1], kind: 'DET' }], fmt)[0].ref).toBe('TIL_DET_02')
+    const b2 = { ...doc('b2', { prev: 'a', ref: out[0].ref }), kind: 'DET' }
+    expect(autoRefs([out[0]], [out[0], b2], fmt).map((r) => r.ref)).toEqual(['TIL_PLA_01', 'TIL_PLA_01'])
+    expect(refExample(fmt)).toBe('TIL_PLA_01')
+    expect(normalizeFormat({ parts: ['kind', 'kind', 'x'], sep: '/', digits: 9 })).toEqual({ parts: ['kind'], sep: '-', digits: 3, prefix: '', joker: '', count: 'combo' })
   })
 })
