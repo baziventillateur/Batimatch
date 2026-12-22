@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
-import { normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
+import { normalizeCodes, normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -477,7 +477,7 @@ export function createSupabaseBackend(): Backend {
     async listCprd(sheetId) {
       const { data, error } = await sb.rpc('cprd_list', { p_sheet: sheetId ?? null })
       if (error) throw error
-      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), ged_url: x.ged_url ?? '', parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows) }))
+      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), ged_url: x.ged_url ?? '', parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows), codes: normalizeCodes(x.codes) }))
     },
     async createCprdSheet(input) {
       const { data, error } = await sb.from('cprd_sheets').insert(input).select('id').single()
@@ -505,7 +505,7 @@ export function createSupabaseBackend(): Backend {
       await sb.rpc('cprd_team_claim').then(() => {}, () => {})
       const { data, error } = await sb.rpc('cprd_projects')
       if (error) throw error
-      return (data ?? []) as CprdProjectInfo[]
+      return ((data ?? []) as CprdProjectInfo[]).map((p) => ({ ...p, codes: normalizeCodes(p.codes) }))
     },
     async listCprdTeam(projectId) {
       const { data, error } = await sb.rpc('cprd_team_list', { p_project: projectId })
@@ -547,6 +547,10 @@ export function createSupabaseBackend(): Backend {
     },
     async setCprdSettings(projectId, weekly, pausedUntil) {
       const { error } = await sb.rpc('cprd_settings_set', { p_project: projectId, p_weekly: weekly, p_paused_until: pausedUntil })
+      if (error) throw error
+    },
+    async setCprdCodes(projectId, codes) {
+      const { error } = await sb.rpc('cprd_codes_set', { p_project: projectId, p_codes: normalizeCodes(codes) })
       if (error) throw error
     },
     async cprdPreview(token) {

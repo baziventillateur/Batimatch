@@ -11,7 +11,7 @@ import { Sparkles, FileUp,
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from '../data'
-import { useC } from './ConsultationLayout'
+import { LotUndoRedo, SaveIndicator, useC } from './ConsultationLayout'
 import { newItem, useStore } from '../store'
 import { linesOf, NO_PRICE_LABEL, noPriceOf } from '../lib/calc'
 import { UNITS, auditDpgfImport, guessDpgfColumns, rowsToItems, splitClipboard, type ColumnRole, type ImportCheck } from '../lib/parse'
@@ -235,7 +235,13 @@ export default function DpgfTab() {
               · <span className="num font-semibold text-ink">{noPriceCount}</span> ∅ sans prix
             </span>
           )}
-          . Les modifications sont enregistrées automatiquement.
+          {!c.locked && (
+            <span className="ml-1 inline-flex items-center gap-1 align-middle">
+              <span aria-hidden>·</span>
+              <SaveIndicator always />
+              <LotUndoRedo />
+            </span>
+          )}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<ClipboardPaste size={15} />} onClick={() => setPasting(true)}>

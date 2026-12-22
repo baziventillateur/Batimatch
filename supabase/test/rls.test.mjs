@@ -667,4 +667,13 @@ assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n,
 assert.equal((await db.query(`select public.cprd_weekly(true) as n`)).rows[0].n, 0, 'pas deux relances')
 console.log('✓ CPRD équipe : rôles, responsables (plusieurs par entreprise), attribution, envois, à reprendre, date de référence, refus, relance du lundi')
 
+// Codification du projet : posée par l'administrateur, lue par l'équipe et par l'entreprise, nettoyée
+await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [{ code: ' pla ', label: 'Plan' }, { code: 'PLA', label: 'doublon' }, { code: '', label: 'vide' }], lots: [{ code: 'LOT04', label: 'Gros œuvre' }], levels: [{ code: 'r1' }], autre: [1] })])
+const codes = (await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].codes
+assert.deepEqual(codes, { types: [{ code: 'PLA', label: 'Plan' }], lots: [{ code: 'LOT04', label: 'Gros œuvre' }], levels: [{ code: 'R1', label: '' }] }, 'l’entreprise lit la codification nettoyée')
+assert.deepEqual((await as(B, `select public.cprd_projects() as l`)).rows[0].l.find((p) => p.id === cprdProject).codes.lots[0].code, 'LOT04')
+await fails(C1, `select public.cprd_codes_set('${cprdProject}', '{}'::jsonb)`, 'entreprise qui change la codification')
+await fails(B, `select public.cprd_codes_set('${cprdProject}', '{"types": "PLA"}'::jsonb)`, 'liste mal formée')
+console.log('✓ CPRD codification : administrateur seul, lue par l’entreprise, codes nettoyés')
+
 console.log('\nTous les tests de sécurité passent.')

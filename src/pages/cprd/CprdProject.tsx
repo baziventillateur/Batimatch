@@ -6,11 +6,12 @@ import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { addDays, fmtFr, fmtShort, inviteUrl, kpis, staffOf, todayIso, toggleStaff, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
+import { addDays, EMPTY_CODES, fmtFr, fmtShort, inviteUrl, kpis, codesUsage, lotCodes, staffOf, todayIso, toggleStaff, type CprdCodes, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge, type Hand, type HandInfo } from '../../lib/cprdMail'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
 import { DocBar, StatusChip } from './parts'
+import { CodesEditor } from './CodesEditor'
 import { SendDialog, recentMail } from './SendDialog'
 import { TeamTab } from './CprdTeam'
 import { InfoTip } from './IndiceDialog'
@@ -235,7 +236,7 @@ export default function CprdProject() {
         </Suspense>
       )}
       {tab === 'equipe' && <TeamTab projectId={pid} team={team} sheets={sheets} admin={admin} meId={profile?.id ?? ''} onChanged={load} onToast={setToast} />}
-      {tab === 'reglages' && admin && <SettingsTab info={info} sheets={sheets} onChanged={load} onToast={setToast} />}
+      {tab === 'reglages' && admin && <SettingsTab info={info} sheets={sheets} lots={project?.lots ?? []} onChanged={load} onToast={setToast} />}
 
       {editing && (
         <CompanyDialog
@@ -850,7 +851,19 @@ function MailLogDialog({ sheet, onClose }: { sheet: CprdSheet; onClose: () => vo
 }
 
 // ─── Réglages des relances ──────────────────────────────────────────────────────
-function SettingsTab({ info, sheets, onChanged, onToast }: { info: CprdProjectInfo; sheets: CprdSheet[]; onChanged: () => void; onToast: (t: string) => void }) {
+function SettingsTab({ info, sheets, lots, onChanged, onToast }: { info: CprdProjectInfo; sheets: CprdSheet[]; lots: ProjectListItem['lots']; onChanged: () => void; onToast: (t: string) => void }) {
+  const [codes, setCodes] = useState<CprdCodes>(info.codes ?? EMPTY_CODES)
+  const saveCodes = async (next: CprdCodes) => {
+    const before = codes
+    setCodes(next)
+    try {
+      await api.setCprdCodes(info.id, next)
+      onToast('Codification enregistrée.')
+    } catch (e) {
+      setCodes(before)
+      notice(errorMessage(e))
+    }
+  }
   const [weekly, setWeekly] = useState(info.weekly)
   const [pause, setPause] = useState(info.paused_until ?? '')
   const [busy, setBusy] = useState(false)
@@ -877,6 +890,13 @@ function SettingsTab({ info, sheets, onChanged, onToast }: { info: CprdProjectIn
   }
   return (
     <div className="grid gap-3 md:grid-cols-2 md:items-start">
+      <section className="panel grid gap-2.5 p-3 md:col-span-2">
+        <h2 className="flex items-center gap-1 font-semibold">
+          🏷️ Codification des documents
+          <InfoTip>Les codes de votre charte (trigrammes) : ils sont proposés dans les colonnes Type, Lot et Niveau du CPRD de chaque entreprise du projet. Une liste vide laisse la colonne libre.</InfoTip>
+        </h2>
+        <CodesEditor codes={codes} onChange={saveCodes} lotSuggestions={lotCodes(lots)} usage={(list, code) => sheets.reduce((n, s) => n + codesUsage(s.rows, list, code), 0)} />
+      </section>
       <section className="panel grid gap-2.5 p-3">
         <h2 className="flex items-center gap-1 font-semibold">
           🗓️ Relance du lundi

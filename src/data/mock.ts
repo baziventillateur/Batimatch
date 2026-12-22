@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { DEFAULT_PARTIES, addDays, normalizeRows, todayIso, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
+import { DEFAULT_PARTIES, addDays, normalizeCodes, normalizeRows, todayIso, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -68,7 +68,7 @@ interface Db {
   cprdNotes?: CprdNote[]
   cprdTeam?: CprdTeamStored[]
   cprdMails?: CprdMailStored[]
-  cprdSettings?: Record<string, { weekly: boolean; paused_until: string | null }>
+  cprdSettings?: Record<string, { weekly: boolean; paused_until: string | null; codes?: unknown }>
   /** Invitations envoyées par e-mail (démonstration : aucun e-mail ne part) */
   invitations?: InvitationRow[]
   /** Codes de verrouillage par projet (démonstration : en clair dans le navigateur) */
@@ -999,6 +999,7 @@ export function createMockBackend(): Backend {
           contacts: eg ? (s.contacts ?? (s.company_email ? [s.company_email] : [])) : [],
           due_date: s.due_date ?? null,
           weekly: s.weekly ?? true,
+          codes: normalizeCodes(db.cprdSettings?.[s.project_id]?.codes),
           lead: lead ? { id: lead.id, email: lead.email, user_id: lead.user_id, name: teamName(lead), phone: lead.user_id ? (db.profiles.find((x) => x.id === lead.user_id)?.phone ?? '') : '' } : null,
           helpers: eg
             ? (s.helpers ?? []).flatMap((id) => {
@@ -1116,7 +1117,7 @@ export function createMockBackend(): Backend {
       const meId = me()
       const out = db.projects
         .filter((p) => !p.deleted_at && ((p.owner_id === meId && ((db.cprd ?? []).some((s) => s.project_id === p.id) || (db.cprdTeam ?? []).some((t) => t.project_id === p.id))) || (db.cprdTeam ?? []).some((t) => t.project_id === p.id && t.user_id === meId)))
-        .map((p) => ({ id: p.id, name: p.name, is_example: !!p.is_example, role: cprdRoleOf(p.id) ?? 'member', owner: p.owner_id === meId, weekly: db.cprdSettings?.[p.id]?.weekly ?? true, paused_until: db.cprdSettings?.[p.id]?.paused_until ?? null }))
+        .map((p) => ({ id: p.id, name: p.name, is_example: !!p.is_example, role: cprdRoleOf(p.id) ?? 'member', owner: p.owner_id === meId, weekly: db.cprdSettings?.[p.id]?.weekly ?? true, paused_until: db.cprdSettings?.[p.id]?.paused_until ?? null, codes: normalizeCodes(db.cprdSettings?.[p.id]?.codes) }))
       return delay(out.sort((a, b) => a.name.localeCompare(b.name)))
     },
     async listCprdTeam(projectId) {
@@ -1218,7 +1219,14 @@ export function createMockBackend(): Backend {
     },
     async setCprdSettings(projectId, weekly, pausedUntil) {
       if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')
-      db.cprdSettings = { ...(db.cprdSettings ?? {}), [projectId]: { weekly, paused_until: pausedUntil } }
+      db.cprdSettings = { ...(db.cprdSettings ?? {}), [projectId]: { ...db.cprdSettings?.[projectId], weekly, paused_until: pausedUntil } }
+      save()
+      await delay(null)
+    },
+    async setCprdCodes(projectId, codes) {
+      if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')
+      const cur = db.cprdSettings?.[projectId] ?? { weekly: true, paused_until: null }
+      db.cprdSettings = { ...(db.cprdSettings ?? {}), [projectId]: { ...cur, codes: normalizeCodes(codes) } }
       save()
       await delay(null)
     },

@@ -6,6 +6,11 @@ import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import {
   DEFAULT_PARTIES,
+  EMPTY_CODES,
+  codesUsage,
+  rowsChange,
+  sheetLotCode,
+  type CprdCodes,
   fmtFr,
   inviteUrl,
   isBlank,
@@ -31,6 +36,10 @@ import {
   staffOf,
 } from '../../lib/cprd'
 import { useProjectContext } from '../../lib/projectContext'
+import { createStore, useStore as useZustand } from 'zustand'
+import { temporal } from 'zundo'
+import { groupEdits } from '../../lib/history'
+import { UndoRedo } from '../../components/UndoRedo'
 import { personName } from '../../lib/person'
 import { StaffAvatars } from './Staff'
 import { Button, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
@@ -39,6 +48,7 @@ import { CprdGrid, useColumnWidths, type GridCtx } from './CprdGrid'
 import { FilterBar, FilterResult, NO_FILTER, ViewMenu, isFiltered, kindCounts, matchRow, type CprdFilter } from './Filters'
 import { IndiceDialog, type IndiceOp, type IndiceRequest } from './IndiceDialog'
 import { RowPanel } from './RowPanel'
+import { CodesEditor } from './CodesEditor'
 import { KpiStrip, StatusChip } from './parts'
 import { ago, copyText } from './CprdProject'
 import { SendDialog } from './SendDialog'
@@ -56,6 +66,19 @@ const readCols = (): { visas: boolean; planning: boolean } => {
 
 /** Lignes vides (sans visa) : pas enregistrées, où qu'elles soient dans la grille */
 const withoutBlank = (rows: CprdRow[]) => rows.filter((r) => !isBlank(r) || Object.keys(r.visas).length > 0)
+
+/** Historique des lignes d'un CPRD : zundo sur une petite réserve propre à la page */
+function rowHistory() {
+  const edits = groupEdits(800)
+  const store = createStore<{ rows: CprdRow[] }>()(
+    temporal(() => ({ rows: [] as CprdRow[] }), {
+      limit: 100,
+      equality: (a, b) => a.rows === b.rows,
+      handleSet: (handleSet) => edits.wrap(handleSet),
+    }),
+  )
+  return { store, edits }
+}
 
 const withBlankRows = (rows: CprdRow[], trigram: string) => (rows.length ? rows : Array.from({ length: 6 }, () => newRow(trigram)))
 
@@ -128,17 +151,24 @@ export default function CprdSheetPage() {
   // État d'enregistrement gardé hors du rendu : les minuteries et les rechargements le lisent à jour
   const live = useRef({ rows: [] as CprdRow[], version: 1, dirty: false, saving: false, blocked: false, timer: 0 })
   const today = todayIso()
+  // Annuler / Rétablir : historique des lignes tenu par zundo, comme le DPGF
+  const [hist] = useState(() => rowHistory())
+  const canUndo = useZustand(hist.store.temporal, (t) => t.pastStates.length > 0)
+  const canRedo = useZustand(hist.store.temporal, (t) => t.futureStates.length > 0)
 
   const apply = useCallback((s: CprdSheet) => {
     setSheet(s)
     const rs = withBlankRows(s.rows, s.trigram)
     setRows(rs)
+    // Version relue (ouverture, modification de l'autre partie) : l'historique repart de zéro
+    hist.store.setState({ rows: rs })
+    hist.store.temporal.getState().clear()
     live.current.rows = rs
     live.current.version = s.version
     live.current.dirty = false
     live.current.blocked = false
     setSaveState('saved')
-  }, [])
+  }, [hist])
 
   // Bandeau : Consultation ramène au projet de la fiche (propriétaire), CPRD reste sur son CPRD
   const setCtx = useProjectContext((x) => x.set)
@@ -194,10 +224,10 @@ export default function CprdSheetPage() {
     }
   }, [sid])
 
-  const change = useCallback(
-    (raw: CprdRow[]) => {
+  // Lignes posées à l'écran et enregistrées après une courte pause
+  const put = useCallback(
+    (next: CprdRow[]) => {
       const l = live.current
-      const next = stampRows(l.rows, raw, author.current)
       setRows(next)
       l.rows = next
       l.dirty = true
@@ -208,6 +238,35 @@ export default function CprdSheetPage() {
     },
     [flush],
   )
+  const change = useCallback(
+    (raw: CprdRow[]) => {
+      const next = stampRows(live.current.rows, raw, author.current)
+      hist.store.setState({ rows: next })
+      put(next)
+    },
+    [put, hist],
+  )
+  // Lignes affichées (filtres) : le message d'Annuler prévient si la ligne touchée est masquée
+  const shownIds = useRef<Set<string> | null>(null)
+  const step = useCallback(
+    (dir: 'undo' | 'redo'): string | false => {
+      const t = hist.store.temporal.getState()
+      if (!(dir === 'undo' ? t.pastStates : t.futureStates).length) return false
+      const cur = hist.store.getState().rows
+      hist.edits.cut()
+      if (dir === 'undo') t.undo()
+      else t.redo()
+      const next = hist.store.getState().rows
+      put(next)
+      // Le changement défait (ou refait), décrit de l'état ancien vers le récent
+      const ch = dir === 'undo' ? rowsChange(next, cur) : rowsChange(cur, next)
+      const hidden = shownIds.current && ch.ids.length > 0 && ch.ids.every((id) => !shownIds.current!.has(id))
+      return ch.text + (hidden ? ' (masqué par les filtres)' : '')
+    },
+    [hist, put],
+  )
+  const undo = useCallback(() => step('undo'), [step])
+  const redo = useCallback(() => step('redo'), [step])
 
   // Les changements de l'autre partie arrivent toutes les 20 secondes, si rien n'est en cours ici
   useEffect(() => {
@@ -291,6 +350,8 @@ export default function CprdSheetPage() {
   const kindsKey = kindList.map((x) => x.label).join('\n')
   const kinds = useMemo(() => (kindsKey ? kindsKey.split('\n') : []), [kindsKey])
   const defaultKind = filter.kinds.length === 1 && filter.kinds[0] ? (kindList.find((x) => x.key === filter.kinds[0])?.label ?? '') : ''
+  // Lot de la fiche, s'il figure dans la codification : donné aux documents ajoutés
+  const sheetLot = sheet ? sheetLotCode(sheet.lot_name, sheet.codes?.lots ?? []) : ''
   const ctx: GridCtx | null = useMemo(
     () =>
       sheet
@@ -304,7 +365,10 @@ export default function CprdSheetPage() {
             showVisas: cols.visas,
             showPlanning: cols.planning,
             kinds,
+            codes: sheet.codes ?? EMPTY_CODES,
             defaultKind,
+            defaultLot: filter.lot || sheetLot || undefined,
+            defaultLevel: filter.level || undefined,
             replaced,
             older,
             expanded,
@@ -315,7 +379,7 @@ export default function CprdSheetPage() {
             onDropFiles,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter.lot, filter.level, sheetLot, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)
@@ -329,6 +393,7 @@ export default function CprdSheetPage() {
       return (showOld || (cur && expanded.has(cur.id))) && (!cur || shown(cur))
     })
   }, [rows, filter, filtered, sheet, today, versions, showOld, expanded])
+  shownIds.current = filtered ? new Set(visible.map((r) => r.id)) : null
   const onGridChange = useCallback(
     (after: CprdRow[]) => {
       const partial = visible.length !== live.current.rows.length
@@ -541,7 +606,11 @@ export default function CprdSheetPage() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate font-title text-[1.625rem] leading-tight font-bold sm:text-[1.875rem]">{s.company_name}</h1>
             <StatusChip status={s.status} />
-            <SaveBadge state={saveState} onRetry={flush} onReload={load} />
+            {/* Enregistré, Annuler, Rétablir : ensemble, sur la même ligne au téléphone */}
+            <span className="inline-flex items-center gap-1.5">
+              <SaveBadge state={saveState} onRetry={flush} onReload={load} />
+              <UndoRedo className="-my-1" canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
+            </span>
           </div>
         </div>
         {/* Téléphone : les actions secondaires dans un menu, pour laisser la place à la grille */}
@@ -666,6 +735,7 @@ export default function CprdSheetPage() {
         filter={filter}
         onFilter={setFilter}
         history={versions.next.size > 0 ? { on: showOld, count: versions.next.size, onToggle: toggleOld } : null}
+        codes={s.codes}
         menu={<ViewMenu cols={cols} onToggle={toggleCol} customWidths={Object.keys(widths).length > 0} onResetWidths={resetWidths} />}
       />
       {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r) && !versions.next.has(r.id)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
@@ -759,6 +829,9 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
   const [weeks, setWeeks] = useState(String(sheet.visa_weeks).replace('.', ','))
   const [trigram, setTrigram] = useState(sheet.trigram)
   const [ged, setGed] = useState(sheet.ged_url)
+  // Codification : commune au projet, modifiable par ses administrateurs
+  const [codes, setCodes] = useState<CprdCodes>(sheet.codes ?? EMPTY_CODES)
+  const codesAdmin = sheet.access === 'admin'
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
   const missing = DEFAULT_PARTIES.filter((d) => !parties.some((p) => p.key === d.key))
@@ -775,6 +848,7 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
     setBusy(true)
     try {
       await api.updateCprdSheet(sheet.id, { parties, visa_weeks: Number.isFinite(w) ? Math.min(52, Math.max(0, w)) : sheet.visa_weeks, trigram: trigram.trim().toUpperCase(), ged_url: url.slice(0, 500) })
+      if (codesAdmin && JSON.stringify(codes) !== JSON.stringify(sheet.codes ?? EMPTY_CODES)) await api.setCprdCodes(sheet.project_id, codes)
       onSaved()
       onClose()
     } catch (e) {
@@ -812,6 +886,19 @@ function SettingsDialog({ sheet, onClose, onSaved }: { sheet: CprdSheet; onClose
         <Field label="Lien de la GED (ID Capture…)" htmlFor="cs-ged" hint="L’entreprise y diffuse ses documents ; un bouton l’y envoie depuis son CPRD">
           <input id="cs-ged" type="url" className="field py-1.5" placeholder="https://…" value={ged} onChange={(e) => setGed(e.target.value)} />
         </Field>
+        <details className="group rounded-[8px] border border-line-2 px-2.5 py-1.5" open={!(sheet.codes?.types.length || sheet.codes?.lots.length || sheet.codes?.levels.length)}>
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[0.8438rem] font-medium text-ink-2">
+            🏷️ Codification du projet
+            <span className="text-[0.75rem] font-normal text-ink-3">
+              {[codes.types.length && `${codes.types.length} types`, codes.lots.length && `${codes.lots.length} lots`, codes.levels.length && `${codes.levels.length} niveaux`].filter(Boolean).join(' · ') || 'types, lots, niveaux'}
+            </span>
+            <span className="ml-auto text-[0.75rem] text-ink-3 group-open:rotate-90">›</span>
+          </summary>
+          <p className="mt-1 mb-2 text-[0.75rem] text-ink-3">
+            {codesAdmin ? 'Commune à toutes les entreprises du projet : proposée dans les colonnes Type, Lot et Niveau.' : '🔒 Commune à tout le projet, gérée par ses administrateurs.'}
+          </p>
+          <CodesEditor codes={codes} onChange={setCodes} readOnly={!codesAdmin} usage={(list, code) => codesUsage(sheet.rows, list, code)} />
+        </details>
         <div className="grid gap-1.5">
           <p className="text-[0.8438rem] font-medium text-ink-2">Intervenants qui visent les documents</p>
           <ul className="divide-y divide-line-2 rounded-[8px] border border-line-2">

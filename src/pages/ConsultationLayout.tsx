@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { AlertTriangle, Check, MessageCircleQuestionMark, ChevronLeft, EyeOff, FileSpreadsheet, Lock, MailPlus, MoreHorizontal, PauseCircle, Pencil, Send, Trash2 } from 'lucide-react'
-import { useConsultation, useStore } from '../store'
+import { useConsultation, useLotHistory, useStore } from '../store'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import { loadLot, startLotSync, useSync } from '../data/sync'
@@ -13,14 +13,21 @@ import { InviteCompanyDialog } from '../components/InviteCompany'
 import { useQuestions } from '../components/Questions'
 import { Button, Dialog, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx } from '../components/ui'
 import { ask, notice } from '../components/confirm'
+import { UndoRedo } from '../components/UndoRedo'
 import { useProjectContext } from '../lib/projectContext'
 
 export const useC = () => useOutletContext<Consultation>()
 
-/** Indicateur d'enregistrement automatique */
-export function SaveIndicator() {
+/** Annuler / Rétablir les modifications du lot (DPGF, offres saisies), boutons et Ctrl + Z */
+export function LotUndoRedo() {
+  const h = useLotHistory()
+  return <UndoRedo canUndo={h.canUndo} canRedo={h.canRedo} onUndo={h.undo} onRedo={h.redo} />
+}
+
+/** Indicateur d'enregistrement automatique ; « always » : « Enregistré » reste affiché au repos */
+export function SaveIndicator({ always }: { always?: boolean }) {
   const { status, error, retry } = useSync()
-  if (status === 'idle') return null
+  if (status === 'idle' && !always) return null
   if (status === 'error') {
     return (
       <span className="inline-flex items-center gap-1.5 text-[0.8125rem] text-bad" role="alert">
@@ -123,7 +130,13 @@ export default function ConsultationLayout() {
             <Lock size={13} /> Verrouillé, consultation seule
           </Link>
         ) : (
-          <SaveIndicator />
+          // Sur la DPGF, ils sont dans la barre de la DPGF, près des lignes qu'ils concernent
+          !loc.pathname.endsWith('/dpgf') && (
+            <span className="flex items-center gap-2">
+              <LotUndoRedo />
+              <SaveIndicator />
+            </span>
+          )
         )}
       </div>
 

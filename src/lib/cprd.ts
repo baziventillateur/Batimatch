@@ -43,6 +43,9 @@ export interface CprdRow {
   file?: CprdFile | null
   /** Date de référence : « prévu le » figé à la validation du CPRD (les retards se mesurent contre elle) */
   base?: string | null
+  /** Codification du projet : lot et niveau du document (codes des réglages du CPRD) */
+  lot?: string
+  level?: string
 }
 
 export interface CprdFile {
@@ -99,6 +102,8 @@ export interface CprdSheet {
   last_mail?: { at: string; kind: CprdMailKind; status: string; by: string } | null
   /** Relances du lundi envoyées depuis la dernière action de l'entreprise */
   nudges?: number | null
+  /** Codification du projet (types, lots, niveaux) */
+  codes?: CprdCodes
   /** Motif du dernier renvoi « à reprendre » (CPRD en préparation) */
   rework?: { message: string; at: string; by: string } | null
 }
@@ -161,6 +166,193 @@ export interface CprdProjectInfo {
   owner: boolean
   weekly: boolean
   paused_until: string | null
+  /** Codification du projet (types, lots, niveaux), commune à toutes les entreprises */
+  codes?: CprdCodes
+}
+
+// ─── Codification : listes de codes du projet (trigrammes) ──────────────────────
+/** Un code de la codification : « PLA » = Plan, « R1 » = 1er étage… */
+export interface CprdCode {
+  code: string
+  label: string
+}
+export interface CprdCodes {
+  types: CprdCode[]
+  lots: CprdCode[]
+  levels: CprdCode[]
+}
+export type CodeList = keyof CprdCodes
+export const EMPTY_CODES: CprdCodes = { types: [], lots: [], levels: [] }
+export const CODE_MAX = 200
+
+const cleanCode = (c: unknown) =>
+  String(c ?? '')
+    .normalize('NFC')
+    .replace(/\s+/g, '')
+    .toUpperCase()
+    .slice(0, 12)
+
+/** Codes relus de la base : nettoyés, sans doublon */
+export function normalizeCodes(raw: unknown): CprdCodes {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const list = (v: unknown): CprdCode[] => {
+    const seen = new Set<string>()
+    const out: CprdCode[] = []
+    for (const x of Array.isArray(v) ? v : []) {
+      const o = (x && typeof x === 'object' ? x : { code: x }) as Record<string, unknown>
+      const code = cleanCode(o.code)
+      if (!code || seen.has(code)) continue
+      seen.add(code)
+      out.push({ code, label: String(o.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) })
+    }
+    return out.slice(0, CODE_MAX)
+  }
+  return { types: list(src.types), lots: list(src.lots), levels: list(src.levels) }
+}
+
+/**
+ * Codes saisis d'un coup : « PLA Plan, COFF Coffrage », « R0-R9 », « LOT04 à LOT08 », un par ligne…
+ * Le premier mot est le code, la suite son libellé ; une plage se déroule (R0-R3 → R0 R1 R2 R3, LOT04-LOT06 → LOT04 LOT05 LOT06).
+ */
+export function parseCodes(text: string): CprdCode[] {
+  const out: CprdCode[] = []
+  for (const part of text.split(/[,;\n]+/)) {
+    const t = part.trim()
+    if (!t) continue
+    const range = t.match(/^([A-Za-z]*)(\d+)\s*(?:-|à|a|→|\.\.)\s*([A-Za-z]*)(\d+)$/)
+    if (range && (!range[3] || range[3].toUpperCase() === range[1].toUpperCase())) {
+      const [from, to] = [Number(range[2]), Number(range[4])]
+      if (to >= from && to - from <= 60) {
+        const width = range[2].length > 1 && range[2].startsWith('0') ? range[2].length : 0
+        for (let n = from; n <= to; n++) out.push({ code: cleanCode(range[1] + String(n).padStart(width, '0')), label: '' })
+        continue
+      }
+    }
+    const m = t.match(/^(\S+)\s*(?:[=:–—-]\s*|\s+)(.+)$/)
+    out.push(m ? { code: cleanCode(m[1]), label: m[2].trim().slice(0, 80) } : { code: cleanCode(t), label: '' })
+  }
+  return out.filter((c) => c.code)
+}
+
+/** Ajoute des codes à une liste (un code déjà présent garde sa place, son libellé est complété) */
+export function mergeCodes(list: CprdCode[], add: CprdCode[]): CprdCode[] {
+  const out = [...list]
+  for (const c of add) {
+    const i = out.findIndex((x) => x.code === c.code)
+    if (i < 0) out.push(c)
+    else if (c.label && !out[i].label) out[i] = { ...out[i], label: c.label }
+  }
+  return out.slice(0, CODE_MAX)
+}
+
+/** Propositions pour démarrer une liste (gros œuvre) */
+export const CODE_PRESETS: Record<CodeList, CprdCode[]> = {
+  types: [
+    { code: 'PLA', label: 'Plan' },
+    { code: 'COFF', label: 'Coffrage' },
+    { code: 'FER', label: 'Ferraillage' },
+    { code: 'NDC', label: 'Note de calcul' },
+    { code: 'RES', label: 'Réservations' },
+    { code: 'DET', label: 'Carnet de détails' },
+    { code: 'FT', label: 'Fiche technique' },
+    { code: 'MET', label: 'Méthodologie' },
+    { code: 'MAQ', label: 'Maquette' },
+  ],
+  lots: [],
+  levels: [
+    { code: 'SS1', label: 'Sous-sol 1' },
+    { code: 'R0', label: 'Rez-de-chaussée' },
+    { code: 'R1', label: '1er étage' },
+    { code: 'R2', label: '2e étage' },
+    { code: 'R3', label: '3e étage' },
+    { code: 'TT', label: 'Toiture' },
+    { code: 'TN', label: 'Tous niveaux' },
+  ],
+}
+
+/** Lots du projet (Consultation) en codes : « Lot 08 » Étanchéité → LOT08 */
+export function lotCodes(lots: { code: string | null; name: string | null }[]): CprdCode[] {
+  return lots.flatMap((l) => {
+    const n = (l.code ?? '').match(/\d+/)?.[0]
+    const code = n ? `LOT${n.padStart(2, '0')}` : cleanCode(l.code ?? '')
+    return code ? [{ code, label: (l.name ?? '').trim().slice(0, 80) }] : []
+  })
+}
+
+export const CODE_LISTS: { key: CodeList; title: string; icon: string; hint: string; placeholder: string }[] = [
+  { key: 'types', title: 'Types de document', icon: '📄', hint: 'Proposés dans la colonne Type', placeholder: 'PLA Plan, COFF Coffrage…' },
+  { key: 'lots', title: 'Lots', icon: '🏗️', hint: 'Colonne Lot : le lot concerné par chaque document', placeholder: 'LOT04 Gros œuvre, ou LOT01-LOT12' },
+  { key: 'levels', title: 'Niveaux', icon: '🪜', hint: 'Colonne Niveau : l’étage concerné par chaque document', placeholder: 'R0 Rez-de-chaussée, ou R1-R9' },
+]
+
+/** Documents qui portent ce code dans une liste (type, lot ou niveau) */
+export function codesUsage(rows: CprdRow[], list: CodeList, code: string): number {
+  const key = list === 'types' ? 'kind' : list === 'lots' ? 'lot' : 'level'
+  return rows.filter((r) => (r[key] ?? '').toUpperCase() === code).length
+}
+
+/**
+ * Code du lot de la fiche (« 11 – Plomberie » → LOT11), s'il figure dans la codification :
+ * c'est le lot donné d'office aux documents ajoutés
+ */
+export function sheetLotCode(lotName: string | null | undefined, lots: CprdCode[]): string {
+  if (!lotName?.trim() || !lots.length) return ''
+  const [code, ...rest] = lotName.split(' – ')
+  const name = rest.join(' – ').trim().toLowerCase()
+  const guess = lotCodes([{ code: code.trim(), name: '' }])[0]?.code
+  return (
+    lots.find((c) => c.code === guess)?.code ??
+    lots.find((c) => c.code === cleanCode(lotName))?.code ??
+    lots.find((c) => c.label && (c.label.toLowerCase() === name || c.label.toLowerCase() === lotName.trim().toLowerCase()))?.code ??
+    ''
+  )
+}
+
+const FIELD_LABEL: [keyof CprdRow, string][] = [
+  ['ref', 'N°'],
+  ['title', 'désignation'],
+  ['kind', 'type'],
+  ['lot', 'lot'],
+  ['level', 'niveau'],
+  ['trigram', 'émetteur'],
+  ['indice', 'indice'],
+  ['planned', 'prévu le'],
+  ['sent', 'diffusé le'],
+  ['need', 'besoin chantier'],
+  ['supply', 'appro'],
+  ['note', 'observations'],
+  ['link', 'lien'],
+  ['visas', 'visa'],
+  ['file', 'PDF'],
+]
+
+/**
+ * Ce qui a changé de « avant » à « après », en clair, pour le message d'Annuler / Rétablir :
+ * « PLB-003 · prévu le », « 2 lignes ajoutées », « ordre des lignes ». ids : les lignes touchées encore présentes.
+ */
+export function rowsChange(before: CprdRow[], after: CprdRow[]): { text: string; ids: string[] } {
+  const b = new Map(before.map((r) => [r.id, r]))
+  const a = new Set(after.map((r) => r.id))
+  const docs = (rs: CprdRow[]) => rs.filter((r) => !isBlank(r))
+  const added = docs(after.filter((r) => !b.has(r.id)))
+  const removed = docs(before.filter((r) => !a.has(r.id)))
+  const changed = after.filter((r) => b.has(r.id) && b.get(r.id) !== r && content(b.get(r.id)!) !== content(r))
+  const name = (r: CprdRow) => r.ref.trim() || r.title.trim().slice(0, 40) || 'ligne sans titre'
+  const plural = (n: number, word: string) => `${n} ligne${n > 1 ? 's' : ''} ${word}${n > 1 ? 's' : ''}`
+  if (!added.length && !removed.length && changed.length === 1) {
+    const p = b.get(changed[0].id)!
+    const r = changed[0]
+    const fields = FIELD_LABEL.filter(([k]) => JSON.stringify(p[k] ?? null) !== JSON.stringify(r[k] ?? null)).map(([, l]) => l)
+    return { text: `${name(r)}${fields.length ? ` · ${fields.slice(0, 2).join(', ')}${fields.length > 2 ? '…' : ''}` : ''}`, ids: [r.id] }
+  }
+  const parts: string[] = []
+  if (added.length === 1 && !removed.length && !changed.length) parts.push(`${name(added[0])} ajoutée`)
+  else if (added.length) parts.push(plural(added.length, 'ajoutée'))
+  if (removed.length === 1 && !added.length && !changed.length) parts.push(`${name(removed[0])} supprimée`)
+  else if (removed.length) parts.push(plural(removed.length, 'supprimée'))
+  if (changed.length) parts.push(plural(changed.length, 'modifiée'))
+  if (!parts.length && before.map((r) => r.id).join() !== after.map((r) => r.id).join()) parts.push('ordre des lignes')
+  return { text: parts.join(', '), ids: [...changed, ...added].map((r) => r.id) }
 }
 
 export interface CprdMailLog {
@@ -288,6 +480,8 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         ref: str(r.ref, 60),
         title: str(r.title, 300),
         kind: str(r.kind, 60),
+        ...codeOf('lot', r.lot),
+        ...codeOf('level', r.level),
         trigram: str(r.trigram, 12),
         indice: str(r.indice, 8),
         planned: isIso(r.planned) ? r.planned : null,
@@ -304,6 +498,12 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         base: isIso(r.base) ? r.base : null,
       }
     })
+}
+
+/** Lot ou niveau : gardé seulement s'il est renseigné, pour ne pas alourdir les lignes sans codification */
+function codeOf(key: 'lot' | 'level', v: unknown): Partial<Pick<CprdRow, 'lot' | 'level'>> {
+  const code = str(v, 24).trim()
+  return code ? { [key]: code } : {}
 }
 
 function asFile(v: unknown): CprdFile | null {
@@ -571,6 +771,8 @@ export function newIndiceRow(old: CprdRow, opts: { indice: string; sent: string 
     ref: old.ref,
     title: old.title,
     kind: old.kind,
+    ...(old.lot ? { lot: old.lot } : {}),
+    ...(old.level ? { level: old.level } : {}),
     trigram: old.trigram,
     indice: opts.indice.trim().slice(0, 8) || nextIndice(old.indice),
     planned: opts.planned,

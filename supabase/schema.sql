@@ -2520,6 +2520,8 @@ create table if not exists public.cprd_settings (
   paused_until date,
   updated_at timestamptz not null default now()
 );
+-- Codification du projet : listes de codes (types de document, lots, niveaux) communes à toutes les entreprises
+alter table public.cprd_settings add column if not exists codes jsonb not null default '{}'::jsonb;
 
 -- E-mails du CPRD : file d'envoi et journal à la fois (en attente → envoyé, sauté ou en échec)
 create table if not exists public.cprd_mails (
@@ -2931,7 +2933,9 @@ as $$
                  from public.cprd_mails m left join public.profiles pr on pr.id = m.sent_by
                  where m.sheet_id = s.id and m.kind = 'rework' order by m.created_at desc limit 1) end,
       'nudges', case when eg then (select count(*) from public.cprd_mails m where m.sheet_id = s.id and m.kind = 'weekly'
-                 and m.status = 'sent' and m.created_at > coalesce(s.company_seen_at, s.created_at)) end
+                 and m.status = 'sent' and m.created_at > coalesce(s.company_seen_at, s.created_at)) end,
+      -- Codification du projet, la même pour l'équipe et pour l'entreprise
+      'codes', coalesce((select st.codes from public.cprd_settings st where st.project_id = s.project_id), '{}'::jsonb)
     ) as x
     from public.cprd_sheets s
     join public.projects p on p.id = s.project_id
@@ -2954,7 +2958,8 @@ security definer
 set search_path = public
 as $$
   select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'is_example', p.is_example, 'role', public.cprd_role(p.id),
-           'owner', p.owner_id = auth.uid(), 'weekly', coalesce(st.weekly, true), 'paused_until', st.paused_until) order by p.name), '[]'::jsonb)
+           'owner', p.owner_id = auth.uid(), 'weekly', coalesce(st.weekly, true), 'paused_until', st.paused_until,
+           'codes', coalesce(st.codes, '{}'::jsonb)) order by p.name), '[]'::jsonb)
   from public.projects p
   left join public.cprd_settings st on st.project_id = p.id
   where p.deleted_at is null
@@ -3154,6 +3159,40 @@ end;
 $$;
 revoke all on function public.cprd_settings_set(uuid, boolean, date) from public, anon;
 grant execute on function public.cprd_settings_set(uuid, boolean, date) to authenticated;
+
+-- Codification du projet : listes { types, lots, niveaux } de { code, label }, réservées aux administrateurs
+create or replace function public.cprd_codes_set(p_project uuid, p_codes jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v jsonb := '{}'::jsonb;
+  k text;
+  lst jsonb;
+begin
+  if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'cprd_forbidden'; end if;
+  if jsonb_typeof(p_codes) <> 'object' or pg_column_size(p_codes) > 100000 then raise exception 'cprd_codes'; end if;
+  foreach k in array array['types', 'lots', 'levels'] loop
+    lst := coalesce(p_codes -> k, '[]'::jsonb);
+    if jsonb_typeof(lst) <> 'array' or jsonb_array_length(lst) > 200 then raise exception 'cprd_codes'; end if;
+    -- Chaque code : texte court en capitales, libellé facultatif
+    v := v || jsonb_build_object(k, coalesce((
+      select jsonb_agg(jsonb_build_object('code', c.code, 'label', c.label) order by c.ord)
+      from (select distinct on (upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)))
+                   upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)) as code,
+                   left(coalesce(e.x ->> 'label', ''), 80) as label, e.ord
+            from jsonb_array_elements(lst) with ordinality e(x, ord)
+            where jsonb_typeof(e.x) = 'object' and coalesce(e.x ->> 'code', '') ~ '\S'
+            order by upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)), e.ord) c), '[]'::jsonb));
+  end loop;
+  insert into public.cprd_settings (project_id, codes, updated_at) values (p_project, v, now())
+  on conflict (project_id) do update set codes = excluded.codes, updated_at = now();
+end;
+$$;
+revoke all on function public.cprd_codes_set(uuid, jsonb) from public, anon;
+grant execute on function public.cprd_codes_set(uuid, jsonb) to authenticated;
 
 -- Journal des e-mails d'une feuille (équipe)
 create or replace function public.cprd_mail_log(p_sheet uuid)

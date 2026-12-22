@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, codesUsage, lotCodes, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -155,5 +155,51 @@ describe('toggleStaff : plusieurs responsables par entreprise', () => {
     expect(toggleStaff('a', ['b', 'c'], 'b')).toEqual({ lead_id: 'a', helpers: ['c'] })
     expect(toggleStaff('a', ['b', 'c'], 'a')).toEqual({ lead_id: 'b', helpers: ['c'] })
     expect(toggleStaff('a', [], 'a')).toBeNull()
+  })
+})
+
+describe('codification du projet', () => {
+  it('lit les codes saisis d’un coup, plages comprises', () => {
+    expect(parseCodes('PLA Plan, COF = Coffrage; fer : Ferraillage')).toEqual([
+      { code: 'PLA', label: 'Plan' },
+      { code: 'COF', label: 'Coffrage' },
+      { code: 'FER', label: 'Ferraillage' },
+    ])
+    expect(parseCodes('R0-R3').map((c) => c.code)).toEqual(['R0', 'R1', 'R2', 'R3'])
+    expect(parseCodes('LOT04 à LOT06').map((c) => c.code)).toEqual(['LOT04', 'LOT05', 'LOT06'])
+    expect(parseCodes('lot4-5').map((c) => c.code)).toEqual(['LOT4', 'LOT5'])
+    expect(parseCodes('TT').map((c) => c.code)).toEqual(['TT'])
+  })
+  it('nettoie les listes relues et garde l’ordre sans doublon', () => {
+    expect(normalizeCodes({ types: [{ code: ' pla ', label: ' Plan ' }, { code: 'PLA' }, 'cof'], lots: 'x' })).toEqual({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'COF', label: '' }], lots: [], levels: [] })
+    expect(mergeCodes([{ code: 'R0', label: '' }], [{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])).toEqual([{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])
+    expect(lotCodes([{ code: 'Lot 8', name: 'Étanchéité' }, { code: '', name: 'Divers' }])).toEqual([{ code: 'LOT08', label: 'Étanchéité' }])
+  })
+  it('garde le lot et le niveau des documents relus et des nouveaux indices', () => {
+    const [r] = normalizeRows([{ id: 'x', title: 'Plan', lot: 'LOT11', level: ' R1 ' }, { id: 'y', lot: '' }])
+    expect([r.lot, r.level]).toEqual(['LOT11', 'R1'])
+    expect('lot' in normalizeRows([{ id: 'y', lot: '' }])[0]).toBe(false)
+    const n = newIndiceRow(r, { indice: 'B', sent: null, planned: '2027-01-01' })
+    expect([n.lot, n.level]).toEqual(['LOT11', 'R1'])
+  })
+})
+
+describe('annuler / rétablir et lot de la fiche', () => {
+  const a = { ...row({ id: 'a', ref: 'PLB-001' }), planned: '2027-01-15' }
+  const b = row({ id: 'b', ref: 'PLB-002' })
+  it('décrit le changement en clair', () => {
+    expect(rowsChange([a, b], [{ ...a, planned: '2027-01-22' }, b]).text).toBe('PLB-001 · prévu le')
+    expect(rowsChange([a], [a, b])).toEqual({ text: 'PLB-002 ajoutée', ids: ['b'] })
+    expect(rowsChange([a, b], [a]).text).toBe('PLB-002 supprimée')
+    expect(rowsChange([a, b], [b, a]).text).toBe('ordre des lignes')
+    expect(rowsChange([a, b], [{ ...a, lot: 'LOT11' }, { ...b, lot: 'LOT11' }]).text).toBe('2 lignes modifiées')
+  })
+  it('retrouve le code du lot de la fiche dans la codification', () => {
+    const lots = [{ code: 'LOT11', label: 'Plomberie' }, { code: 'LOT02', label: 'Gros œuvre' }]
+    expect(sheetLotCode('11 – Plomberie', lots)).toBe('LOT11')
+    expect(sheetLotCode('Gros œuvre', lots)).toBe('LOT02')
+    expect(sheetLotCode('08 – Étanchéité', lots)).toBe('')
+    expect(sheetLotCode(null, lots)).toBe('')
+    expect(codesUsage([{ ...a, lot: 'LOT11' }, b], 'lots', 'LOT11')).toBe(1)
   })
 })

@@ -15,7 +15,11 @@ export async function exportCprd(sheet: CprdSheet) {
   wb.creator = 'Batimatch'
   const ws = wb.addWorksheet('CPRD', { views: [{ state: 'frozen', ySplit: 4 }] })
   const parties = sheet.parties
-  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Lien', 'Observations', 'Modifié le', 'Modifié par']
+  // Lot et niveau de la codification, en fin de tableau, dès qu'un document en porte un
+  const withLot = sheet.rows.some((r) => r.lot)
+  const withLevel = sheet.rows.some((r) => r.level)
+  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Lien', 'Observations', 'Modifié le', 'Modifié par', ...(withLot ? ['Lot'] : []), ...(withLevel ? ['Niveau'] : [])]
+  const stampCol = head.indexOf('Modifié le')
 
   ws.mergeCells(1, 1, 1, head.length)
   ws.getCell(1, 1).value = `CPRD : ${sheet.project_name}`
@@ -55,11 +59,13 @@ export async function exportCprd(sheet: CprdSheet) {
       r.note,
       toStamp(r.mod),
       r.mod_by ?? '',
+      ...(withLot ? [r.lot ?? ''] : []),
+      ...(withLevel ? [r.level ?? ''] : []),
     ]
     values.forEach((v, i) => {
       const c = row.getCell(i + 1)
       c.value = v as never
-      if (v instanceof Date) c.numFmt = i === head.length - 2 ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy'
+      if (v instanceof Date) c.numFmt = i === stampCol ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy'
       if (v && typeof v === 'object' && 'hyperlink' in v) c.font = { color: { argb: 'FF0B63CE' }, underline: true }
       if (i >= 7 && i < 7 + parties.length) {
         c.alignment = { horizontal: 'center' }
@@ -70,7 +76,7 @@ export async function exportCprd(sheet: CprdSheet) {
     })
   })
 
-  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 28, 40, 15, 18]
+  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 28, 40, 15, 18, ...(withLot ? [10] : []), ...(withLevel ? [9] : [])]
   widths.forEach((w, i) => (ws.getColumn(i + 1).width = w))
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + docs.length, column: head.length } }
 

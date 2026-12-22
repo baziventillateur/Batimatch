@@ -10,7 +10,7 @@ import { daysUntil, fmtDate, fmtEur, todayIso } from '../lib/format'
 import type { Consultation, Offer } from '../lib/types'
 import { Button, CompanyLogo, Dialog, ErrorBox, Field, Loading, NumberInput, Spinner, cx, dueLabel } from '../components/ui'
 import { ExtrasEditor, MobileTotalBar, PriceGrid, Recap, useOfferTotals } from './OfferEditor'
-import { SaveIndicator } from './ConsultationLayout'
+import { LotUndoRedo, SaveIndicator } from './ConsultationLayout'
 import { TechNoteField } from '../components/TechNote'
 import { IntentPanel } from '../components/IntentPanel'
 import { Dossier } from '../components/Dossier'
@@ -46,6 +46,8 @@ export default function ResponsePage() {
               receivedAt: null,
             }),
           )
+          // Brouillon créé à l'ouverture : il ne fait pas partie de ce qu'on peut annuler
+          useStore.temporal.getState().clear()
         }
         syncRef.current = startLotSync(cid, 'company', userId)
       })
@@ -131,7 +133,12 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
         <Link to={`/p/${pid}`} className="inline-flex items-center gap-1 text-[0.875rem] text-ink-2 hover:text-ink">
           <ChevronLeft size={16} /> {c.affaire}
         </Link>
-        {!closed && <SaveIndicator />}
+        {!closed && (
+          <span className="flex items-center gap-2">
+            <LotUndoRedo />
+            <SaveIndicator />
+          </span>
+        )}
       </div>
 
       <section className="cartouche">

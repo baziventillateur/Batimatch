@@ -1,4 +1,4 @@
-import type { CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
+import type { CprdCodes, CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
@@ -241,6 +241,8 @@ export interface Backend {
   sendCprd(sheetIds: string[], message: string): Promise<{ sent: number; skipped: { id: string; reason: 'forbidden' | 'no_contact' | 'recent' | 'limit' | 'proposed' }[] }>
   cprdMailLog(sheetId: string): Promise<CprdMailLog[]>
   setCprdSettings(projectId: string, weekly: boolean, pausedUntil: string | null): Promise<void>
+  /** Codification du projet (types, lots, niveaux) : administrateurs du projet */
+  setCprdCodes(projectId: string, codes: CprdCodes): Promise<void>
   /** Aperçu d'un lien d'invitation, accessible sans compte */
   cprdPreview(token: string): Promise<{ company_name: string; project_name: string } | null>
   /** Rejoint la feuille du lien ; renvoie son identifiant */

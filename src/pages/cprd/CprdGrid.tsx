@@ -38,6 +38,8 @@ import {
   normalizeLink,
   parseDate,
   safeHref,
+  type CprdCode,
+  type CprdCodes,
   type CprdParty,
   type CprdRow,
   type VisaCode,
@@ -56,8 +58,13 @@ export interface GridCtx {
   showPlanning: boolean
   /** Types déjà employés dans le CPRD, proposés à la saisie */
   kinds: string[]
+  /** Codification du projet : codes proposés dans les colonnes Type, Lot et Niveau */
+  codes: CprdCodes
   /** Type donné aux lignes ajoutées (filtre sur un seul type) */
   defaultKind: string
+  /** Lot et niveau donnés aux lignes ajoutées sous un filtre Lot / Niveau */
+  defaultLot?: string
+  defaultLevel?: string
   /** Lignes d'un ancien indice → indice qui les remplace */
   replaced: Map<string, string>
   /** Indice en cours → nombre d'indices précédents */
@@ -164,9 +171,22 @@ const weeksCol = createTextColumn<number | null>({
   formatForCopy: (v) => (v == null ? '' : String(v).replace('.', ',')),
 })
 
-// ─── Type : étiquette libre, avec la liste des types proposée sous la case ───────
+// ─── Type, lot, niveau : étiquette libre, avec la liste des codes proposée sous la case ───────
 interface KindData {
   options: string[]
+  /** Libellé de chaque code (codification du projet) : « PLA » → Plan */
+  labels?: Record<string, string>
+  placeholder?: string
+  /** Nom de la liste, pour l'aide « nouveau type / nouveau lot » */
+  noun?: string
+  /** Codes en capitales (lots, niveaux, codes de type) */
+  upper?: boolean
+}
+
+/** Valeur saisie ramenée à un code connu, sinon nettoyée (en capitales pour les codes) */
+const canonCode = (v: string, d: KindData) => {
+  const c = canonKind(v, d.options)
+  return d.upper && !d.options.some((o) => kindKey(o) === kindKey(c)) ? c.toUpperCase().replace(/\s+/g, '') : c
 }
 
 const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, columnData }: CellProps<string, KindData>) => {
@@ -180,7 +200,7 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
 
   const commit = (v: string) => {
     st.current.picked = true
-    const next = canonKind(v, columnData.options)
+    const next = canonCode(v, columnData)
     if (next !== (rowData ?? '')) setRowData(next)
   }
 
@@ -227,14 +247,21 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
 
   const q = kindKey(text)
   const typed = st.current.changedAt >= st.current.focusedAt && st.current.changedAt > 0
-  const list = (typed && q ? columnData.options.filter((o) => kindKey(o).includes(q)) : columnData.options).slice(0, 12)
+  const labelOf = (o: string) => columnData.labels?.[o] ?? ''
+  const list = (typed && q ? columnData.options.filter((o) => kindKey(o).includes(q) || kindKey(labelOf(o)).includes(q)) : columnData.options).slice(0, 40)
   const hi = nav ?? (typed && q ? list.findIndex((o) => kindKey(o).startsWith(q)) : -1)
   const isNew = typed && q && hi < 0 && !columnData.options.some((o) => kindKey(o) === q)
 
   if (!focus) {
     return (
       <span className="flex w-full items-center px-1.5">
-        {rowData ? <span className="cprd-tag">{canonKind(rowData, columnData.options)}</span> : active ? <span className="px-0.5 text-[0.75rem] text-ink-3">Plan, Note de calcul…</span> : null}
+        {rowData ? (
+          <span className="cprd-tag" title={labelOf(canonKind(rowData, columnData.options)) || undefined}>
+            {canonKind(rowData, columnData.options)}
+          </span>
+        ) : active ? (
+          <span className="truncate px-0.5 text-[0.75rem] text-ink-3">{columnData.placeholder ?? 'Plan, Note de calcul…'}</span>
+        ) : null}
       </span>
     )
   }
@@ -247,7 +274,7 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
         value={text}
         maxLength={60}
         autoComplete="off"
-        placeholder="Plan, Note de calcul…"
+        placeholder={columnData.placeholder ?? 'Plan, Note de calcul…'}
         onChange={(e) => {
           st.current.changedAt = Date.now()
           setText(e.target.value)
@@ -271,7 +298,7 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
         createPortal(
           <ul
             role="listbox"
-            aria-label="Types de document"
+            aria-label={columnData.noun ? `Liste : ${columnData.noun}` : 'Types de document'}
             className="cprd-kinds"
             style={{ left: box.left, width: box.width, ...(box.up ? { bottom: (window.visualViewport?.height ?? window.innerHeight) - box.top + 2 } : { top: box.top + 2 }) }}
             onMouseDown={(e) => {
@@ -292,10 +319,15 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
                   }}
                 >
                   <span className="cprd-tag">{o}</span>
+                  {labelOf(o) && <span className="ml-1.5 truncate text-[0.75rem] text-ink-3">{labelOf(o)}</span>}
                 </button>
               </li>
             ))}
-            {isNew && <li className="cprd-kinds-new">Entrée : nouveau type « {canonKind(text, columnData.options)} »</li>}
+            {isNew && (
+              <li className="cprd-kinds-new">
+                Entrée : {columnData.noun ? `hors liste « ${canonCode(text, columnData)} »` : `nouveau type « ${canonCode(text, columnData)} »`}
+              </li>
+            )}
           </ul>,
           document.body,
         )}
@@ -303,16 +335,17 @@ const KindCell = memo(({ rowData, setRowData, focus, active, stopEditing, column
   )
 })
 
-const kindCol = (options: string[]): Partial<Column<string, KindData, string>> => ({
+const kindCol = (data: KindData): Partial<Column<string, KindData, string>> => ({
   component: KindCell as never,
-  columnData: { options },
+  columnData: data,
   disableKeys: true,
   keepFocus: true,
   deleteValue: () => '',
   copyValue: ({ rowData }) => rowData ?? '',
-  pasteValue: ({ value }) => canonKind(oneLine(value), options),
+  pasteValue: ({ value }) => canonCode(oneLine(value), data),
   isCellEmpty: ({ rowData }) => !rowData,
 })
+const codeLabels = (codes: CprdCode[]) => Object.fromEntries(codes.map((c) => [c.code, c.label]))
 
 // ─── Désignation : texte, avec un accès direct au lien de la ligne s'il y en a un ───
 const titleText = textCol(300)
@@ -687,6 +720,8 @@ const DEFAULT_W: Record<string, [number, number]> = {
   ref: [96, 66],
   title: [300, 170],
   kind: [128, 112],
+  lot: [86, 74],
+  level: [76, 66],
   trigram: [78, 70],
   indice: [58, 50],
   planned: [98, 94],
@@ -718,10 +753,19 @@ export function CprdGrid({
   onResize: (id: string, w: number | null) => void
 }) {
   const phone = usePhone()
-  const kindOptions = useMemo(() => {
-    const seen = new Set(DOC_KINDS.map(kindKey))
-    return [...DOC_KINDS, ...ctx.kinds.filter((k) => !seen.has(kindKey(k)) && seen.add(kindKey(k)))]
-  }, [ctx.kinds])
+  // Types : codes de la codification du projet s'il y en a, sinon les types usuels ; puis ceux déjà employés
+  const kindData = useMemo<KindData>(() => {
+    const coded = ctx.codes.types.map((c) => c.code)
+    const base = coded.length ? coded : DOC_KINDS
+    const seen = new Set(base.map(kindKey))
+    const options = [...base, ...ctx.kinds.filter((k) => !seen.has(kindKey(k)) && seen.add(kindKey(k)))]
+    return coded.length ? { options, labels: codeLabels(ctx.codes.types), placeholder: coded.slice(0, 3).join(', ') + '…', upper: true } : { options }
+  }, [ctx.kinds, ctx.codes.types])
+  const lotData = useMemo<KindData>(() => ({ options: ctx.codes.lots.map((c) => c.code), labels: codeLabels(ctx.codes.lots), placeholder: ctx.codes.lots.slice(0, 2).map((c) => c.code).join(', ') + '…', noun: 'lot', upper: true }), [ctx.codes.lots])
+  const levelData = useMemo<KindData>(() => ({ options: ctx.codes.levels.map((c) => c.code), labels: codeLabels(ctx.codes.levels), placeholder: ctx.codes.levels.slice(0, 3).map((c) => c.code).join(', ') + '…', noun: 'niveau', upper: true }), [ctx.codes.levels])
+  // Colonnes Lot et Niveau : dès que la liste existe (ou qu'un document en porte un)
+  const hasLot = ctx.codes.lots.length > 0 || rows.some((r) => r.lot)
+  const hasLevel = ctx.codes.levels.length > 0 || rows.some((r) => r.level)
 
   // Largeur d'une colonne : réglée par l'utilisateur, sinon celle d'origine ; Observations prend la place restante
   const size = useCallback(
@@ -766,7 +810,9 @@ export function CprdGrid({
         deleteValue: ({ rowData }) => ({ ...rowData, title: '' }),
         isCellEmpty: ({ rowData }) => !rowData.title,
       },
-      { ...keyColumn<CprdRow, 'kind'>('kind', kindCol(kindOptions)), id: 'kind', title: head('kind', 'Type', 'Type du document : Plan, Note de calcul… ou un type à vous'), ...size('kind') },
+      { ...keyColumn<CprdRow, 'kind'>('kind', kindCol(kindData)), id: 'kind', title: head('kind', 'Type', ctx.codes.types.length ? 'Type du document : code de la codification du projet' : 'Type du document : Plan, Note de calcul… ou un type à vous'), ...size('kind') },
+      ...(hasLot ? [{ ...keyColumn<CprdRow, 'lot'>('lot', kindCol(lotData) as never), id: 'lot', title: head('lot', 'Lot', 'Lot concerné par le document (codification du projet) ; les nouvelles lignes reçoivent le lot de la fiche'), ...size('lot') }] : []),
+      ...(hasLevel ? [{ ...keyColumn<CprdRow, 'level'>('level', kindCol(levelData) as never), id: 'level', title: head('level', 'Niveau', 'Étage concerné par le document (codification du projet)'), ...size('level') }] : []),
       { ...keyColumn<CprdRow, 'trigram'>('trigram', textCol(12, (v) => v.toUpperCase().trim())), id: 'trigram', title: head('trigram', 'Émetteur', 'Trigramme : code émetteur de diffusion'), ...size('trigram') },
       {
         id: 'indice',
@@ -857,7 +903,7 @@ export function CprdGrid({
         cellClassName: strike.has(c.id ?? '') ? ({ rowData }: { rowData: CprdRow }) => (replaced.has(rowData.id) ? 'cprd-strike' : undefined) : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindOptions, size, head])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head])
 
   const sticky = useMemo(
     () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen }, basis: 40, grow: 0, minWidth: 40 }),
@@ -911,7 +957,10 @@ export function CprdGrid({
     [freezeW],
   )
 
-  const createRow = useCallback(() => ({ ...newRow(ctx.trigram), kind: ctx.defaultKind }), [ctx.trigram, ctx.defaultKind])
+  const createRow = useCallback(
+    () => ({ ...newRow(ctx.trigram), kind: ctx.defaultKind, ...(ctx.defaultLot ? { lot: ctx.defaultLot } : {}), ...(ctx.defaultLevel ? { level: ctx.defaultLevel } : {}) }),
+    [ctx.trigram, ctx.defaultKind, ctx.defaultLot, ctx.defaultLevel],
+  )
   const duplicateRow = useCallback(({ rowData }: { rowData: CprdRow }) => ({ ...rowData, id: uid(), sent: null, visas: {}, mod: null, mod_by: '' }), [])
   const rowClassName = useCallback(
     ({ rowData }: { rowData: CprdRow }) => (ctx.replaced.has(rowData.id) ? 'cprd-row-old' : beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined),

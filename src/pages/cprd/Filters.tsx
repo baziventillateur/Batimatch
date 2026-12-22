@@ -2,7 +2,7 @@
 // Une seule ligne compacte au-dessus de la grille ; l'affichage (colonnes, largeurs) dans un petit menu.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronDown, History, SlidersHorizontal, X } from 'lucide-react'
-import { DOC_KINDS, beyondLimit, canonKind, dayOf, docState, inPeriod, isBlank, kindKey, type CprdParty, type CprdRow, type DateField, type Period } from '../../lib/cprd'
+import { DOC_KINDS, type CprdCode, type CprdCodes, beyondLimit, canonKind, dayOf, docState, inPeriod, isBlank, kindKey, type CprdParty, type CprdRow, type DateField, type Period } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 
 export type StateFilter = 'sent' | 'ok' | 'late' | 'beyond' | 'refused'
@@ -12,15 +12,20 @@ export interface CprdFilter {
   kinds: string[]
   date: { field: DateField; period: Period } | null
   state: StateFilter | null
+  /** Lot et niveau de la codification ('' : sans code) */
+  lot?: string | null
+  level?: string | null
 }
 
-export const NO_FILTER: CprdFilter = { kinds: [], date: null, state: null }
+export const NO_FILTER: CprdFilter = { kinds: [], date: null, state: null, lot: null, level: null }
 
-export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.date || !!f.state
+export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.date || !!f.state || f.lot != null || f.level != null
 
 export function matchRow(r: CprdRow, f: CprdFilter, parties: CprdParty[], visaWeeks: number, today: string): boolean {
   if (isBlank(r)) return false
   if (f.kinds.length && !f.kinds.includes(kindKey(r.kind))) return false
+  if (f.lot != null && (r.lot ?? '') !== f.lot) return false
+  if (f.level != null && (r.level ?? '') !== f.level) return false
   if (f.date && !inPeriod(dayOf(r[f.date.field]), f.date.period, today)) return false
   if (f.state) {
     if (f.state === 'sent') return !!r.sent
@@ -86,6 +91,7 @@ export function FilterBar({
   onFilter,
   menu,
   history,
+  codes,
 }: {
   rows: CprdRow[]
   filter: CprdFilter
@@ -93,6 +99,8 @@ export function FilterBar({
   menu: ReactNode
   /** Anciens indices : affichés grisés sous leur document, ou masqués */
   history?: { on: boolean; count: number; onToggle: () => void } | null
+  /** Codification du projet : filtres Lot et Niveau */
+  codes?: CprdCodes
 }) {
   const { kinds, untyped } = kindCounts(rows)
   const toggleKind = (key: string) => onFilter({ ...filter, kinds: filter.kinds.includes(key) ? filter.kinds.filter((k) => k !== key) : [...filter.kinds, key] })
@@ -127,6 +135,8 @@ export function FilterBar({
         </select>
       </label>
 
+      <CodeFilter label="Lot" icon="🏗️" field="lot" rows={rows} codes={codes?.lots ?? []} filter={filter} onFilter={onFilter} />
+      <CodeFilter label="Niveau" icon="🪜" field="level" rows={rows} codes={codes?.levels ?? []} filter={filter} onFilter={onFilter} />
       <div className="cprd-chips min-w-0 flex-1" role="group" aria-label="Filtrer par type">
         {kinds.length === 0 ? (
           <span className="truncate text-[0.75rem] text-ink-3">Donnez un type aux documents (Plan, Note de calcul…) pour les filtrer</span>
@@ -251,5 +261,38 @@ export function ViewMenu({
         </div>
       )}
     </div>
+  )
+}
+
+/** Filtre Lot ou Niveau : une liste déroulante compacte, affichée dès que les documents portent au moins deux codes différents */
+function CodeFilter({ label, icon, field, rows, codes, filter, onFilter }: { label: string; icon: string; field: 'lot' | 'level'; rows: CprdRow[]; codes: CprdCode[]; filter: CprdFilter; onFilter: (f: CprdFilter) => void }) {
+  const counts = new Map<string, number>()
+  for (const r of rows) if (!isBlank(r)) counts.set(r[field] ?? '', (counts.get(r[field] ?? '') ?? 0) + 1)
+  const used = [...counts.keys()].filter(Boolean)
+  if (used.length + (counts.has('') ? 1 : 0) < 2 && filter[field] == null) return null
+  // Ordre de la codification, puis les codes hors liste
+  const order = [...codes.map((c) => c.code).filter((c) => counts.has(c)), ...used.filter((c) => !codes.some((x) => x.code === c)).sort()]
+  const value = filter[field]
+  return (
+    <label className={cx('cprd-chip relative shrink-0 pr-1.5', value != null && 'is-on')}>
+      <span aria-hidden>{icon}</span>
+      {value == null ? label : value || `Sans ${label.toLowerCase()}`}
+      <ChevronDown size={13} aria-hidden className="opacity-60" />
+      <select
+        aria-label={`Filtrer par ${label.toLowerCase()}`}
+        className="absolute inset-0 w-full cursor-pointer opacity-0"
+        value={value == null ? '*' : value}
+        onChange={(e) => onFilter({ ...filter, [field]: e.target.value === '*' ? null : e.target.value })}
+      >
+        <option value="*">Tous les {label === 'Lot' ? 'lots' : 'niveaux'}</option>
+        {order.map((c) => (
+          <option key={c} value={c}>
+            {c}
+            {codes.find((x) => x.code === c)?.label ? ` · ${codes.find((x) => x.code === c)!.label}` : ''} ({counts.get(c)})
+          </option>
+        ))}
+        {counts.has('') && <option value="">Sans {label.toLowerCase()} ({counts.get('')})</option>}
+      </select>
+    </label>
   )
 }

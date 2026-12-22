@@ -271,6 +271,8 @@ export function RowPanel({
       <div ref={bodyRef} className="grid gap-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-ink-2">
           {row.kind && <span className="cprd-tag">{row.kind}</span>}
+          {row.lot && <span className="cprd-tag">🏗️ {row.lot}</span>}
+          {row.level && <span className="cprd-tag">🪜 {row.level}</span>}
           {row.trigram && <span>Émetteur {row.trigram}</span>}
           {row.planned && <span>Prévu le {fmtFr(row.planned)}</span>}
           {row.mod && (

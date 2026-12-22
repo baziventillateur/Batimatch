@@ -1,4 +1,6 @@
-import { create } from 'zustand'
+import { create, useStore as useZustand } from 'zustand'
+import { temporal } from 'zundo'
+import { groupEdits } from './lib/history'
 import type { Comment, Consultation, DpgfItem, Extra, Offer, PriceValue, Review } from './lib/types'
 import { DEFAULT_SETTINGS } from './lib/types'
 import { uid } from './lib/id'
@@ -98,7 +100,12 @@ interface State {
 
 const touch = (c: Consultation): Consultation => ({ ...c, updatedAt: new Date().toISOString() })
 
-export const useStore = create<State>()((set, get) => {
+// Annuler / Rétablir : seules les modifications de l'utilisateur sur les lots ouverts sont retenues
+const edits = groupEdits(800)
+
+export const useStore = create<State>()(
+  temporal(
+    (set, get) => {
   // Projet verrouillé : aucune modification, on prévient l'utilisateur
   const refuse = () => {
     window.dispatchEvent(new Event('batimatch:locked'))
@@ -115,9 +122,20 @@ export const useStore = create<State>()((set, get) => {
     reviews: {},
     comments: {},
 
-    setConsultation: (c) => set((s) => ({ consultations: [c, ...s.consultations.filter((x) => x.id !== c.id)] })),
-    dropConsultation: (id) => set((s) => ({ consultations: s.consultations.filter((c) => c.id !== id) })),
-    updateConsultation: (id, patch) => patchC(id, (c) => ({ ...c, ...patch })),
+    // Un lot (re)chargé depuis la base repart d'un historique vide : on n'annule jamais une donnée relue
+    setConsultation: (c) => {
+      set((s) => ({ consultations: [c, ...s.consultations.filter((x) => x.id !== c.id)] }))
+      useStore.temporal.getState().clear()
+    },
+    dropConsultation: (id) => {
+      set((s) => ({ consultations: s.consultations.filter((c) => c.id !== id) }))
+      useStore.temporal.getState().clear()
+    },
+    updateConsultation: (id, patch) => {
+      patchC(id, (c) => ({ ...c, ...patch }))
+      // Étape franchie (attribution, état du lot) : elle ne s'annule pas par Ctrl + Z
+      if ('awardedOfferId' in patch || 'status' in patch || 'locked' in patch) useStore.temporal.getState().clear()
+    },
 
     setItems: (cid, items) => patchC(cid, (c) => ({ ...c, items })),
     importItems: (cid, items, replace, prices) =>
@@ -156,7 +174,11 @@ export const useStore = create<State>()((set, get) => {
       }),
 
     addOffer: (cid, offer) => patchC(cid, (c) => ({ ...c, offers: [...c.offers, offer] })),
-    updateOffer: (cid, oid, patch) => patchO(cid, oid, (o) => ({ ...o, ...patch })),
+    updateOffer: (cid, oid, patch) => {
+      patchO(cid, oid, (o) => ({ ...o, ...patch }))
+      // Offre remise ou retirée : étape franchie, hors historique
+      if ('status' in patch) useStore.temporal.getState().clear()
+    },
     removeOffer: (cid, oid) =>
       patchC(cid, (c) => ({
         ...c,
@@ -217,7 +239,38 @@ export const useStore = create<State>()((set, get) => {
     },
     setComments: (offerId, list) => set((s) => ({ comments: { ...s.comments, [offerId]: list } })),
   }
-})
+    },
+    {
+      partialize: (s) => ({ consultations: s.consultations }),
+      equality: (a, b) => a.consultations === b.consultations,
+      limit: 100,
+      handleSet: (handleSet) => edits.wrap(handleSet),
+    },
+  ),
+)
+
+/** Annuler / Rétablir sur les lots ouverts (DPGF, offres saisies, réglages du lot) */
+export function useLotHistory() {
+  const canUndo = useZustand(useStore.temporal, (t) => t.pastStates.length > 0)
+  const canRedo = useZustand(useStore.temporal, (t) => t.futureStates.length > 0)
+  const locked = useStore((s) => s.consultations.some((c) => c.locked))
+  return {
+    canUndo: canUndo && !locked,
+    canRedo: canRedo && !locked,
+    undo: (): false | '' => {
+      if (locked || !useStore.temporal.getState().pastStates.length) return false
+      edits.cut()
+      useStore.temporal.getState().undo()
+      return ''
+    },
+    redo: (): false | '' => {
+      if (locked || !useStore.temporal.getState().futureStates.length) return false
+      edits.cut()
+      useStore.temporal.getState().redo()
+      return ''
+    },
+  }
+}
 
 export const useConsultation = (id: string | undefined) =>
   useStore((s) => (id ? s.consultations.find((c) => c.id === id) : undefined))
