@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -264,6 +264,18 @@ describe('numérotation automatique', () => {
     // Le n° d'ordre est relu à sa place : un N° tapé au format compte, l'ordre continue
     const typed = { ...r, id: 'i', ref: '75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-201' }
     expect(autoRefs([], [typed, { ...r, id: 'j' }], ged)[1].ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-202')
+    // N° imposé (colonne Num) : il remplace le n° d'ordre, même sur un N° tapé ou diffusé ; effacé, le n° automatique revient
+    const forced = autoRefs([a], [{ ...a, num: '201' }], ged)[0]
+    expect(forced.ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-201')
+    const sentManual = { ...r, id: 'k', ref: 'ANCIEN-12', sent: '2027-01-02' }
+    expect(autoRefs([sentManual], [{ ...sentManual, num: '7' }], ged)[0].ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-007')
+    const back = autoRefs([forced, b], [{ ...forced, num: undefined }, b], ged)[0]
+    expect(back.ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-003')
+    // Le n° imposé tient quand le niveau change
+    expect(autoRefs([forced], [{ ...forced, level: 'R2' }], ged)[0].ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R2-201')
+    expect(refNumberText(forced.ref, ged)).toBe('201')
+    expect(duplicateRefs([forced, { ...forced, id: 'z' }, { ...b, ref: 'X' }], new Set()).has(forced.ref)).toBe(true)
+    expect(normalizeRows([{ id: 'n', num: ' 2a01 ' }])[0].num).toBe('201')
     // Champs d'origine absents : ajoutés hors N°
     expect(ged.fields.map((x) => x.key)).toEqual(['cptvx', 'cei', 'cphase', 'lot', 'trigram', 'kind', 'cbat', 'level', 'num', 'cetat'])
     expect(normalizeRows([{ id: 'x', extra: { cbat: ' 002 ', Evil: 'x', cvide: '' } }])[0].extra).toEqual({ cbat: '002' })

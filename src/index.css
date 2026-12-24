@@ -1709,6 +1709,11 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-titlecell.is-autoref .dsg-input { color: transparent; }
 .cprd-autoref { position: absolute; top: 0; bottom: 0; left: 0; display: flex; align-items: center; max-width: 100%; padding: 0 8px; overflow: hidden; font-size: 0.8438rem; white-space: nowrap; color: var(--color-ink-2); pointer-events: none; }
 .cprd-titlecell.has-refind .cprd-autoref { padding-right: 22px; }
+.cprd-autoref.is-forced { font-weight: 700; color: var(--color-ink); }
+.cprd-titlecell.is-dupref { box-shadow: inset 0 -2px 0 var(--color-bad); }
+.cprd-titlecell.is-dupref .cprd-autoref, .cprd-titlecell.is-dupref:not(.is-autoref) .dsg-input { color: var(--color-bad); }
+.cprd-titlecell.is-dupref .cprd-autoref { padding-right: 20px; }
+.cprd-dupmark { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); font-size: 0.6875rem; pointer-events: none; }
 .cprd-joker { margin: 0 1px; padding: 0 2px; border-radius: 3px; background: var(--color-warn-soft); font-weight: 600; color: var(--color-warn); }
 @media (max-width: 639px) {
   /* Téléphone : la colonne Ind. est loin à droite, l'indice des lignes d'un même document se lit à côté du N° */

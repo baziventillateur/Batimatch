@@ -52,6 +52,8 @@ export interface CprdRow {
   heading?: boolean
   /** Valeurs des champs « liste » ajoutés à la codification (Bat : 001…), par clé de champ */
   extra?: Record<string, string>
+  /** N° d'ordre imposé (n° de plan à 3 chiffres…) : il remplace le n° d'ordre automatique dans le N° composé */
+  num?: string
 }
 
 export interface CprdFile {
@@ -624,7 +626,7 @@ export const canBeHeading = (r: CprdRow, rows: CprdRow[]) =>
 
 /** Ligne → titre : la désignation reste, les champs du document s'effacent */
 export function toHeading(r: CprdRow): CprdRow {
-  const { lot: _lot, level: _level, ref_auto: _auto, extra: _extra, ...rest } = r
+  const { lot: _lot, level: _level, ref_auto: _auto, extra: _extra, num: _num, ...rest } = r
   return { ...rest, heading: true, ref: r.ref_auto ? '' : r.ref, kind: '', trigram: '', indice: '', planned: null, need: null, supply: null }
 }
 
@@ -684,9 +686,13 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         ...(r.ref_auto === true ? { ref_auto: true } : {}),
         ...(r.heading === true ? { heading: true } : {}),
         ...extraOf(r.extra),
+        ...(numOf(r.num) ? { num: numOf(r.num) } : {}),
       }
     })
 }
+
+/** N° d'ordre imposé : chiffres seuls (6 au plus) */
+export const numOf = (v: unknown) => String(v ?? '').replace(/\D/g, '').slice(0, 6)
 
 /** Valeurs des champs ajoutés : clés de champ, codes courts ; absentes si vides */
 function extraOf(v: unknown): Pick<CprdRow, 'extra'> {
@@ -973,6 +979,7 @@ export function newIndiceRow(old: CprdRow, opts: { indice: string; sent: string 
     ...(old.lot ? { lot: old.lot } : {}),
     ...(old.level ? { level: old.level } : {}),
     ...(old.extra ? { extra: { ...old.extra } } : {}),
+    ...(old.num ? { num: old.num } : {}),
     trigram: old.trigram,
     indice: opts.indice.trim().slice(0, 8) || nextIndice(old.indice),
     planned: opts.planned,
@@ -1110,6 +1117,12 @@ function parseRef(ref: string, codes: CprdCodes): { key: string; n: number } | n
   return { key: segs.join(fmt.sep), n }
 }
 
+/** N° d'ordre lu dans le N° d'une ligne (« 007 »), '' s'il n'a pas la forme du format */
+export function refNumberText(ref: string, codes: CprdCodes): string {
+  const p = codes.format ? parseRef(ref, codes) : null
+  return p ? String(p.n).padStart(codes.format!.digits, '0') : ''
+}
+
 /** Exemple du N° pour les réglages : premiers codes de chaque liste */
 export function refExample(codes: CprdCodes, trigram = 'EMT'): string {
   const fmt = codes.format
@@ -1133,35 +1146,55 @@ export function autoRefs(prev: CprdRow[], next: CprdRow[], codes: CprdCodes, all
   const before = new Map(prev.map((r) => [r.id, r]))
   const chained = new Set<string>()
   for (const r of next) if (r.prev) chained.add(r.id).add(r.prev)
-  // N° d'ordre déjà pris, par racine (« combo ») ou pour toute la fiche (« sheet »)
-  const taken = new Map<string, number>()
+  // N° d'ordre suivant, par racine (« combo ») ou pour toute la fiche (« sheet »), sans compter la ligne elle-même
   const key = (root: string) => (fmt.count === 'sheet' ? '*' : root)
-  for (const r of next) {
-    const p = parseRef(r.ref, codes)
-    if (p) taken.set(key(p.key), Math.max(taken.get(key(p.key)) ?? 0, p.n))
-  }
   let out: CprdRow[] | null = null
+  const nextFree = (k: string, id: string) => {
+    let max = 0
+    for (const x of out ?? next) {
+      if (x.id === id) continue
+      const p = parseRef(x.ref, codes)
+      if (p && key(p.key) === k) max = Math.max(max, p.n)
+    }
+    return max + 1
+  }
   next.forEach((r, i) => {
     const p = before.get(r.id)
     if (p === r || !r.title.trim() || r.heading) return
     let row = r
-    // N° retouché à la main : gardé (effacé : il redevient automatique)
-    if (p && r.ref !== p.ref && r.ref.trim()) {
-      if (r.ref_auto) row = { ...r, ref_auto: undefined }
-      if (row !== r) (out ??= [...next])[i] = row
-      return
+    // N° d'ordre imposé (colonne Num) tapé ou effacé : le N° est recomposé, même tapé à la main ou diffusé
+    const numChanged = !!p && (p.num ?? '') !== (r.num ?? '')
+    if (!numChanged) {
+      // N° retouché à la main : gardé (effacé : il redevient automatique)
+      if (p && r.ref !== p.ref && r.ref.trim()) {
+        if (r.ref_auto) row = { ...r, ref_auto: undefined }
+        if (row !== r) (out ??= [...next])[i] = row
+        return
+      }
+      if (row.ref.trim() && !row.ref_auto && !all) return
+      if (row.ref.trim() && (row.sent || chained.has(row.id))) return
     }
-    if (row.ref.trim() && !row.ref_auto && !all) return
-    if (row.ref.trim() && (row.sent || chained.has(row.id))) return
     const segs = refSegments(row, codes)
     const root = rootKey(segs, fmt.sep)
     const cur = row.ref.trim() ? parseRef(row.ref, codes) : null
-    if (cur && cur.key === root) return
-    // À la suite pour toute la fiche : le document garde son n° d'ordre, seule la racine change
-    const own = fmt.count === 'sheet' && cur ? cur.n : null
-    const n = own ?? (taken.get(key(root)) ?? 0) + 1
-    if (own === null) taken.set(key(root), n)
+    const forced = row.num ? Number(row.num) : null
+    let n: number
+    if (forced !== null) {
+      if (cur && cur.key === root && cur.n === forced && row.ref_auto) return
+      n = forced
+    } else {
+      if (!numChanged && cur && cur.key === root) return
+      // À la suite pour toute la fiche : le document garde son n° d'ordre, seule la racine change
+      n = fmt.count === 'sheet' && cur && !numChanged ? cur.n : nextFree(key(root), row.id)
+    }
     ;(out ??= [...next])[i] = { ...row, ref: compose(segs, n, fmt), ref_auto: true }
   })
   return out ?? next
+}
+
+/** N° en double parmi les documents en cours (anciens indices exclus) */
+export function duplicateRefs(rows: CprdRow[], replaced: { has: (id: string) => boolean }): Set<string> {
+  const seen = new Map<string, number>()
+  for (const r of rows) if (isDoc(r) && !replaced.has(r.id) && r.ref.trim()) seen.set(r.ref.trim().toUpperCase(), (seen.get(r.ref.trim().toUpperCase()) ?? 0) + 1)
+  return new Set([...seen].filter(([, n]) => n > 1).map(([ref]) => ref))
 }
