@@ -48,6 +48,10 @@ export interface CprdRow {
   level?: string
   /** N° posé par la numérotation automatique (et non saisi) : il suit le type, le lot… tant que le document n'est pas diffusé */
   ref_auto?: boolean
+  /** Ligne de titre (« Fondations », « Superstructure ») : elle structure le CPRD, ce n'est pas un document */
+  heading?: boolean
+  /** Valeurs des champs « liste » ajoutés à la codification (Bat : 001…), par clé de champ */
+  extra?: Record<string, string>
 }
 
 export interface CprdFile {
@@ -182,51 +186,129 @@ export interface CprdCodes {
   types: CprdCode[]
   lots: CprdCode[]
   levels: CprdCode[]
+  /** Champs de la codification, dans l'ordre du N° (Ptvx, EI, Phase, Lot, Ent, Type, Bat, Niv, Num…) */
+  fields: CodeField[]
   /** Numérotation automatique des documents ; null : N° saisis à la main */
   format?: RefFormat | null
 }
 export type CodeList = 'types' | 'lots' | 'levels'
-export const EMPTY_CODES: CprdCodes = { types: [], lots: [], levels: [], format: null }
 
-/** Morceaux du N° composé, dans l'ordre choisi ; le n° d'ordre (chrono) ferme toujours la marche */
-export type RefPart = 'prefix' | 'trigram' | 'kind' | 'lot' | 'level'
+/**
+ * Champ de la codification :
+ * - fixed : même valeur pour tous les documents du projet (75NPAR2, 8052, NC, EXE) ;
+ * - list : choisi document par document dans une liste de codes (Lot, Type, Bat, Niv), une colonne de la grille ;
+ * - company : le trigramme de l'entreprise de la fiche (Ent) ;
+ * - num : le n° d'ordre (001).
+ * Type, Lot et Niveau gardent leurs listes (types, lots, levels) ; un champ ajouté porte la sienne.
+ */
+export type FieldMode = 'fixed' | 'list' | 'company' | 'num'
+export interface CodeField {
+  key: string
+  label: string
+  mode: FieldMode
+  /** Champ fixe : sa valeur */
+  value?: string
+  /** Champ « liste » ajouté : ses codes */
+  codes?: CprdCode[]
+  /** Morceau du N° composé */
+  inRef: boolean
+}
+export const BUILTIN_FIELDS: CodeField[] = [
+  { key: 'trigram', label: 'Émetteur', mode: 'company', inRef: true },
+  { key: 'kind', label: 'Type', mode: 'list', inRef: true },
+  { key: 'lot', label: 'Lot', mode: 'list', inRef: true },
+  { key: 'level', label: 'Niveau', mode: 'list', inRef: true },
+  { key: 'num', label: 'N° d’ordre', mode: 'num', inRef: true },
+]
+const BUILTIN_KEYS = new Set(BUILTIN_FIELDS.map((f) => f.key))
+export const isBuiltinField = (key: string) => BUILTIN_KEYS.has(key)
+/** Clé d'un champ ajouté (« c » + 2 à 15 lettres ou chiffres) */
+const FIELD_KEY = /^c[a-z0-9]{2,15}$/
+export const FIELD_MAX = 16
+export const newFieldKey = () => `c${uid().replace(/[^a-z0-9]/g, '').slice(0, 8)}`
+
+/** Liste de codes d'un champ « liste » */
+export function fieldCodes(codes: CprdCodes, key: string): CprdCode[] {
+  if (key === 'kind') return codes.types
+  if (key === 'lot') return codes.lots
+  if (key === 'level') return codes.levels
+  return codes.fields.find((f) => f.key === key)?.codes ?? []
+}
+/** Champs ajoutés de type liste : une colonne chacun dans la grille */
+export const extraListFields = (codes: CprdCodes) => codes.fields.filter((f) => f.mode === 'list' && !isBuiltinField(f.key))
+export const EMPTY_CODES: CprdCodes = { types: [], lots: [], levels: [], fields: BUILTIN_FIELDS, format: null }
+
 export interface RefFormat {
-  parts: RefPart[]
   /** Séparateur entre les morceaux */
   sep: '-' | '_' | '.'
   /** Chiffres du n° d'ordre (001 : 3) */
   digits: number
-  /** Code du projet, en tête si « prefix » fait partie du N° */
-  prefix: string
-  /** Remplace un morceau non renseigné (niveau d'un document « tous niveaux »…) */
+  /** Remplace un code non renseigné (niveau d'un document « tous niveaux »…) */
   joker: string
   /** N° d'ordre : par combinaison (PLA-R1-001, PLA-R2-001) ou à la suite pour toute la fiche */
   count: 'combo' | 'sheet'
 }
-export const REF_PARTS: { key: RefPart; label: string; icon: string }[] = [
-  { key: 'prefix', label: 'Projet', icon: '📁' },
-  { key: 'trigram', label: 'Émetteur', icon: '✍️' },
-  { key: 'kind', label: 'Type', icon: '📄' },
-  { key: 'lot', label: 'Lot', icon: '🏗️' },
-  { key: 'level', label: 'Niveau', icon: '🪜' },
-]
-export const DEFAULT_FORMAT: RefFormat = { parts: ['trigram', 'kind', 'lot', 'level'], sep: '-', digits: 3, prefix: '', joker: 'XX', count: 'combo' }
+export const DEFAULT_FORMAT: RefFormat = { sep: '-', digits: 3, joker: 'XX', count: 'combo' }
 
-/** Format relu (base, saisie) : morceaux connus sans doublon, valeurs bornées ; null s'il n'y en a pas */
+/** Options de numérotation relues (base, saisie), bornées ; null s'il n'y en a pas */
 export function normalizeFormat(raw: unknown): RefFormat | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Record<string, unknown>
-  const keys = REF_PARTS.map((p) => p.key)
-  const parts = [...new Set((Array.isArray(o.parts) ? o.parts : []).filter((p): p is RefPart => keys.includes(p as RefPart)))]
   const digits = Math.round(Number(o.digits))
   return {
-    parts,
     sep: o.sep === '_' || o.sep === '.' ? o.sep : '-',
     digits: digits >= 1 && digits <= 6 ? digits : 3,
-    prefix: codeText(o.prefix, 16),
     joker: codeText(o.joker, 4),
     count: o.count === 'sheet' ? 'sheet' : 'combo',
   }
+}
+
+/**
+ * Champs relus : clés connues sans doublon, valeurs bornées, champs d'origine toujours présents (ajoutés hors N° s'ils manquent).
+ * Sans liste de champs (codification d'avant), l'ordre vient des morceaux de l'ancien format (préfixe projet compris).
+ */
+export function normalizeFields(raw: unknown, oldFormat?: unknown): CodeField[] {
+  const out: CodeField[] = []
+  const seen = new Set<string>()
+  const push = (f: CodeField) => {
+    if (seen.has(f.key)) return
+    seen.add(f.key)
+    out.push(f)
+  }
+  if (Array.isArray(raw)) {
+    for (const x of raw) {
+      if (!x || typeof x !== 'object') continue
+      const o = x as Record<string, unknown>
+      const key = String(o.key ?? '')
+      const builtin = BUILTIN_FIELDS.find((f) => f.key === key)
+      if (!builtin && !FIELD_KEY.test(key)) continue
+      if (!builtin && out.filter((f) => !isBuiltinField(f.key)).length >= FIELD_MAX) continue
+      const label = String(o.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || builtin?.label || 'Champ'
+      const mode: FieldMode = builtin ? builtin.mode : o.mode === 'list' ? 'list' : 'fixed'
+      push({
+        key,
+        label,
+        mode,
+        ...(mode === 'fixed' ? { value: codeText(o.value, 16) } : {}),
+        ...(mode === 'list' && !builtin ? { codes: codeList(o.codes) } : {}),
+        inRef: mode === 'num' ? true : o.inRef !== false,
+      })
+    }
+  } else if (oldFormat && typeof oldFormat === 'object') {
+    // v1.64 : format.parts (prefix, trigram, kind, lot, level), n° d'ordre en dernier
+    const o = oldFormat as Record<string, unknown>
+    for (const part of Array.isArray(o.parts) ? o.parts : []) {
+      if (part === 'prefix') push({ key: 'cprojet', label: 'Projet', mode: 'fixed', value: codeText(o.prefix, 16), inRef: true })
+      const b = BUILTIN_FIELDS.find((f) => f.key === part && f.key !== 'num')
+      if (b) push({ ...b, inRef: true })
+    }
+    push({ ...BUILTIN_FIELDS.find((f) => f.key === 'num')! })
+    for (const b of BUILTIN_FIELDS) push({ ...b, inRef: false })
+    return out
+  }
+  if (!out.length) return BUILTIN_FIELDS.map((f) => ({ ...f }))
+  for (const b of BUILTIN_FIELDS) push({ ...b, inRef: b.key === 'num' })
+  return out
 }
 const codeText = (v: unknown, max: number) =>
   String(v ?? '')
@@ -245,19 +327,25 @@ const cleanCode = (c: unknown) =>
 /** Codes relus de la base : nettoyés, sans doublon */
 export function normalizeCodes(raw: unknown): CprdCodes {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const list = (v: unknown): CprdCode[] => {
-    const seen = new Set<string>()
-    const out: CprdCode[] = []
-    for (const x of Array.isArray(v) ? v : []) {
-      const o = (x && typeof x === 'object' ? x : { code: x }) as Record<string, unknown>
-      const code = cleanCode(o.code)
-      if (!code || seen.has(code)) continue
-      seen.add(code)
-      out.push({ code, label: String(o.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) })
-    }
-    return out.slice(0, CODE_MAX)
+  return {
+    types: codeList(src.types),
+    lots: codeList(src.lots),
+    levels: codeList(src.levels),
+    fields: normalizeFields(src.fields, src.format),
+    format: normalizeFormat(src.format),
   }
-  return { types: list(src.types), lots: list(src.lots), levels: list(src.levels), format: normalizeFormat(src.format) }
+}
+function codeList(v: unknown): CprdCode[] {
+  const seen = new Set<string>()
+  const out: CprdCode[] = []
+  for (const x of Array.isArray(v) ? v : []) {
+    const o = (x && typeof x === 'object' ? x : { code: x }) as Record<string, unknown>
+    const code = cleanCode(o.code)
+    if (!code || seen.has(code)) continue
+    seen.add(code)
+    out.push({ code, label: String(o.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) })
+  }
+  return out.slice(0, CODE_MAX)
 }
 
 /**
@@ -335,11 +423,28 @@ export const CODE_LISTS: { key: CodeList; title: string; icon: string; hint: str
   { key: 'levels', title: 'Niveaux', icon: '🪜', hint: 'Colonne Niveau : l’étage concerné par chaque document', placeholder: 'R0 Rez-de-chaussée, ou R1-R9' },
 ]
 
-/** Documents qui portent ce code dans une liste (type, lot ou niveau) */
-export function codesUsage(rows: CprdRow[], list: CodeList, code: string): number {
-  const key = list === 'types' ? 'kind' : list === 'lots' ? 'lot' : 'level'
-  return rows.filter((r) => (r[key] ?? '').toUpperCase() === code).length
+/** Documents qui portent ce code dans un champ « liste » (type, lot, niveau ou champ ajouté) */
+export function codesUsage(rows: CprdRow[], field: string, code: string): number {
+  const value = (r: CprdRow) => (field === 'kind' ? r.kind : field === 'lot' ? r.lot : field === 'level' ? r.level : r.extra?.[field]) ?? ''
+  return rows.filter((r) => value(r).toUpperCase() === code).length
 }
+
+/** Codification avec une nouvelle liste de codes pour un champ « liste » */
+export function withFieldCodes(codes: CprdCodes, key: string, list: CprdCode[]): CprdCodes {
+  if (key === 'kind') return { ...codes, types: list }
+  if (key === 'lot') return { ...codes, lots: list }
+  if (key === 'level') return { ...codes, levels: list }
+  return { ...codes, fields: codes.fields.map((f) => (f.key === key ? { ...f, codes: list } : f)) }
+}
+
+/** Champs courants d'une codification GED, proposés à l'ajout */
+export const FIELD_PRESETS: { label: string; icon: string; mode: 'fixed' | 'list'; value?: string; codes?: CprdCode[] }[] = [
+  { label: 'Projet', icon: '📁', mode: 'fixed' },
+  { label: 'Phase', icon: '🔁', mode: 'fixed', value: 'EXE' },
+  { label: 'État', icon: '📌', mode: 'fixed', value: 'NC' },
+  { label: 'Bâtiment', icon: '🏬', mode: 'list', codes: [{ code: '001', label: '' }] },
+  { label: 'Zone', icon: '🗺️', mode: 'list' },
+]
 
 /**
  * Code du lot de la fiche (« 11 – Plomberie » → LOT11), s'il figure dans la codification :
@@ -507,6 +612,36 @@ export function newRow(trigram = ''): CprdRow {
 
 /** Ligne sans document : un type seul (donné d'office sous un filtre) ne suffit pas à en faire un */
 export const isBlank = (r: CprdRow) => !r.ref.trim() && !r.title.trim() && !r.planned && !r.sent && !r.need && !r.note.trim() && !r.link?.trim()
+/** Document du CPRD : ni ligne vide, ni ligne de titre */
+export const isDoc = (r: CprdRow) => !r.heading && !isBlank(r)
+
+/** Nouvelle ligne de titre, vide : elle disparaît à l'enregistrement si rien n'y est tapé */
+export const newHeading = (): CprdRow => ({ ...newRow(''), heading: true })
+
+/** Une ligne peut devenir un titre tant qu'elle n'a ni diffusion, ni visa, ni PDF, ni indice lié */
+export const canBeHeading = (r: CprdRow, rows: CprdRow[]) =>
+  !r.heading && !r.sent && !Object.keys(r.visas).length && !r.file && !r.prev && !rows.some((x) => x.prev === r.id)
+
+/** Ligne → titre : la désignation reste, les champs du document s'effacent */
+export function toHeading(r: CprdRow): CprdRow {
+  const { lot: _lot, level: _level, ref_auto: _auto, extra: _extra, ...rest } = r
+  return { ...rest, heading: true, ref: r.ref_auto ? '' : r.ref, kind: '', trigram: '', indice: '', planned: null, need: null, supply: null }
+}
+
+/** Titre → document (il reçoit un N° si la numérotation automatique est active) */
+export function toDocument(r: CprdRow, trigram: string): CprdRow {
+  const { heading: _h, ...rest } = r
+  return { ...rest, trigram: r.trigram || trigram }
+}
+
+/** Sous un filtre : un titre ne reste affiché que si un document de sa section l'est aussi */
+export function pruneHeadings(rows: CprdRow[], keep: (r: CprdRow) => boolean = () => false): CprdRow[] {
+  return rows.filter((r, i) => {
+    if (!r.heading || keep(r)) return true
+    for (let j = i + 1; j < rows.length && !rows[j].heading; j++) if (!isBlank(rows[j])) return true
+    return false
+  })
+}
 
 const isStamp = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v))
 
@@ -547,8 +682,21 @@ export function normalizeRows(raw: unknown): CprdRow[] {
         file: asFile(r.file),
         base: isIso(r.base) ? r.base : null,
         ...(r.ref_auto === true ? { ref_auto: true } : {}),
+        ...(r.heading === true ? { heading: true } : {}),
+        ...extraOf(r.extra),
       }
     })
+}
+
+/** Valeurs des champs ajoutés : clés de champ, codes courts ; absentes si vides */
+function extraOf(v: unknown): Pick<CprdRow, 'extra'> {
+  if (!v || typeof v !== 'object') return {}
+  const out: Record<string, string> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, FIELD_MAX * 2)) {
+    const t = str(x, 24).trim()
+    if (FIELD_KEY.test(k) && t) out[k] = t
+  }
+  return Object.keys(out).length ? { extra: out } : {}
 }
 
 /** Lot ou niveau : gardé seulement s'il est renseigné, pour ne pas alourdir les lignes sans codification */
@@ -754,7 +902,7 @@ export interface CprdKpis {
 export function kpis(rows: CprdRow[], parties: CprdParty[], visaWeeks: number, today = todayIso()): CprdKpis {
   // Un indice remplacé par un plus récent ne compte plus : seul l'indice en cours fait le document
   const replaced = versionIndex(rows).next
-  const docs = rows.filter((r) => !isBlank(r) && !replaced.has(r.id))
+  const docs = rows.filter((r) => isDoc(r) && !replaced.has(r.id))
   const k: CprdKpis = { total: docs.length, sent: 0, ok: 0, review: 0, refused: 0, late: 0, beyond: 0, progress: 0, next: null }
   for (const r of docs) {
     const { state } = docState(r, parties, today)
@@ -824,6 +972,7 @@ export function newIndiceRow(old: CprdRow, opts: { indice: string; sent: string 
     kind: old.kind,
     ...(old.lot ? { lot: old.lot } : {}),
     ...(old.level ? { level: old.level } : {}),
+    ...(old.extra ? { extra: { ...old.extra } } : {}),
     trigram: old.trigram,
     indice: opts.indice.trim().slice(0, 8) || nextIndice(old.indice),
     planned: opts.planned,
@@ -917,47 +1066,57 @@ export const pendingCprd = {
   },
 }
 
-// ─── Numérotation automatique : N° composé des codes du document et d'un n° d'ordre ───
+// ─── Numérotation automatique : N° composé des champs de la codification, n° d'ordre compris ───
 
-/** Morceau du N° pour une ligne : code renseigné, joker sinon ('' : morceau absent) */
-function refSegment(r: CprdRow, part: RefPart, f: RefFormat, codes: CprdCodes): string {
-  if (part === 'prefix') return f.prefix
-  const raw = part === 'trigram' ? r.trigram : part === 'kind' ? r.kind : part === 'lot' ? r.lot : r.level
-  const text = (raw ?? '').trim()
-  // Type saisi en toutes lettres (« Plan ») : son code s'il est dans la codification
-  const coded = part === 'kind' ? (codes.types.find((c) => c.label && c.label.toLowerCase() === text.toLowerCase())?.code ?? text) : text
-  return codeText(coded, 12) || f.joker
+/** Valeur d'un champ pour une ligne : code renseigné, joker sinon (séparateur retiré, pour relire le N°) */
+function fieldValue(r: CprdRow, f: CodeField, codes: CprdCodes, fmt: RefFormat): string {
+  let raw = ''
+  if (f.mode === 'fixed') raw = f.value ?? ''
+  else if (f.key === 'trigram') raw = r.trigram
+  else if (f.key === 'kind') {
+    // Type saisi en toutes lettres (« Plan ») : son code s'il est dans la codification
+    const text = r.kind.trim()
+    raw = codes.types.find((c) => c.label && c.label.toLowerCase() === text.toLowerCase())?.code ?? text
+  } else if (f.key === 'lot') raw = r.lot ?? ''
+  else if (f.key === 'level') raw = r.level ?? ''
+  else raw = r.extra?.[f.key] ?? ''
+  return codeText(raw, 16).split(fmt.sep).join('') || fmt.joker
 }
 
-/** Racine du N° (tout sauf le n° d'ordre) : « PLD-PLA-LOT11-R1 » */
+/** Morceaux du N° d'une ligne, dans l'ordre ; null à la place du n° d'ordre */
+function refSegments(r: CprdRow, codes: CprdCodes): (string | null)[] {
+  const fmt = codes.format
+  if (!fmt) return []
+  return codes.fields.filter((f) => f.inRef).map((f) => (f.mode === 'num' ? null : fieldValue(r, f, codes, fmt)))
+}
+const rootKey = (segs: (string | null)[], sep: string) => segs.map((x) => x ?? '#').join(sep)
+const compose = (segs: (string | null)[], n: number, fmt: RefFormat) => segs.map((x) => x ?? String(n).padStart(fmt.digits, '0')).join(fmt.sep)
+
+/** Racine du N° (tout sauf le n° d'ordre, marqué #) : « PLD-PLA-LOT11-R1-# » */
 export function refRoot(r: CprdRow, codes: CprdCodes): string {
-  const f = codes.format
-  if (!f) return ''
-  return f.parts
-    .map((p) => refSegment(r, p, f, codes))
-    .filter(Boolean)
-    .join(f.sep)
+  return codes.format ? rootKey(refSegments(r, codes), codes.format.sep) : ''
 }
 
-const refWith = (root: string, n: number, f: RefFormat) => (root ? root + f.sep : '') + String(n).padStart(f.digits, '0')
-
-/** N° d'ordre d'un N° composé (« PLD-PLA-R1-007 » → 7), sous cette racine (« combo ») ou quelle qu'elle soit (« sheet ») */
-function refNumber(ref: string, root: string | null, f: RefFormat): number | null {
-  const t = ref.trim().toUpperCase()
-  const i = t.lastIndexOf(f.sep)
-  const head = i < 0 ? '' : t.slice(0, i)
-  const tail = i < 0 ? t : t.slice(i + 1)
-  if (!/^\d+$/.test(tail)) return null
-  if (root !== null && head !== root) return null
-  return Number(tail)
+/** Relit un N° composé : sa racine (n° d'ordre marqué #) et son n° d'ordre ; null s'il n'a pas la forme du format */
+function parseRef(ref: string, codes: CprdCodes): { key: string; n: number } | null {
+  const fmt = codes.format
+  if (!fmt) return null
+  const parts = codes.fields.filter((f) => f.inRef)
+  const at = parts.findIndex((f) => f.mode === 'num')
+  const segs = ref.trim().toUpperCase().split(fmt.sep)
+  if (at < 0 || segs.length !== parts.length || !/^\d+$/.test(segs[at])) return null
+  const n = Number(segs[at])
+  segs[at] = '#'
+  return { key: segs.join(fmt.sep), n }
 }
 
 /** Exemple du N° pour les réglages : premiers codes de chaque liste */
 export function refExample(codes: CprdCodes, trigram = 'EMT'): string {
-  const f = codes.format
-  if (!f) return ''
-  const r = { ...newRow(trigram), kind: codes.types[0]?.code ?? 'PLA', lot: codes.lots[0]?.code ?? 'LOT01', level: codes.levels[0]?.code ?? 'R0' }
-  return refWith(refRoot(r, codes), 1, f)
+  const fmt = codes.format
+  if (!fmt) return ''
+  const extra = Object.fromEntries(extraListFields(codes).map((f) => [f.key, f.codes?.[0]?.code ?? 'XX']))
+  const r = { ...newRow(trigram), kind: codes.types[0]?.code ?? 'PLA', lot: codes.lots[0]?.code ?? 'LOT01', level: codes.levels[0]?.code ?? 'R0', extra }
+  return compose(refSegments(r, codes), 1, fmt)
 }
 
 /**
@@ -969,27 +1128,22 @@ export function refExample(codes: CprdCodes, trigram = 'EMT'): string {
  * tant que leur document n'est ni diffusé ni réindicé.
  */
 export function autoRefs(prev: CprdRow[], next: CprdRow[], codes: CprdCodes, all = false): CprdRow[] {
-  const f = codes.format
-  if (!f) return next
+  const fmt = codes.format
+  if (!fmt || !codes.fields.some((f) => f.inRef && f.mode === 'num')) return next
   const before = new Map(prev.map((r) => [r.id, r]))
   const chained = new Set<string>()
   for (const r of next) if (r.prev) chained.add(r.id).add(r.prev)
   // N° d'ordre déjà pris, par racine (« combo ») ou pour toute la fiche (« sheet »)
   const taken = new Map<string, number>()
-  const key = (root: string) => (f.count === 'sheet' ? '*' : root)
-  const note = (ref: string) => {
-    const t = ref.trim().toUpperCase()
-    const i = t.lastIndexOf(f.sep)
-    const n = refNumber(t, null, f)
-    if (n === null) return
-    const k = key(i < 0 ? '' : t.slice(0, i))
-    taken.set(k, Math.max(taken.get(k) ?? 0, n))
+  const key = (root: string) => (fmt.count === 'sheet' ? '*' : root)
+  for (const r of next) {
+    const p = parseRef(r.ref, codes)
+    if (p) taken.set(key(p.key), Math.max(taken.get(key(p.key)) ?? 0, p.n))
   }
-  for (const r of next) note(r.ref)
   let out: CprdRow[] | null = null
   next.forEach((r, i) => {
     const p = before.get(r.id)
-    if (p === r || !r.title.trim()) return
+    if (p === r || !r.title.trim() || r.heading) return
     let row = r
     // N° retouché à la main : gardé (effacé : il redevient automatique)
     if (p && r.ref !== p.ref && r.ref.trim()) {
@@ -999,14 +1153,15 @@ export function autoRefs(prev: CprdRow[], next: CprdRow[], codes: CprdCodes, all
     }
     if (row.ref.trim() && !row.ref_auto && !all) return
     if (row.ref.trim() && (row.sent || chained.has(row.id))) return
-    const root = refRoot(row, codes)
-    if (row.ref.trim() && refNumber(row.ref, root, f) !== null) return
+    const segs = refSegments(row, codes)
+    const root = rootKey(segs, fmt.sep)
+    const cur = row.ref.trim() ? parseRef(row.ref, codes) : null
+    if (cur && cur.key === root) return
     // À la suite pour toute la fiche : le document garde son n° d'ordre, seule la racine change
-    const own = f.count === 'sheet' && row.ref.trim() ? refNumber(row.ref, null, f) : null
+    const own = fmt.count === 'sheet' && cur ? cur.n : null
     const n = own ?? (taken.get(key(root)) ?? 0) + 1
     if (own === null) taken.set(key(root), n)
-    const ref = refWith(root, n, f)
-    ;(out ??= [...next])[i] = { ...row, ref, ref_auto: true }
+    ;(out ??= [...next])[i] = { ...row, ref: compose(segs, n, fmt), ref_auto: true }
   })
   return out ?? next
 }

@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Send } from 'lucide-react'
-import { addDays, beyondLimit, currentVisa, docState, fmtShort, isBlank, kpis, staffLabel, versionIndex, type CprdRow, type CprdSheet } from '../../lib/cprd'
+import { addDays, beyondLimit, currentVisa, docState, fmtShort, isDoc, kpis, staffLabel, versionIndex, type CprdRow, type CprdSheet } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge } from '../../lib/cprdMail'
 import { cx } from '../../components/ui'
 import { HAND_ICON, ago, handTone } from './CprdProject'
@@ -32,7 +32,7 @@ function docsOf(sheets: CprdSheet[]): Doc[] {
   const out: Doc[] = []
   for (const s of sheets) {
     const replaced = versionIndex(s.rows).next
-    for (const r of s.rows) if (!isBlank(r) && !replaced.has(r.id)) out.push({ sheet: s, row: r, ref: r.base ?? r.planned })
+    for (const r of s.rows) if (isDoc(r) && !replaced.has(r.id)) out.push({ sheet: s, row: r, ref: r.base ?? r.planned })
   }
   return out
 }

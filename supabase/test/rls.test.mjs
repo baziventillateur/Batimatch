@@ -674,6 +674,21 @@ assert.deepEqual(codes, { types: [{ code: 'PLA', label: 'Plan' }], lots: [{ code
 assert.deepEqual((await as(B, `select public.cprd_projects() as l`)).rows[0].l.find((p) => p.id === cprdProject).codes.lots[0].code, 'LOT04')
 await fails(C1, `select public.cprd_codes_set('${cprdProject}', '{}'::jsonb)`, 'entreprise qui change la codification')
 await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [], levels: [], format: { parts: ['trigram', 'kind', 'kind', 'evil'], sep: ';', digits: '9', prefix: "til'; drop", joker: 'xx', count: 'sheet' } })])
+await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [], levels: [], fields: [
+  { key: 'cproj', label: '  Ptvx  ', mode: 'fixed', value: "75npar2'; --", inRef: true },
+  { key: 'lot', label: 'Lot', mode: 'fixed', inRef: true },
+  { key: 'cbat', label: 'Bat', mode: 'list', codes: [{ code: ' 001 ', label: 'A' }, { code: '001' }, 'x'], inRef: false },
+  { key: 'num', label: 'Num', inRef: false },
+  { key: 'Evil', label: 'x' },
+  { key: 'cproj', label: 'doublon' },
+], format: { sep: '_' } })])
+assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].codes.fields, [
+  { key: 'cproj', label: 'Ptvx', mode: 'fixed', value: '75NPAR2--', inRef: true },
+  { key: 'lot', label: 'Lot', mode: 'list', inRef: true },
+  { key: 'cbat', label: 'Bat', mode: 'list', codes: [{ code: '001', label: 'A' }], inRef: false },
+  { key: 'num', label: 'Num', mode: 'num', inRef: true },
+], 'champs de la codification nettoyés')
+await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [], levels: [], format: { parts: ['trigram', 'kind', 'kind', 'evil'], sep: ';', digits: '9', prefix: "til'; drop", joker: 'xx', count: 'sheet' } })])
 assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].codes.format, { parts: ['trigram', 'kind'], sep: '-', digits: 3, prefix: 'TILDROP', joker: 'XX', count: 'sheet' }, 'format de numérotation nettoyé')
 await fails(B, `select public.cprd_codes_set('${cprdProject}', '{"types": "PLA"}'::jsonb)`, 'liste mal formée')
 console.log('✓ CPRD codification : administrateur seul, lue par l’entreprise, codes nettoyés')

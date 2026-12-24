@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, codesUsage, DEFAULT_FORMAT, lotCodes, normalizeFormat, refExample, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -171,7 +171,7 @@ describe('codification du projet', () => {
     expect(parseCodes('TT').map((c) => c.code)).toEqual(['TT'])
   })
   it('nettoie les listes relues et garde l’ordre sans doublon', () => {
-    expect(normalizeCodes({ types: [{ code: ' pla ', label: ' Plan ' }, { code: 'PLA' }, 'cof'], lots: 'x' })).toEqual({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'COF', label: '' }], lots: [], levels: [], format: null })
+    expect(normalizeCodes({ types: [{ code: ' pla ', label: ' Plan ' }, { code: 'PLA' }, 'cof'], lots: 'x' })).toMatchObject({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'COF', label: '' }], lots: [], levels: [], format: null })
     expect(mergeCodes([{ code: 'R0', label: '' }], [{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])).toEqual([{ code: 'R0', label: 'RDC' }, { code: 'R1', label: '' }])
     expect(lotCodes([{ code: 'Lot 8', name: 'Étanchéité' }, { code: '', name: 'Divers' }])).toEqual([{ code: 'LOT08', label: 'Étanchéité' }])
   })
@@ -200,12 +200,12 @@ describe('annuler / rétablir et lot de la fiche', () => {
     expect(sheetLotCode('Gros œuvre', lots)).toBe('LOT02')
     expect(sheetLotCode('08 – Étanchéité', lots)).toBe('')
     expect(sheetLotCode(null, lots)).toBe('')
-    expect(codesUsage([{ ...a, lot: 'LOT11' }, b], 'lots', 'LOT11')).toBe(1)
+    expect(codesUsage([{ ...a, lot: 'LOT11' }, b], 'lot', 'LOT11')).toBe(1)
   })
 })
 
 describe('numérotation automatique', () => {
-  const codes = { types: [{ code: 'PLA', label: 'Plan' }], lots: [], levels: [], format: DEFAULT_FORMAT }
+  const codes = { types: [{ code: 'PLA', label: 'Plan' }], lots: [], levels: [], fields: normalizeFields(undefined), format: DEFAULT_FORMAT }
   const doc = (id: string, o: Partial<CprdRow> = {}): CprdRow => ({ ...row({ id, ref: '' }), title: 'Plan', trigram: 'PLD', kind: 'PLA', lot: 'LOT11', level: 'R1', ...o })
   it('numérote un document dès sa désignation, à la suite de sa combinaison', () => {
     const out = autoRefs([], [doc('a', { ref: 'PLD-PLA-LOT11-R1-004' }), doc('b'), doc('c', { level: '' }), doc('d', { title: '' })], codes)
@@ -227,14 +227,71 @@ describe('numérotation automatique', () => {
     expect(all.map((r) => r.ref)).toEqual(['PLD-PLA-LOT11-R2-001', 'OLD-1'])
   })
   it('à la suite pour toute la fiche, préfixe projet, réindiçage figé', () => {
-    const f = { ...codes, format: { ...DEFAULT_FORMAT, parts: ['prefix', 'kind'] as const, count: 'sheet' as const, prefix: 'til', digits: 2, sep: '_' as const } }
-    const fmt = { ...f, format: normalizeFormat(f.format) }
+    // Codification de la v1.64 (format.parts, préfixe projet) relue en champs
+    const fmt = normalizeCodes({ types: codes.types, format: { parts: ['prefix', 'kind'], count: 'sheet', prefix: 'til', digits: 2, sep: '_', joker: 'XX' } })
+    expect(fmt.fields.map((x) => `${x.key}${x.inRef ? '' : '-'}`)).toEqual(['cprojet', 'kind', 'num', 'trigram-', 'lot-', 'level-'])
     const out = autoRefs([], [doc('a'), doc('b', { kind: 'NDC' })], fmt)
     expect(out.map((r) => r.ref)).toEqual(['TIL_PLA_01', 'TIL_NDC_02'])
     expect(autoRefs([out[1]], [{ ...out[1], kind: 'DET' }], fmt)[0].ref).toBe('TIL_DET_02')
     const b2 = { ...doc('b2', { prev: 'a', ref: out[0].ref }), kind: 'DET' }
     expect(autoRefs([out[0]], [out[0], b2], fmt).map((r) => r.ref)).toEqual(['TIL_PLA_01', 'TIL_PLA_01'])
     expect(refExample(fmt)).toBe('TIL_PLA_01')
-    expect(normalizeFormat({ parts: ['kind', 'kind', 'x'], sep: '/', digits: 9 })).toEqual({ parts: ['kind'], sep: '-', digits: 3, prefix: '', joker: '', count: 'combo' })
+    expect(normalizeFormat({ sep: '/', digits: 9 })).toEqual({ sep: '-', digits: 3, joker: '', count: 'combo' })
+  })
+  it('codification façon GED : champs fixes, liste ajoutée, n° d’ordre au milieu', () => {
+    const ged = normalizeCodes({
+      types: [{ code: 'PLA' }],
+      lots: [{ code: 'L19' }],
+      levels: [{ code: 'R1' }],
+      fields: [
+        { key: 'cptvx', label: 'Ptvx', mode: 'fixed', value: '75nPAR2' },
+        { key: 'cei', label: 'EI', mode: 'fixed', value: '8052' },
+        { key: 'cphase', label: 'Phase', mode: 'fixed', value: 'EXE' },
+        { key: 'lot', label: 'Lot' },
+        { key: 'trigram', label: 'Ent' },
+        { key: 'kind', label: 'Type' },
+        { key: 'cbat', label: 'Bat', mode: 'list', codes: [{ code: '001' }] },
+        { key: 'level', label: 'Niv' },
+        { key: 'num', label: 'Num' },
+        { key: 'cetat', label: 'Etat', mode: 'fixed', value: 'NC', inRef: false },
+      ],
+      format: { sep: '-', digits: 3, joker: 'XX' },
+    })
+    expect(refExample(ged, 'FLI')).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-001')
+    const r = doc('g', { trigram: 'FLI', kind: 'PLA', lot: 'L19', level: 'R1', extra: { cbat: '001' } })
+    const [a, b] = autoRefs([], [r, { ...r, id: 'h' }], ged)
+    expect([a.ref, b.ref]).toEqual(['75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-001', '75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-002'])
+    // Le n° d'ordre est relu à sa place : un N° tapé au format compte, l'ordre continue
+    const typed = { ...r, id: 'i', ref: '75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-201' }
+    expect(autoRefs([], [typed, { ...r, id: 'j' }], ged)[1].ref).toBe('75NPAR2-8052-EXE-L19-FLI-PLA-001-R1-202')
+    // Champs d'origine absents : ajoutés hors N°
+    expect(ged.fields.map((x) => x.key)).toEqual(['cptvx', 'cei', 'cphase', 'lot', 'trigram', 'kind', 'cbat', 'level', 'num', 'cetat'])
+    expect(normalizeRows([{ id: 'x', extra: { cbat: ' 002 ', Evil: 'x', cvide: '' } }])[0].extra).toEqual({ cbat: '002' })
+  })
+})
+
+describe('lignes de titre', () => {
+  const d = (id: string, o: Partial<CprdRow> = {}): CprdRow => ({ ...row({ id, ref: id.toUpperCase() }), title: `Doc ${id}`, ...o })
+  const h = (id: string, title: string): CprdRow => ({ ...newHeading(), id, title })
+  it('un titre n’est pas un document : ni compté, ni numéroté', () => {
+    const rows = [h('t1', 'Fondations'), d('a'), d('b')]
+    expect(rows.map(isDoc)).toEqual([false, true, true])
+    expect(kpis(rows, [], 6).total).toBe(2)
+    const codes = normalizeCodes({ fields: [{ key: 'kind' }, { key: 'num' }], format: { sep: '-', digits: 3, joker: 'XX' } })
+    expect(autoRefs([], [h('t1', 'Fondations'), d('c', { ref: '' })], codes).map((r) => r.ref)).toEqual(['', 'XX-001'])
+  })
+  it('sous un filtre, un titre suit sa section', () => {
+    const rows = [h('t1', 'Fondations'), d('a'), h('t2', 'Superstructure'), h('t3', 'Toiture'), d('b')]
+    expect(pruneHeadings([rows[0], rows[2], rows[3], rows[4]]).map((r) => r.id)).toEqual(['t3', 'b'])
+    expect(pruneHeadings([rows[0], rows[2]], (r) => r.id === 't2').map((r) => r.id)).toEqual(['t2'])
+  })
+  it('transforme une ligne en titre et inversement', () => {
+    const a = d('a', { kind: 'PLA', lot: 'LOT04', planned: '2027-01-01', ref: 'X-001', ref_auto: true })
+    const t = toHeading(a)
+    expect([t.heading, t.title, t.kind, t.lot, t.planned, t.ref]).toEqual([true, 'Doc a', '', undefined, null, ''])
+    const back = toDocument(t, 'IDE')
+    expect([back.heading, back.title, back.trigram]).toEqual([undefined, 'Doc a', 'IDE'])
+    expect(canBeHeading(d('b', { sent: '2027-01-01' }), [])).toBe(false)
+    expect(canBeHeading(d('c'), [d('c2', { prev: 'c' })])).toBe(false)
   })
 })

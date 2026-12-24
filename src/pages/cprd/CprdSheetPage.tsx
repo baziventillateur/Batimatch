@@ -16,6 +16,8 @@ import {
   fmtFr,
   inviteUrl,
   isBlank,
+  isDoc,
+  pruneHeadings,
   kpis,
   mergeVisible,
   newRow,
@@ -357,6 +359,7 @@ export default function CprdSheetPage() {
   const kinds = useMemo(() => (kindsKey ? kindsKey.split('\n') : []), [kindsKey])
   const defaultKind = filter.kinds.length === 1 && filter.kinds[0] ? (kindList.find((x) => x.key === filter.kinds[0])?.label ?? '') : ''
   // Lot de la fiche, s'il figure dans la codification : donné aux documents ajoutés
+  const rowNos = useMemo(() => new Map(rows.map((r, i) => [r.id, i + 1])), [rows])
   const sheetLot = sheet ? sheetLotCode(sheet.lot_name, sheet.codes?.lots ?? []) : ''
   const ctx: GridCtx | null = useMemo(
     () =>
@@ -374,6 +377,7 @@ export default function CprdSheetPage() {
             codes: sheet.codes ?? EMPTY_CODES,
             defaultKind,
             defaultLot: filter.lot || sheetLot || undefined,
+            rowNo: isFiltered(filter) ? rowNos : undefined,
             defaultLevel: filter.level || undefined,
             replaced,
             older,
@@ -385,19 +389,22 @@ export default function CprdSheetPage() {
             onDropFiles,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter.lot, filter.level, sheetLot, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)
   const visible = useMemo(() => {
     if (!sheet) return rows
     const shown = (r: CprdRow) => (filtered ? keep.current.has(r.id) || matchRow(r, filter, sheet.parties, sheet.visa_weeks, today) : true)
-    return rows.filter((r) => {
+    // Sous un filtre, un titre reste affiché si un document de sa section l'est
+    const out = rows.filter((r) => {
+      if (r.heading) return true
       if (!versions.next.has(r.id)) return shown(r)
       // Ancien indice : affiché sous son document si on le demande, et si le document lui-même est affiché
       const cur = currentOf(versions, r.id)
       return (showOld || (cur && expanded.has(cur.id))) && (!cur || shown(cur))
     })
+    return filtered ? pruneHeadings(out, (r) => keep.current.has(r.id)) : out
   }, [rows, filter, filtered, sheet, today, versions, showOld, expanded])
   shownIds.current = filtered ? new Set(visible.map((r) => r.id)) : null
   // Documents sans N° (ou au N° automatique d'un ancien format) que « Numéroter » complète, et N° tapés hors format
@@ -776,7 +783,7 @@ export default function CprdSheetPage() {
         codes={s.codes}
         menu={<ViewMenu cols={cols} onToggle={toggleCol} customWidths={Object.keys(widths).length > 0} onResetWidths={resetWidths} />}
       />
-      {filtered && <FilterResult shown={visible.filter((r) => !isBlank(r) && !versions.next.has(r.id)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
+      {filtered && <FilterResult shown={visible.filter((r) => isDoc(r) && !versions.next.has(r.id)).length} total={k.total} onClear={() => setFilter(NO_FILTER)} />}
       {(numbering.missing > 0 || numbering.other > 0) && numberingHidden !== numberingKey && (
         <div className="flex items-center gap-2 rounded-[8px] border border-plan/25 bg-plan-soft/60 py-1 pr-1 pl-2.5 text-[0.8125rem]" role="status">
           <span className="min-w-0 flex-1">

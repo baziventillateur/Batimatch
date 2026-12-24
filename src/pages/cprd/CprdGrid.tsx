@@ -2,12 +2,10 @@
 // sélection à la souris, poignée de recopie, ajout et suppression de lignes au clic droit.
 // En plus : N° et titre figés quand on défile vers la droite, largeurs réglables à la poignée,
 // type en étiquette libre avec suggestions, lien et date de modification par ligne.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type UIEvent, Fragment } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type UIEvent, Fragment } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DynamicDataSheetGrid,
-  createAddRowsComponent,
-  createContextMenuComponent,
   createTextColumn,
   keyColumn,
   type CellProps,
@@ -15,9 +13,10 @@ import {
   type AddRowsComponentProps,
   type ContextMenuComponentProps,
   type ContextMenuItem,
+  type DataSheetGridRef,
 } from 'react-datasheet-grid'
 import 'react-datasheet-grid/dist/style.css'
-import { ArrowUpRight, Check, ChevronRight, History, Link2, MessageSquareText, RotateCcw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, History, Link2, MessageSquareText, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { uid } from '../../lib/id'
 import {
   DOC_KINDS,
@@ -30,7 +29,12 @@ import {
   fmtShort,
   fmtStamp,
   isBlank,
+  isDoc,
   kindKey,
+  canBeHeading,
+  newHeading,
+  toDocument,
+  toHeading,
   linkLabel,
   limitDate,
   newRow,
@@ -44,6 +48,7 @@ import {
   type CprdRow,
   type VisaCode,
   refExample,
+  extraListFields,
 } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 import { StatePill } from './parts'
@@ -80,6 +85,8 @@ export interface GridCtx {
   onToggleHistory: (rowId: string) => void
   /** PDF déposés sur la grille : sur une ligne, ou à côté (null) */
   onDropFiles: (files: File[], rowId: string | null) => void
+  /** Sous un filtre : n° de chaque ligne dans le CPRD entier (la gouttière garde les n° d'origine) */
+  rowNo?: Map<string, number>
 }
 
 // ─── Largeurs des colonnes : réglées à la poignée, gardées sur l'appareil ───────
@@ -348,6 +355,44 @@ const kindCol = (data: KindData): Partial<Column<string, KindData, string>> => (
 })
 const codeLabels = (codes: CprdCode[]) => Object.fromEntries(codes.map((c) => [c.code, c.label]))
 
+// ─── Champ ajouté à la codification (Bat, Zone…) : sa valeur vit dans row.extra[clé], comme keyColumn pour une clé simple ───
+type ExtraData = { key: string; original: Column<string, KindData> }
+const ExtraCell = memo((p: CellProps<CprdRow, ExtraData>) => {
+  const row = useRef(p.rowData)
+  row.current = p.rowData
+  const { setRowData } = p
+  const { key, original } = p.columnData
+  const set = useCallback(
+    (v: string) => {
+      const extra = { ...(row.current.extra ?? {}) }
+      if (v) extra[key] = v
+      else delete extra[key]
+      setRowData({ ...row.current, extra: Object.keys(extra).length ? extra : undefined })
+    },
+    [key, setRowData],
+  )
+  const C = original.component as ComponentType<CellProps<string, KindData>>
+  return <C {...(p as unknown as CellProps<string, KindData>)} rowData={p.rowData.extra?.[key] ?? ''} setRowData={set} columnData={original.columnData as KindData} />
+})
+function extraColumn(key: string, original: Column<string, KindData>): Partial<Column<CprdRow, ExtraData>> {
+  const put = (r: CprdRow, v: string): CprdRow => {
+    const extra = { ...(r.extra ?? {}) }
+    if (v) extra[key] = v
+    else delete extra[key]
+    return { ...r, extra: Object.keys(extra).length ? extra : undefined }
+  }
+  return {
+    component: ExtraCell as never,
+    columnData: { key, original },
+    disableKeys: original.disableKeys,
+    keepFocus: original.keepFocus,
+    copyValue: ({ rowData }) => rowData.extra?.[key] ?? '',
+    deleteValue: ({ rowData }) => put(rowData, ''),
+    pasteValue: ({ rowData, value, rowIndex }) => put(rowData, String(original.pasteValue?.({ rowData: rowData.extra?.[key] ?? '', value, rowIndex }) ?? '')),
+    isCellEmpty: ({ rowData }) => !rowData.extra?.[key],
+  }
+}
+
 // ─── Désignation : texte, avec un accès direct au lien de la ligne s'il y en a un ───
 const titleText = textCol(300)
 const TitleInput = titleText.component as ComponentType<CellProps<string, unknown>>
@@ -358,9 +403,12 @@ const TitleCell = memo((p: CellProps<CprdRow, unknown>) => {
   const { setRowData } = p
   const setTitle = useCallback((v: string) => setRowData({ ...row.current, title: v }), [setRowData])
   const href = !p.focus ? safeHref(p.rowData.link) : null
+  // Ligne de titre : le texte, en gras, court sur toute la largeur de la ligne (le champ reprend la main à la saisie)
+  const heading = !!p.rowData.heading && !p.focus
   return (
-    <span className={cx('cprd-titlecell', href && 'has-link')}>
+    <span className={cx('cprd-titlecell', href && 'has-link', heading && 'is-heading')}>
       <TitleInput {...p} rowData={p.rowData.title} setRowData={setTitle as never} columnData={titleText.columnData} />
+      {heading && <span className={cx('cprd-heading-text', !p.rowData.title && 'is-empty')}>{p.rowData.title || 'Titre de la section…'}</span>}
       {href && (
         <a href={href} target="_blank" rel="noreferrer noopener" className="cprd-titlelink" title={`Ouvrir le lien : ${href}`} aria-label="Ouvrir le lien du document" onMouseDown={(e) => e.stopPropagation()}>
           <Link2 size={13} />
@@ -389,7 +437,11 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   return (
     <span
       className={cx('cprd-titlecell', chained && !p.focus && 'has-refind', auto && 'is-autoref')}
-      title={auto ? (missing ? `N° automatique : ${joker} = code manquant (type, lot ou niveau à renseigner)` : 'N° automatique : il suit le type, le lot et le niveau jusqu’à la diffusion') : undefined}
+      title={
+        auto
+          ? `${p.rowData.ref}\n${missing ? `N° automatique : ${joker} = code manquant à renseigner` : 'N° automatique : il suit les codes du document jusqu’à la diffusion'}`
+          : p.rowData.ref || undefined
+      }
     >
       <RefInput {...p} rowData={p.rowData.ref} setRowData={set as never} columnData={refText.columnData} />
       {auto && (
@@ -542,7 +594,7 @@ const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: 
 type StateData = Pick<GridCtx, 'parties' | 'today' | 'replaced' | 'onRediffuse'>
 
 const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, StateData>) => {
-  if (isBlank(rowData)) return <span />
+  if (!isDoc(rowData)) return <span />
   const by = columnData.replaced.get(rowData.id)
   if (by != null) {
     return (
@@ -595,8 +647,10 @@ const LimitCell = memo(({ rowData, columnData }: CellProps<CprdRow, { visaWeeks:
   )
 })
 
-const OpenCell = memo(({ rowData, columnData }: CellProps<CprdRow, { notes: Record<string, number>; onOpen: (id: string) => void }>) => {
+const OpenCell = memo(({ rowData, columnData }: CellProps<CprdRow, { notes: Record<string, number>; onOpen: (id: string) => void; headingMenu: (id: string) => RowAction[] }>) => {
   const n = columnData.notes[rowData.id] ?? 0
+  // Ligne de titre : pas de fiche, un petit menu (redevenir un document, insérer un titre, supprimer)
+  if (rowData.heading) return <HeadingMenu actions={() => columnData.headingMenu(rowData.id)} />
   return (
     <button
       type="button"
@@ -612,6 +666,72 @@ const OpenCell = memo(({ rowData, columnData }: CellProps<CprdRow, { notes: Reco
   )
 })
 
+/** « ⋯ » d'une ligne de titre : le menu s'ouvre par-dessus la page (la grille rogne ce qui dépasse de ses cases) */
+function HeadingMenu({ actions }: { actions: () => RowAction[] }) {
+  return (
+    <PopMenu label="Actions du titre" className="cprd-open" actions={actions}>
+      <MoreHorizontal size={14} />
+    </PopMenu>
+  )
+}
+
+/** Bouton qui ouvre un petit menu d'actions par-dessus la page */
+function PopMenu({ label, className, actions, children }: { label: string; className: string; actions: () => RowAction[]; children: ReactNode }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!at) return
+    const out = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setAt(null)
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null)
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', out)
+      document.removeEventListener('keydown', key)
+    }
+  }, [at])
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        title={label}
+        aria-label={label}
+        tabIndex={-1}
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          setAt(at ? null : { x: Math.max(8, r.right - 230), y: r.bottom + 4 })
+        }}
+      >
+        {children}
+      </button>
+      {at &&
+        createPortal(
+          <div ref={box} role="menu" className="cprd-popmenu" style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 140) }}>
+            {actions().map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                role="menuitem"
+                className={cx('cprd-popmenu-item', a.danger && 'is-danger')}
+                onClick={() => {
+                  setAt(null)
+                  a.run()
+                }}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 const ModCell = memo(({ rowData }: CellProps<CprdRow, unknown>) => {
   if (!rowData.mod) return <span />
   const thisYear = new Date(rowData.mod).getFullYear() === new Date().getFullYear()
@@ -623,14 +743,24 @@ const ModCell = memo(({ rowData }: CellProps<CprdRow, unknown>) => {
 })
 
 // ─── N° et titre figés : la gouttière porte une étiquette qui apparaît quand on défile ───
-const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number> }>) => {
+const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number>; rowNo?: Map<string, number> }>) => {
+  const { rowMenu } = useContext(GridActions)
   const href = safeHref(rowData.link)
   const old = columnData.replaced.has(rowData.id)
   const n = columnData.older.get(rowData.id) ?? 0
   return (
     <>
-      <span data-row={rowIndex}>{rowIndex + 1}</span>
-      {isBlank(rowData) ? (
+      <span data-row={rowIndex} className="contents">
+        <PopMenu label={`Actions de la ligne ${columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}`} className="cprd-gutter-no" actions={() => rowMenu(rowIndex)}>
+          {rowData.heading && <span aria-hidden>🔖</span>}
+          {columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}
+        </PopMenu>
+      </span>
+      {rowData.heading ? (
+        <span className="cprd-freeze is-heading">
+          <span className="cprd-freeze-text">{rowData.title}</span>
+        </span>
+      ) : isBlank(rowData) ? (
         <span className="cprd-freeze" aria-hidden />
       ) : (
         <span className={cx('cprd-freeze', old && 'is-old')}>
@@ -719,20 +849,99 @@ const MENU: Record<ContextMenuItem['type'], string> = {
   DELETE_ROWS: 'Supprimer les lignes',
   DUPLICATE_ROWS: 'Dupliquer les lignes',
 }
-const ContextMenu = createContextMenuComponent((item) => (
-  <>
-    {MENU[item.type]}
-    {'fromRow' in item ? (
-      <b>
-        {' '}
-        {item.fromRow + 1} à {item.toRow + 1}
-      </b>
-    ) : null}
-  </>
-))
-const AddRowsFr = createAddRowsComponent({ button: 'Ajouter', unit: 'ligne(s)' })
-const AddRows = (p: AddRowsComponentProps) => <AddRowsFr {...p} />
-const ContextMenuFr = (p: ContextMenuComponentProps) => <ContextMenu {...p} />
+export interface RowAction {
+  label: string
+  run: () => void
+  danger?: boolean
+}
+/** Actions propres au CPRD (titres) glissées dans le menu du clic droit et à côté du bouton « Ajouter » */
+const GridActions = createContext<{ rowMenu: (rowIndex: number) => RowAction[]; addHeading: () => void; headingAt: number | null }>({
+  rowMenu: () => [],
+  addHeading: () => {},
+  headingAt: null,
+})
+
+// Menu du clic droit : celui de la grille (copier, insérer, supprimer…), en français, précédé des actions des titres
+function ContextMenuFr({ clientX, clientY, items, cursorIndex, close }: ContextMenuComponentProps) {
+  const { rowMenu } = useContext(GridActions)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const out = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) close()
+    }
+    document.addEventListener('mousedown', out)
+    return () => document.removeEventListener('mousedown', out)
+  }, [close])
+  const extra = rowMenu(cursorIndex.row)
+  return (
+    <div className="dsg-context-menu" style={{ left: `${clientX}px`, top: `${clientY}px` }} ref={box}>
+      {extra.map((a) => (
+        <div
+          key={a.label}
+          className="dsg-context-menu-item"
+          onClick={() => {
+            a.run()
+            close()
+          }}
+        >
+          {a.label}
+        </div>
+      ))}
+      {extra.length > 0 && <div className="cprd-menu-sep" aria-hidden />}
+      {items.map((item) => (
+        <div key={item.type} onClick={item.action} className="dsg-context-menu-item">
+          {MENU[item.type]}
+          {'fromRow' in item ? (
+            <b>
+              {' '}
+              {item.fromRow + 1} à {item.toRow + 1}
+            </b>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Sous la grille : « Ajouter n ligne(s) », et « 🔖 Titre » au-dessus de la ligne choisie (sinon à la fin)
+function AddRows({ addRows }: AddRowsComponentProps) {
+  const { addHeading, headingAt } = useContext(GridActions)
+  const [value, setValue] = useState(1)
+  const [raw, setRaw] = useState('1')
+  return (
+    <div className="dsg-add-row">
+      <button type="button" className="dsg-add-row-btn" onClick={() => addRows(value)}>
+        Ajouter
+      </button>
+      <input
+        className="dsg-add-row-input"
+        value={raw}
+        type="number"
+        min={1}
+        aria-label="Nombre de lignes à ajouter"
+        onBlur={() => setRaw(String(value))}
+        onChange={(e) => {
+          setRaw(e.target.value)
+          setValue(Math.max(1, Math.round(parseInt(e.target.value) || 0)))
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') addRows(value)
+        }}
+      />
+      <span>ligne(s)</span>
+      <span className="cprd-add-sep" aria-hidden />
+      <button
+        type="button"
+        className="dsg-add-row-btn cprd-add-heading"
+        onClick={addHeading}
+        title={`${headingAt ? `Insérer un titre au-dessus de la ligne ${headingAt}` : 'Ajouter un titre à la fin'} : il structure le CPRD (Fondations, Superstructure…), sans N° ni compte. Clic droit ou appui sur le numéro d’une ligne : « Insérer un titre au-dessus »`}
+      >
+        <span aria-hidden>🔖</span> Titre
+        {headingAt && <span className="cprd-add-at">↑{headingAt}</span>}
+      </button>
+    </div>
+  )
+}
 
 /** Largeurs d'origine (ordinateur / téléphone) */
 const DEFAULT_W: Record<string, [number, number]> = {
@@ -782,17 +991,26 @@ export function CprdGrid({
   }, [ctx.kinds, ctx.codes.types])
   const lotData = useMemo<KindData>(() => ({ options: ctx.codes.lots.map((c) => c.code), labels: codeLabels(ctx.codes.lots), placeholder: ctx.codes.lots.slice(0, 2).map((c) => c.code).join(', ') + '…', noun: 'lot', upper: true }), [ctx.codes.lots])
   const levelData = useMemo<KindData>(() => ({ options: ctx.codes.levels.map((c) => c.code), labels: codeLabels(ctx.codes.levels), placeholder: ctx.codes.levels.slice(0, 3).map((c) => c.code).join(', ') + '…', noun: 'niveau', upper: true }), [ctx.codes.levels])
-  // Colonnes Lot et Niveau : dès que la liste existe (ou qu'un document en porte un)
+  // Colonnes Lot et Niveau : dès que la liste existe (ou qu'un document en porte un) ; en-têtes aux noms de la codification
   const hasLot = ctx.codes.lots.length > 0 || rows.some((r) => r.lot)
   const hasLevel = ctx.codes.levels.length > 0 || rows.some((r) => r.level)
+  const nameOf = (key: string, fallback: string) => ctx.codes.fields.find((f) => f.key === key)?.label || fallback
+  const extras = useMemo(
+    () =>
+      extraListFields(ctx.codes).map((f) => ({
+        field: f,
+        data: { options: (f.codes ?? []).map((c) => c.code), labels: codeLabels(f.codes ?? []), placeholder: (f.codes ?? []).slice(0, 3).map((c) => c.code).join(', ') + '…', noun: f.label.toLowerCase(), upper: true } as KindData,
+      })),
+    [ctx.codes],
+  )
 
   // Largeur d'une colonne : réglée par l'utilisateur, sinon celle d'origine ; Observations prend la place restante
   // N° composés (TIL-PLD-PLA-LOT11-R1-001) : colonne N° élargie d'office à la longueur d'un N° type
   const refChars = ctx.codes.format ? refExample(ctx.codes, 'ABC').length : 0
   const size = useCallback(
     (id: string, grow = 0) => {
-      const def = DEFAULT_W[id.startsWith('visa-') ? 'visa' : id] ?? [100, 90]
-      const auto = id === 'ref' && refChars ? Math.min(phone ? 120 : 200, Math.round(refChars * 7.4 + 22)) : 0
+      const def = DEFAULT_W[id.startsWith('visa-') ? 'visa' : id.startsWith('x-') ? 'level' : id] ?? [100, 90]
+      const auto = id === 'ref' && refChars ? Math.min(phone ? 140 : 260, Math.round(refChars * 7.4 + 22)) : 0
       const w = widths[id] ?? Math.max(def[phone ? 1 : 0], auto)
       return { basis: w, minWidth: w, grow, shrink: 0 }
     },
@@ -832,10 +1050,16 @@ export function CprdGrid({
         deleteValue: ({ rowData }) => ({ ...rowData, title: '' }),
         isCellEmpty: ({ rowData }) => !rowData.title,
       },
-      { ...keyColumn<CprdRow, 'kind'>('kind', kindCol(kindData)), id: 'kind', title: head('kind', 'Type', ctx.codes.types.length ? 'Type du document : code de la codification du projet' : 'Type du document : Plan, Note de calcul… ou un type à vous'), ...size('kind') },
-      ...(hasLot ? [{ ...keyColumn<CprdRow, 'lot'>('lot', kindCol(lotData) as never), id: 'lot', title: head('lot', 'Lot', 'Lot concerné par le document (codification du projet) ; les nouvelles lignes reçoivent le lot de la fiche'), ...size('lot') }] : []),
-      ...(hasLevel ? [{ ...keyColumn<CprdRow, 'level'>('level', kindCol(levelData) as never), id: 'level', title: head('level', 'Niveau', 'Étage concerné par le document (codification du projet)'), ...size('level') }] : []),
-      { ...keyColumn<CprdRow, 'trigram'>('trigram', textCol(12, (v) => v.toUpperCase().trim())), id: 'trigram', title: head('trigram', 'Émetteur', 'Trigramme : code émetteur de diffusion'), ...size('trigram') },
+      { ...keyColumn<CprdRow, 'kind'>('kind', kindCol(kindData)), id: 'kind', title: head('kind', nameOf('kind', 'Type'), ctx.codes.types.length ? 'Type du document : code de la codification du projet' : 'Type du document : Plan, Note de calcul… ou un type à vous'), ...size('kind') },
+      ...(hasLot ? [{ ...keyColumn<CprdRow, 'lot'>('lot', kindCol(lotData) as never), id: 'lot', title: head('lot', nameOf('lot', 'Lot'), 'Lot concerné par le document (codification du projet) ; les nouvelles lignes reçoivent le lot de la fiche'), ...size('lot') }] : []),
+      ...(hasLevel ? [{ ...keyColumn<CprdRow, 'level'>('level', kindCol(levelData) as never), id: 'level', title: head('level', nameOf('level', 'Niveau'), 'Étage concerné par le document (codification du projet)'), ...size('level') }] : []),
+      ...extras.map(({ field, data }) => ({
+        ...(extraColumn(field.key, kindCol(data) as never) as object),
+        id: `x-${field.key}`,
+        title: head(`x-${field.key}`, field.label, `${field.label} : code de la codification du projet`),
+        ...size(`x-${field.key}`),
+      })) as Column<CprdRow, unknown>[],
+      { ...keyColumn<CprdRow, 'trigram'>('trigram', textCol(12, (v) => v.toUpperCase().trim())), id: 'trigram', title: head('trigram', nameOf('trigram', 'Émetteur'), 'Trigramme : code émetteur de diffusion'), ...size('trigram') },
       {
         id: 'indice',
         title: head('indice', 'Ind.', 'Indice du document ; 🕘 n : nombre d’indices précédents, un clic les affiche'),
@@ -912,30 +1136,94 @@ export function CprdGrid({
     // Un ancien indice se lit mais ne se modifie plus (seules ses remarques, dans la fiche) ; N°, désignation et indice barrés
     const replaced = ctx.replaced
     const strike = new Set(['ref', 'title', 'indice'])
+    // Ligne de titre : seule sa désignation se saisit, elle court sur toute la ligne
     return cols.map((c) => {
       const base = c.disabled
+      const own = c.id === 'title'
+      const off = (r: CprdRow | undefined) => !r || replaced.has(r.id) || (!own && !!r.heading)
       return {
         ...c,
         disabled:
           typeof base === 'function'
             ? // Ligne absente : la case active peut pointer un instant au-delà des lignes (après un Annuler qui en retire)
-              (o: { rowData: CprdRow | undefined; rowIndex: number }) => !o.rowData || replaced.has(o.rowData.id) || base(o as { rowData: CprdRow; rowIndex: number })
+              (o: { rowData: CprdRow | undefined; rowIndex: number }) => off(o.rowData) || base(o as { rowData: CprdRow; rowIndex: number })
             : base === true
               ? true
-              : ({ rowData }: { rowData: CprdRow | undefined }) => !rowData || replaced.has(rowData.id),
-        cellClassName: strike.has(c.id ?? '') ? ({ rowData }: { rowData: CprdRow | undefined }) => (rowData && replaced.has(rowData.id) ? 'cprd-strike' : undefined) : c.cellClassName,
+              : ({ rowData }: { rowData: CprdRow | undefined }) => off(rowData),
+        cellClassName: own
+          ? ({ rowData }: { rowData: CprdRow | undefined }) => (rowData?.heading ? 'cprd-cell-heading' : rowData && replaced.has(rowData.id) ? 'cprd-strike' : undefined)
+          : strike.has(c.id ?? '')
+            ? ({ rowData }: { rowData: CprdRow | undefined }) => (rowData && replaced.has(rowData.id) ? 'cprd-strike' : undefined)
+            : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras])
+
+  // ─── Lignes de titre : insérer, transformer, supprimer (toujours par onChange, donc annulables) ───
+  const grid = useRef<DataSheetGridRef>(null)
+  const rowsNow = useRef(rows)
+  rowsNow.current = rows
+  const [selRow, setSelRow] = useState<string | null>(null)
+  const titleCol = columns.findIndex((c) => c.id === 'title')
+  const insertHeading = useCallback(
+    (index: number) => {
+      const cur = rowsNow.current
+      const at = Math.max(0, Math.min(index, cur.length))
+      onChange([...cur.slice(0, at), newHeading(), ...cur.slice(at)])
+      // La désignation du titre est prête à la saisie
+      requestAnimationFrame(() => grid.current?.setActiveCell({ col: Math.max(0, titleCol), row: at }))
+    },
+    [onChange, titleCol],
+  )
+  const setRow = useCallback((id: string, fn: (r: CprdRow) => CprdRow) => onChange(rowsNow.current.map((r) => (r.id === id ? fn(r) : r))), [onChange])
+  const headingAllowed = useCallback(
+    (r: CprdRow) => !isBlank(r) && canBeHeading(r, rowsNow.current) && !ctx.replaced.has(r.id) && !(ctx.older.get(r.id) ?? 0),
+    [ctx.replaced, ctx.older],
+  )
+  const headingMenu = useCallback(
+    (id: string): RowAction[] => {
+      const i = rowsNow.current.findIndex((r) => r.id === id)
+      return [
+        { label: '📄 Transformer en document', run: () => setRow(id, (r) => toDocument(r, ctx.trigram)) },
+        { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(i) },
+        { label: '🗑️ Supprimer le titre', run: () => onChange(rowsNow.current.filter((r) => r.id !== id)), danger: true },
+      ]
+    },
+    [setRow, insertHeading, onChange, ctx.trigram],
+  )
+  const rowMenu = useCallback(
+    (index: number): RowAction[] => {
+      const r = rowsNow.current[index]
+      if (!r) return []
+      const out: RowAction[] = [{ label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
+      if (r.heading) out.push({ label: '📄 Transformer en document', run: () => setRow(r.id, (x) => toDocument(x, ctx.trigram)) })
+      else if (headingAllowed(r)) out.push({ label: '🔖 Transformer en titre', run: () => setRow(r.id, toHeading) })
+      return out
+    },
+    [insertHeading, setRow, headingAllowed, ctx.trigram],
+  )
+  // « 🔖 Titre » : au-dessus de la dernière ligne choisie, sinon après le dernier document
+  const selIndex = selRow ? rows.findIndex((r) => r.id === selRow) : -1
+  const addHeading = useCallback(() => {
+    const cur = rowsNow.current
+    const i = selRow ? cur.findIndex((r) => r.id === selRow) : -1
+    insertHeading(i >= 0 ? i : cur.reduce((n, r, k) => (isBlank(r) && !r.heading ? n : k + 1), 0))
+  }, [selRow, insertHeading])
+  // N° de ligne affiché : celui du CPRD entier, même sous un filtre
+  const rowNo = useCallback((r: CprdRow | undefined, i: number) => (r && ctx.rowNo?.get(r.id)) || i + 1, [ctx.rowNo])
+  const actions = useMemo(
+    () => ({ rowMenu, addHeading, headingAt: selIndex >= 0 ? rowNo(rows[selIndex], selIndex) : null }),
+    [rowMenu, addHeading, selIndex, rowNo, rows],
+  )
 
   const sticky = useMemo(
-    () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen }, basis: 40, grow: 0, minWidth: 40 }),
-    [ctx.notes, ctx.onOpen],
+    () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen, headingMenu }, basis: 40, grow: 0, minWidth: 40 }),
+    [ctx.notes, ctx.onOpen, headingMenu],
   )
   const gutter = useMemo(
     () => ({
       component: GutterCell as never,
-      columnData: { onOpen: ctx.onOpen, replaced: ctx.replaced, older: ctx.older },
+      columnData: { onOpen: ctx.onOpen, replaced: ctx.replaced, older: ctx.older, rowNo: ctx.rowNo },
       basis: 30,
       minWidth: 30,
       title: (
@@ -947,7 +1235,7 @@ export function CprdGrid({
         </>
       ),
     }),
-    [ctx.onOpen, ctx.replaced, ctx.older],
+    [ctx.onOpen, ctx.replaced, ctx.older, ctx.rowNo],
   )
 
   // L'étiquette figée apparaît quand la fin du titre passe dessous : jamais le titre en double
@@ -967,6 +1255,7 @@ export function CprdGrid({
   // Une case choisie sous l'étiquette figée est ramenée à côté d'elle
   const onActiveCellChange = useCallback(
     ({ cell }: { cell: { col: number; row: number } | null }) => {
+      if (cell) setSelRow(rowsNow.current[cell.row]?.id ?? null)
       if (!cell || cell.col < 2) return
       requestAnimationFrame(() => {
         const outer = box.current?.querySelector<HTMLElement>('.dsg-container')
@@ -986,7 +1275,8 @@ export function CprdGrid({
   )
   const duplicateRow = useCallback(({ rowData }: { rowData: CprdRow }) => ({ ...rowData, id: uid(), sent: null, visas: {}, mod: null, mod_by: '' }), [])
   const rowClassName = useCallback(
-    ({ rowData }: { rowData: CprdRow }) => (ctx.replaced.has(rowData.id) ? 'cprd-row-old' : beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined),
+    ({ rowData }: { rowData: CprdRow }) =>
+      rowData.heading ? 'cprd-row-heading' : ctx.replaced.has(rowData.id) ? 'cprd-row-old' : beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined,
     [ctx.visaWeeks, ctx.replaced],
   )
 
@@ -1008,7 +1298,7 @@ export function CprdGrid({
     const row = rowAt(e.clientX, e.clientY)
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dsg-row') as HTMLElement | null
     const box = boxRef.current?.getBoundingClientRect()
-    if (!row || isBlank(row) || !el || !box) {
+    if (!row || !isDoc(row) || !el || !box) {
       setDrop((d) => (d?.label === '' ? d : { top: 0, height: 0, label: '' }))
       return
     }
@@ -1033,7 +1323,7 @@ export function CprdGrid({
         e.stopPropagation()
         const row = rowAt(e.clientX, e.clientY)
         setDrop(null)
-        ctx.onDropFiles([...e.dataTransfer.files], row && !isBlank(row) ? row.id : null)
+        ctx.onDropFiles([...e.dataTransfer.files], row && isDoc(row) ? row.id : null)
       }}
     >
       {drop && (
@@ -1050,7 +1340,9 @@ export function CprdGrid({
         </div>
       )}
       {/* Grille « dynamique » : elle relit ses colonnes et ses fonctions à chaque rendu, d'où les useMemo / useCallback */}
+      <GridActions.Provider value={actions}>
       <DynamicDataSheetGrid<CprdRow>
+        ref={grid}
         value={rows}
         onChange={onChange}
         columns={columns}
@@ -1069,6 +1361,7 @@ export function CprdGrid({
         onActiveCellChange={onActiveCellChange}
         rowClassName={rowClassName}
       />
+      </GridActions.Provider>
     </div>
   )
 }

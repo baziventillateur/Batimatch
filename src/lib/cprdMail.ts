@@ -1,6 +1,6 @@
 // E-mails du CPRD : un seul générateur pour l'aperçu dans l'appli, le bouton « Envoyer » et la relance du lundi.
 // Fichier pur (sans navigateur) : la fonction d'envoi (supabase/functions/notify-email) en embarque une copie.
-import { addDays, docState, fmtFr, isBlank, lotText, versionIndex, type CprdMailKind, type CprdParty, type CprdRow, type CprdStatus } from './cprd'
+import { addDays, docState, fmtFr, isDoc, lotText, versionIndex, type CprdMailKind, type CprdParty, type CprdRow, type CprdStatus } from './cprd'
 
 export interface PointItem {
   ref: string
@@ -23,7 +23,7 @@ const byDate = (a: PointItem, b: PointItem) => (a.date ?? '').localeCompare(b.da
 
 export function pointOf(rows: CprdRow[], parties: CprdParty[], status: CprdStatus, today: string): Point {
   const replaced = versionIndex(rows).next
-  const docs = rows.filter((r) => !isBlank(r) && !replaced.has(r.id))
+  const docs = rows.filter((r) => isDoc(r) && !replaced.has(r.id))
   const p: Point = { status, total: docs.length, late: [], soon: [], refused: [] }
   const week = addDays(today, 7)
   for (const r of docs) {
@@ -58,7 +58,7 @@ export function handOf(s: { status: CprdStatus; members: number; rows: CprdRow[]
   if (p.late.length || p.refused.length)
     return { hand: 'company', urgent: true, soon, label: [p.late.length && `${p.late.length} en retard`, p.refused.length && `${p.refused.length} refusé${p.refused.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ') }
   const replaced = versionIndex(s.rows).next
-  const docs = s.rows.filter((r) => !isBlank(r) && !replaced.has(r.id))
+  const docs = s.rows.filter((r) => isDoc(r) && !replaced.has(r.id))
   if (docs.length && docs.every((r) => docState(r, s.parties, today).state === 'ok')) return { hand: 'done', label: 'Tout visé', urgent: false, soon }
   if (docs.some((r) => docState(r, s.parties, today).state === 'review')) return { hand: 'visas', label: 'Visas en cours', urgent: false, soon }
   return { hand: 'calm', label: soon ? `${soon} à diffuser sous 7 j` : 'Rien d’urgent', urgent: false, soon }

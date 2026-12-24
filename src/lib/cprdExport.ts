@@ -18,7 +18,9 @@ export async function exportCprd(sheet: CprdSheet) {
   // Lot et niveau de la codification, en fin de tableau, dès qu'un document en porte un
   const withLot = sheet.rows.some((r) => r.lot)
   const withLevel = sheet.rows.some((r) => r.level)
-  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Lien', 'Observations', 'Modifié le', 'Modifié par', ...(withLot ? ['Lot'] : []), ...(withLevel ? ['Niveau'] : [])]
+  // Champs « liste » ajoutés à la codification (Bat, Zone…), dès qu'un document en porte un
+  const extras = (sheet.codes?.fields ?? []).filter((f) => f.mode === 'list' && !['kind', 'lot', 'level'].includes(f.key) && sheet.rows.some((r) => r.extra?.[f.key]))
+  const head = ['N°', 'Désignation', 'Type', 'Émetteur', 'Indice', 'Diffusion prévue', 'Diffusé le', ...parties.map((p) => p.key), 'État', 'Besoin chantier', 'Appro (sem.)', 'Date limite', 'Lien', 'Observations', 'Modifié le', 'Modifié par', ...(withLot ? ['Lot'] : []), ...(withLevel ? ['Niveau'] : []), ...extras.map((f) => f.label)]
   const stampCol = head.indexOf('Modifié le')
 
   ws.mergeCells(1, 1, 1, head.length)
@@ -42,6 +44,17 @@ export async function exportCprd(sheet: CprdSheet) {
   const versions = versionIndex(sheet.rows)
   docs.forEach((r, n) => {
     const row = ws.getRow(5 + n)
+    // Ligne de titre : une bande sur toute la largeur du tableau
+    if (r.heading) {
+      ws.mergeCells(5 + n, 1, 5 + n, head.length)
+      const c = row.getCell(1)
+      c.value = r.title
+      c.font = { bold: true, size: 12, color: { argb: 'FF1B2A3A' } }
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7EEF6' } }
+      c.alignment = { vertical: 'middle' }
+      row.height = 22
+      return
+    }
     const values = [
       r.ref,
       r.title,
@@ -61,6 +74,7 @@ export async function exportCprd(sheet: CprdSheet) {
       r.mod_by ?? '',
       ...(withLot ? [r.lot ?? ''] : []),
       ...(withLevel ? [r.level ?? ''] : []),
+      ...extras.map((f) => r.extra?.[f.key] ?? ''),
     ]
     values.forEach((v, i) => {
       const c = row.getCell(i + 1)
@@ -76,7 +90,7 @@ export async function exportCprd(sheet: CprdSheet) {
     })
   })
 
-  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 28, 40, 15, 18, ...(withLot ? [10] : []), ...(withLevel ? [9] : [])]
+  const widths = [10, 46, 16, 10, 7, 12, 12, ...parties.map(() => 7), 12, 12, 8, 12, 28, 40, 15, 18, ...(withLot ? [10] : []), ...(withLevel ? [9] : []), ...extras.map(() => 9)]
   widths.forEach((w, i) => (ws.getColumn(i + 1).width = w))
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + docs.length, column: head.length } }
 

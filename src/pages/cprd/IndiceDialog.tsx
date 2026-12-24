@@ -10,7 +10,7 @@ import {
   currentVisa,
   docState,
   fmtFr,
-  isBlank,
+  isDoc,
   nextIndice,
   recognizeFile,
   type CprdFile,
@@ -63,7 +63,7 @@ export function planFor(
   versions: Versions,
   opts: { parties: CprdParty[]; today: string; rediffuse?: boolean; indice?: string },
 ): Plan {
-  const current = rows.filter((r) => !isBlank(r) && !versions.next.has(r.id))
+  const current = rows.filter((r) => isDoc(r) && !versions.next.has(r.id))
   const rec = file ? recognizeFile(file.name, current) : { row: null, indice: null }
   const target = rowId ? (currentOf(versions, rowId) ?? null) : rec.row ? (currentOf(versions, rec.row.id) ?? null) : null
   const recCurrent = rec.row ? (currentOf(versions, rec.row.id) ?? rec.row) : null

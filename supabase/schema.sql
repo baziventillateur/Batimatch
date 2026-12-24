@@ -3188,6 +3188,33 @@ begin
             where jsonb_typeof(e.x) = 'object' and coalesce(e.x ->> 'code', '') ~ '\S'
             order by upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)), e.ord) c), '[]'::jsonb));
   end loop;
+  -- Champs de la codification, dans l'ordre du N° : champs d'origine et champs ajoutés (clé « c… »), valeurs bornées
+  if jsonb_typeof(p_codes -> 'fields') = 'array' then
+    if jsonb_array_length(p_codes -> 'fields') > 24 then raise exception 'cprd_codes'; end if;
+    v := v || jsonb_build_object('fields', coalesce((
+      select jsonb_agg(t.fld order by t.o)
+      from (select distinct on (e.x ->> 'key') e.o, jsonb_strip_nulls(jsonb_build_object(
+                'key', e.x ->> 'key',
+                'label', left(trim(regexp_replace(coalesce(e.x ->> 'label', ''), '\s+', ' ', 'g')), 24),
+                'mode', m.mode,
+                'value', case when m.mode = 'fixed' then left(regexp_replace(upper(coalesce(e.x ->> 'value', '')), '[^A-Z0-9._-]', '', 'g'), 16) end,
+                'codes', case when m.mode = 'list' and e.x ->> 'key' like 'c%' then coalesce((
+                  select jsonb_agg(jsonb_build_object('code', c.code, 'label', c.label) order by c.ord)
+                  from (select distinct on (upper(left(regexp_replace(y.c ->> 'code', '\s', '', 'g'), 12)))
+                               upper(left(regexp_replace(y.c ->> 'code', '\s', '', 'g'), 12)) as code, left(coalesce(y.c ->> 'label', ''), 80) as label, y.ord
+                        from jsonb_array_elements(case when jsonb_typeof(e.x -> 'codes') = 'array' then e.x -> 'codes' else '[]'::jsonb end) with ordinality y(c, ord)
+                        where jsonb_typeof(y.c) = 'object' and coalesce(y.c ->> 'code', '') ~ '\S' and y.ord <= 200
+                        order by upper(left(regexp_replace(y.c ->> 'code', '\s', '', 'g'), 12)), y.ord) c), '[]'::jsonb) end,
+                'inRef', case when m.mode = 'num' then true else (e.x -> 'inRef') is distinct from 'false'::jsonb end)) as fld
+            from jsonb_array_elements(p_codes -> 'fields') with ordinality e(x, o)
+            cross join lateral (select case when e.x ->> 'key' = 'trigram' then 'company'
+                                            when e.x ->> 'key' in ('kind', 'lot', 'level') then 'list'
+                                            when e.x ->> 'key' = 'num' then 'num'
+                                            when e.x ->> 'mode' = 'list' then 'list' else 'fixed' end as mode) m
+            where jsonb_typeof(e.x) = 'object'
+              and (e.x ->> 'key' in ('trigram', 'kind', 'lot', 'level', 'num') or coalesce(e.x ->> 'key', '') ~ '^c[a-z0-9]{2,15}$')
+            order by e.x ->> 'key', e.o) t), '[]'::jsonb));
+  end if;
   -- Numérotation automatique : morceaux connus sans doublon, valeurs bornées
   if jsonb_typeof(f) = 'object' then
     v := v || jsonb_build_object('format', jsonb_build_object(

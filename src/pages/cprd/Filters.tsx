@@ -2,7 +2,7 @@
 // Une seule ligne compacte au-dessus de la grille ; l'affichage (colonnes, largeurs) dans un petit menu.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronDown, History, SlidersHorizontal, X } from 'lucide-react'
-import { DOC_KINDS, type CprdCode, type CprdCodes, beyondLimit, canonKind, dayOf, docState, inPeriod, isBlank, kindKey, type CprdParty, type CprdRow, type DateField, type Period } from '../../lib/cprd'
+import { DOC_KINDS, extraListFields, type CprdCode, type CprdCodes, beyondLimit, canonKind, dayOf, docState, inPeriod, isDoc, kindKey, type CprdParty, type CprdRow, type DateField, type Period } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 
 export type StateFilter = 'sent' | 'ok' | 'late' | 'beyond' | 'refused'
@@ -15,17 +15,20 @@ export interface CprdFilter {
   /** Lot et niveau de la codification ('' : sans code) */
   lot?: string | null
   level?: string | null
+  /** Champs « liste » ajoutés à la codification (Bat…) : clé du champ → code ('' : sans code) */
+  extra?: Record<string, string>
 }
 
 export const NO_FILTER: CprdFilter = { kinds: [], date: null, state: null, lot: null, level: null }
 
-export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.date || !!f.state || f.lot != null || f.level != null
+export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.date || !!f.state || f.lot != null || f.level != null || Object.keys(f.extra ?? {}).length > 0
 
 export function matchRow(r: CprdRow, f: CprdFilter, parties: CprdParty[], visaWeeks: number, today: string): boolean {
-  if (isBlank(r)) return false
+  if (!isDoc(r)) return false
   if (f.kinds.length && !f.kinds.includes(kindKey(r.kind))) return false
   if (f.lot != null && (r.lot ?? '') !== f.lot) return false
   if (f.level != null && (r.level ?? '') !== f.level) return false
+  for (const [k, v] of Object.entries(f.extra ?? {})) if ((r.extra?.[k] ?? '') !== v) return false
   if (f.date && !inPeriod(dayOf(r[f.date.field]), f.date.period, today)) return false
   if (f.state) {
     if (f.state === 'sent') return !!r.sent
@@ -40,7 +43,7 @@ export function kindCounts(rows: CprdRow[]): { kinds: { key: string; label: stri
   const m = new Map<string, { key: string; label: string; n: number }>()
   let untyped = 0
   for (const r of rows) {
-    if (isBlank(r)) continue
+    if (!isDoc(r)) continue
     const key = kindKey(r.kind)
     if (!key) {
       untyped++
@@ -135,8 +138,11 @@ export function FilterBar({
         </select>
       </label>
 
-      <CodeFilter label="Lot" icon="🏗️" field="lot" rows={rows} codes={codes?.lots ?? []} filter={filter} onFilter={onFilter} />
-      <CodeFilter label="Niveau" icon="🪜" field="level" rows={rows} codes={codes?.levels ?? []} filter={filter} onFilter={onFilter} />
+      <CodeFilter label={labelOf(codes, 'lot', 'Lot')} icon="🏗️" field="lot" rows={rows} codes={codes?.lots ?? []} filter={filter} onFilter={onFilter} />
+      <CodeFilter label={labelOf(codes, 'level', 'Niveau')} icon="🪜" field="level" rows={rows} codes={codes?.levels ?? []} filter={filter} onFilter={onFilter} />
+      {(codes ? extraListFields(codes) : []).map((f) => (
+        <CodeFilter key={f.key} label={f.label} icon="📋" field={f.key} rows={rows} codes={f.codes ?? []} filter={filter} onFilter={onFilter} />
+      ))}
       <div className="cprd-chips min-w-0 flex-1" role="group" aria-label="Filtrer par type">
         {kinds.length === 0 ? (
           <span className="truncate text-[0.75rem] text-ink-3">Donnez un type aux documents (Plan, Note de calcul…) pour les filtrer</span>
@@ -265,14 +271,27 @@ export function ViewMenu({
 }
 
 /** Filtre Lot ou Niveau : une liste déroulante compacte, affichée dès que les documents portent au moins deux codes différents */
-function CodeFilter({ label, icon, field, rows, codes, filter, onFilter }: { label: string; icon: string; field: 'lot' | 'level'; rows: CprdRow[]; codes: CprdCode[]; filter: CprdFilter; onFilter: (f: CprdFilter) => void }) {
+const labelOf = (codes: CprdCodes | undefined, key: string, fallback: string) => codes?.fields.find((f) => f.key === key)?.label || fallback
+
+/** Filtre sur un champ « liste » : lot, niveau, ou champ ajouté (Bat…) */
+function CodeFilter({ label, icon, field, rows, codes, filter, onFilter }: { label: string; icon: string; field: string; rows: CprdRow[]; codes: CprdCode[]; filter: CprdFilter; onFilter: (f: CprdFilter) => void }) {
+  const builtin = field === 'lot' || field === 'level'
+  const valueOf = (r: CprdRow) => (field === 'lot' ? r.lot : field === 'level' ? r.level : r.extra?.[field]) ?? ''
   const counts = new Map<string, number>()
-  for (const r of rows) if (!isBlank(r)) counts.set(r[field] ?? '', (counts.get(r[field] ?? '') ?? 0) + 1)
+  for (const r of rows) if (isDoc(r)) counts.set(valueOf(r), (counts.get(valueOf(r)) ?? 0) + 1)
+  const current = builtin ? filter[field as 'lot' | 'level'] : filter.extra?.[field]
+  const set = (v: string | null) => {
+    if (builtin) return onFilter({ ...filter, [field]: v })
+    const extra = { ...(filter.extra ?? {}) }
+    if (v === null) delete extra[field]
+    else extra[field] = v
+    onFilter({ ...filter, extra })
+  }
   const used = [...counts.keys()].filter(Boolean)
-  if (used.length + (counts.has('') ? 1 : 0) < 2 && filter[field] == null) return null
+  if (used.length + (counts.has('') ? 1 : 0) < 2 && current == null) return null
   // Ordre de la codification, puis les codes hors liste
   const order = [...codes.map((c) => c.code).filter((c) => counts.has(c)), ...used.filter((c) => !codes.some((x) => x.code === c)).sort()]
-  const value = filter[field]
+  const value = current ?? null
   return (
     <label className={cx('cprd-chip relative shrink-0 pr-1.5', value != null && 'is-on')}>
       <span aria-hidden>{icon}</span>
@@ -282,9 +301,9 @@ function CodeFilter({ label, icon, field, rows, codes, filter, onFilter }: { lab
         aria-label={`Filtrer par ${label.toLowerCase()}`}
         className="absolute inset-0 w-full cursor-pointer opacity-0"
         value={value == null ? '*' : value}
-        onChange={(e) => onFilter({ ...filter, [field]: e.target.value === '*' ? null : e.target.value })}
+        onChange={(e) => set(e.target.value === '*' ? null : e.target.value)}
       >
-        <option value="*">Tous les {label === 'Lot' ? 'lots' : 'niveaux'}</option>
+        <option value="*">Tous ({label})</option>
         {order.map((c) => (
           <option key={c} value={c}>
             {c}
