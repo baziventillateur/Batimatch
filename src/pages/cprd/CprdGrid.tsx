@@ -832,15 +832,34 @@ const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, {
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => columnData.onOpen(rowData.id)}
           >
-            <span className={cx('cprd-freeze-text', old && 'is-old')}>
-              {rowData.ref && <b>{rowData.ref} </b>}
-              {rowData.indice && (
-                <span className="cprd-freeze-ind" title={n > 0 ? `${n} ancien${n > 1 ? 's' : ''} indice${n > 1 ? 's' : ''}` : undefined}>
-                  {rowData.indice}
-                  {n > 0 && <span className="cprd-freeze-n">+{n}</span>}
-                </span>
-              )}{' '}
-              {rowData.title || <i>Sans titre</i>}
+            {/* N° en petit, coupé à gauche (on lit sa fin : …FLI-PLA-003), l'indice à côté ; le titre dessous */}
+            <span className={cx('cprd-freeze-text', old && 'is-old', rowData.ref && 'has-ref')}>
+              {rowData.ref ? (
+                <>
+                  <span className="cprd-freeze-ref">
+                    <span className="cprd-freeze-reftext">
+                      <bdi>{rowData.ref}</bdi>
+                    </span>
+                    {rowData.indice && (
+                      <span className="cprd-freeze-ind" title={n > 0 ? `${n} ancien${n > 1 ? 's' : ''} indice${n > 1 ? 's' : ''}` : undefined}>
+                        {rowData.indice}
+                        {n > 0 && <span className="cprd-freeze-n">+{n}</span>}
+                      </span>
+                    )}
+                  </span>
+                  <span className="cprd-freeze-title">{rowData.title || <i>Sans titre</i>}</span>
+                </>
+              ) : (
+                <>
+                  {rowData.indice && (
+                    <span className="cprd-freeze-ind" title={n > 0 ? `${n} ancien${n > 1 ? 's' : ''} indice${n > 1 ? 's' : ''}` : undefined}>
+                      {rowData.indice}
+                      {n > 0 && <span className="cprd-freeze-n">+{n}</span>}
+                    </span>
+                  )}{' '}
+                  {rowData.title || <i>Sans titre</i>}
+                </>
+              )}
             </span>
             {!href && <ChevronRight size={12} className="cprd-freeze-chev" aria-hidden />}
           </button>

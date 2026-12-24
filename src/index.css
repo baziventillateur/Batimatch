@@ -1624,6 +1624,12 @@ body {
 .cprd-grid.is-frozen .cprd-freeze { opacity: 1; visibility: visible; transition: opacity 0.12s ease; }
 .cprd-grid .cprd-freeze-text { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .cprd-grid .cprd-freeze b { font-weight: 700; color: var(--color-ink-2); }
+/* N° au-dessus du titre, en petit, coupé à gauche : la fin du N° (émetteur, type, niveau, n° d'ordre) reste lisible */
+.cprd-grid .cprd-freeze-text.has-ref { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; -webkit-line-clamp: unset; }
+.cprd-grid .cprd-freeze-ref { display: flex; align-items: center; gap: 3px; min-width: 0; font-size: 0.5938rem; line-height: 1.15; font-weight: 600; color: var(--color-ink-3); }
+.cprd-grid .cprd-freeze-reftext { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.cprd-grid .cprd-freeze-ref .cprd-freeze-ind { flex-shrink: 0; margin-right: 0; }
+.cprd-grid .cprd-freeze-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.6875rem; line-height: 1.2; font-weight: 500; }
 .cprd-grid .cprd-freeze i { color: var(--color-ink-3); }
 .cprd-grid .cprd-freeze { padding: 0; }
 .cprd-grid .cprd-freeze-open { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; height: 100%; padding: 0 4px 0 6px; text-align: left; cursor: pointer; }
