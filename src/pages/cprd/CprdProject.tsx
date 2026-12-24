@@ -6,7 +6,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { addDays, normalizePeople, EMPTY_CODES, fmtFr, fmtShort, inviteUrl, kpis, codesUsage, lotCodes, staffOf, todayIso, toggleStaff, type CprdCodes, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
+import { addDays, normalizePeople, EMPTY_CODES, fmtFr, fmtShort, inviteUrl, kpis, codesUsage, lotCodes, staffOf, todayIso, toggleStaff, projectLots, projectLotText, type CprdCode, type CprdCodes, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge, type Hand, type HandInfo } from '../../lib/cprdMail'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
@@ -244,6 +244,7 @@ export default function CprdProject() {
           sheet={editing === 'new' ? null : editing}
           projectId={pid}
           lots={project?.lots ?? lotsFromSheets(sheets)}
+          lotList={(sheets[0]?.codes ?? info.codes ?? EMPTY_CODES).lots}
           team={team}
           admin={admin}
           example={info.is_example}
@@ -608,6 +609,7 @@ function CompanyDialog({
   sheet,
   projectId,
   lots,
+  lotList,
   team,
   admin,
   example,
@@ -618,6 +620,8 @@ function CompanyDialog({
   sheet: CprdSheet | null
   projectId: string
   lots: { id: string; name: string; code: string }[]
+  /** Liste des lots du projet (codification), partagée avec la Consultation */
+  lotList: CprdCode[]
   team: CprdMember[]
   admin: boolean
   example: boolean
@@ -628,9 +632,17 @@ function CompanyDialog({
   const nav = useNavigate()
   const { profile } = useAuth()
   const meMember = team.find((t) => t.user_id === profile?.id)
+  // Lots du projet : la liste de la codification, chaque lot relié à sa consultation, puis les consultations hors liste
+  const projectLotList = projectLots(lotList, lots)
+  const lotChoice = (code: string | null | undefined, lotId: string | null | undefined) => {
+    const byCode = code ? projectLotList.find((l) => l.listed && l.code === code) : undefined
+    if (byCode) return `code:${byCode.code}`
+    const byLot = lotId ? projectLotList.find((l) => l.lot_id === lotId) : undefined
+    return byLot ? (byLot.listed ? `code:${byLot.code}` : `lot:${lotId}`) : ''
+  }
   const [form, setForm] = useState({
     company_name: sheet?.company_name ?? '',
-    lot_id: sheet?.lot_id ?? '',
+    lot: lotChoice(sheet?.lot_code, sheet?.lot_id),
     people: normalizePeople(sheet?.people, sheet?.contacts ?? (sheet?.company_email ? [sheet.company_email] : [])),
     trigram: sheet?.trigram ?? '',
     lead_id: sheet ? (sheet.lead?.id ?? '') : (meMember?.id ?? ''),
@@ -646,7 +658,7 @@ function CompanyDialog({
   const [error, setError] = useState<string | null>(null)
   // Adresses qui recevront l'invitation (contacts qui veulent des e-mails)
   const emails = form.people.filter((p) => p.notify !== 'none').map((p) => p.email)
-  const set = (k: 'company_name' | 'lot_id' | 'trigram' | 'due_date') => (e: { target: { value: string } }) =>
+  const set = (k: 'company_name' | 'lot' | 'trigram' | 'due_date') => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: k === 'trigram' ? e.target.value.toUpperCase() : e.target.value }))
   // Responsables : mêmes règles que le menu 👤 (le premier coché devient l'interlocuteur, on ne retire pas le dernier)
   const toggleStaffIn = (id: string) =>
@@ -663,7 +675,10 @@ function CompanyDialog({
     setBusy(true)
     setError(null)
     try {
-      const data = { company_name: form.company_name.trim(), lot_id: form.lot_id || null, people: form.people, trigram: form.trigram.trim(), due_date: form.due_date || null }
+      // Lot de la liste : son code, et la consultation du même numéro s'il y en a une ; consultation hors liste : son seul lien
+      const chosen = form.lot.startsWith('code:') ? projectLotList.find((l) => l.listed && `code:${l.code}` === form.lot) : undefined
+      const lot = chosen ? { lot_code: chosen.code, lot_id: chosen.lot_id } : { lot_code: '', lot_id: form.lot.startsWith('lot:') ? form.lot.slice(4) : null }
+      const data = { company_name: form.company_name.trim(), ...lot, people: form.people, trigram: form.trigram.trim(), due_date: form.due_date || null }
       if (sheet) {
         await api.updateCprdSheet(sheet.id, { ...data, weekly: form.weekly, ...(admin && form.lead_id && staffChanged ? { lead_id: form.lead_id, helpers: form.helpers } : {}) })
         onDone('Entreprise enregistrée.')
@@ -725,14 +740,32 @@ function CompanyDialog({
         <Field label="Entreprise" htmlFor="cc-name" className="sm:col-span-2">
           <input id="cc-name" className="field py-1.5" value={form.company_name} onChange={set('company_name')} autoFocus required placeholder="Ex. Plomberie Durand" />
         </Field>
-        <Field label="Lot (facultatif)" htmlFor="cc-lot">
-          <select id="cc-lot" className="field py-1.5" value={form.lot_id} onChange={set('lot_id')}>
-            <option value="">Aucun</option>
-            {lots.map((l) => (
-              <option key={l.id} value={l.id}>
-                {[l.code, l.name].filter(Boolean).join(' ')}
-              </option>
-            ))}
+        <Field
+          label="Lot"
+          htmlFor="cc-lot"
+          info={<InfoTip>Liste des lots du projet, la même que la Consultation (⚙️ Réglages ▸ Codification). 📋 = lot en consultation : l’entreprise y est reliée.</InfoTip>}
+        >
+          <select id="cc-lot" className="field py-1.5" value={form.lot} onChange={set('lot')}>
+            <option value="">— Aucun lot —</option>
+            {projectLotList
+              .filter((l) => l.listed)
+              .map((l) => (
+                <option key={l.code} value={`code:${l.code}`}>
+                  {projectLotText(l)}
+                  {l.lot_id ? ' 📋' : ''}
+                </option>
+              ))}
+            {projectLotList.some((l) => !l.listed) && (
+              <optgroup label="Consultations hors liste">
+                {projectLotList
+                  .filter((l) => !l.listed)
+                  .map((l) => (
+                    <option key={l.lot_id} value={`lot:${l.lot_id}`}>
+                      {projectLotText(l)} 📋
+                    </option>
+                  ))}
+              </optgroup>
+            )}
           </select>
         </Field>
         <Field label="Trigramme (code émetteur)" htmlFor="cc-tri">
@@ -901,7 +934,7 @@ function SettingsTab({ info, sheets, lots, onChanged, onToast }: { info: CprdPro
           🏷️ Codification des documents
           <InfoTip>Les codes de votre charte (trigrammes) : ils sont proposés dans les colonnes Type, Lot et Niveau du CPRD de chaque entreprise du projet. Une liste vide laisse la colonne libre.</InfoTip>
         </h2>
-        <CodesEditor codes={codes} onChange={saveCodes} lotSuggestions={lotCodes(lots)} usage={(list, code) => sheets.reduce((n, s) => n + codesUsage(s.rows, list, code), 0)} sampleTrigram={sheets.find((s) => s.trigram)?.trigram} />
+        <CodesEditor codes={codes} onChange={saveCodes} lotSuggestions={lotCodes(lots, codes.lots)} usage={(list, code) => sheets.reduce((n, s) => n + codesUsage(s.rows, list, code), 0)} sampleTrigram={sheets.find((s) => s.trigram)?.trigram} />
       </section>
       <section className="panel grid gap-2.5 p-3">
         <h2 className="flex items-center gap-1 font-semibold">

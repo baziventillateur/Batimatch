@@ -14,6 +14,9 @@ import { useQuestions } from '../components/Questions'
 import { Button, Dialog, ErrorBox, Field, Loading, Menu, MenuItem, NumberInput, Spinner, cx } from '../components/ui'
 import { ask, notice } from '../components/confirm'
 import { UndoRedo } from '../components/UndoRedo'
+import { LOT_CODE_INFO, LotCodeField, useProjectLots } from '../components/LotCodeField'
+import { InfoTip } from './cprd/IndiceDialog'
+import { settleLotCode } from '../lib/cprd'
 import { useProjectContext } from '../lib/projectContext'
 
 export const useC = () => useOutletContext<Consultation>()
@@ -286,6 +289,7 @@ export default function ConsultationLayout() {
         {editing && (
           <LotEditForm
             c={c}
+            projectId={pid}
             onClose={() => setEditing(false)}
             onSave={(patch) => {
               update(c.id, patch)
@@ -298,23 +302,54 @@ export default function ConsultationLayout() {
   )
 }
 
-function LotEditForm({ c, onClose, onSave }: { c: Consultation; onClose: () => void; onSave: (p: Partial<Consultation>) => void }) {
+function LotEditForm({ c, projectId, onClose, onSave }: { c: Consultation; projectId: string; onClose: () => void; onSave: (p: Partial<Consultation>) => void }) {
   const [f, setF] = useState({ name: c.name, lot: c.lot, dueDate: c.dueDate, budget: c.budget, description: c.description })
+  // Liste des lots du projet (la même que le CPRD) ; un autre lot choisi propose son nom sans l'imposer
+  const project = useProjectLots(projectId)
+  const [rename, setRename] = useState('')
   const [busy] = useState(false)
   return (
     <form
       className="grid gap-4"
       onSubmit={(e) => {
         e.preventDefault()
-        onSave({ ...f, name: f.name.trim() })
+        // Numéro tapé sans être choisi : réglé comme dans la liste (« 4 » → L04, « Lot 24 » → L24)
+        onSave({ ...f, name: f.name.trim(), lot: f.lot.trim() ? settleLotCode(f.lot, project.list).code : '' })
       }}
     >
-      <Field label="Nom du lot" htmlFor="le-name">
-        <input id="le-name" className="field" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <Field label="Numéro du lot" htmlFor="le-code" info={<InfoTip>{LOT_CODE_INFO}</InfoTip>}>
+        <LotCodeField
+          id="le-code"
+          value={f.lot}
+          list={project.list}
+          lots={project.lots}
+          selfId={c.id}
+          onChange={(lot, entry) => {
+            setF({ ...f, lot })
+            setRename(entry?.label && entry.label !== f.name.trim() ? entry.label : '')
+          }}
+        />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Numéro du lot" htmlFor="le-code">
-          <input id="le-code" className="field" value={f.lot} onChange={(e) => setF({ ...f, lot: e.target.value })} />
+        <Field
+          label="Nom du lot"
+          htmlFor="le-name"
+          hint={
+            rename ? (
+              <button
+                type="button"
+                className="font-semibold text-plan hover:underline"
+                onClick={() => {
+                  setF({ ...f, name: rename })
+                  setRename('')
+                }}
+              >
+                ↺ Renommer en « {rename} »
+              </button>
+            ) : undefined
+          }
+        >
+          <input id="le-name" className="field" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </Field>
         <Field label="Date de rendu" htmlFor="le-due" hint="La repousser rouvre la saisie aux entreprises.">
           <input id="le-due" type="date" className="field" value={f.dueDate ?? ''} onChange={(e) => setF({ ...f, dueDate: e.target.value || null })} />

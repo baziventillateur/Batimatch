@@ -352,9 +352,16 @@ async function sendCprdMail(sb: any, key: string, id: string) {
   const owner = await profile(pr.owner_id)
 
   const sheetInfo = async (sid: string) => {
-    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, people, lead_id, helpers, due_date').eq('id', sid).maybeSingle()
+    const { data: s } = await sb.from('cprd_sheets').select('id, project_id, company_name, lot_id, lot_code, status, rows, parties, token, contacts, people, lead_id, helpers, due_date').eq('id', sid).maybeSingle()
     if (!s) return null
-    const { data: lot } = s.lot_id ? await sb.from('lots').select('code, name').eq('id', s.lot_id).maybeSingle() : { data: null }
+    const { data: cons } = s.lot_id ? await sb.from('lots').select('code, name').eq('id', s.lot_id).maybeSingle() : { data: null }
+    // Lot choisi dans la liste des lots du projet : « L04 – Gros œuvre »
+    let lot: { code?: string | null; name?: string | null } | null = cons
+    if (s.lot_code) {
+      const { data: st } = await sb.from('cprd_settings').select('codes').eq('project_id', s.project_id).maybeSingle()
+      const entry = ((st?.codes?.lots ?? []) as { code: string; label?: string }[]).find((c) => c.code === s.lot_code)
+      lot = { code: s.lot_code, name: entry?.label || cons?.name || '' }
+    }
     const { data: mem } = await sb.from('cprd_members').select('user_id').eq('sheet_id', sid)
     return { ...s, lot: lotLabel(lot), members: (mem ?? []).map((x: { user_id: string }) => x.user_id), rows: normalizeRows(s.rows), parties: (s.parties ?? []) as CprdParty[], status: s.status as CprdStatus }
   }

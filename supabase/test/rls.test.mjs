@@ -695,6 +695,28 @@ assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id]))
 await fails(B, `select public.cprd_codes_set('${cprdProject}', '{"types": "PLA"}'::jsonb)`, 'liste mal formée')
 console.log('✓ CPRD codification : administrateur seul, lue par l’entreprise, codes nettoyés')
 
+// Lots du projet : une seule liste pour la Consultation et le CPRD
+assert.deepEqual((await db.query(`select array_agg(public.lot_key(x) order by o) as k from unnest(array['Lot 04', 'L04', 'LOT4', '04', 'lot n°4', 'L10A', 'VRD', 'Lot VRD', 'L00', '']) with ordinality u(x, o)`)).rows[0].k, ['4', '4', '4', '4', '4', '10A', 'VRD', 'VRD', '0', ''])
+await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [{ code: 'L00', label: 'Généralités' }, { code: 'L04', label: 'Gros œuvre' }], levels: [] })])
+const lotsOf = async () => (await db.query(`select codes -> 'lots' as l from public.cprd_settings where project_id = $1`, [cprdProject])).rows[0].l
+await as(B, `insert into public.lots (project_id, name, code) values ($1, 'GO bis', 'Lot 4'), ($1, 'Sans numéro', '')`, [cprdProject])
+assert.equal((await lotsOf()).length, 2, 'un lot déjà dans la liste (écrit autrement) ne s’ajoute pas')
+const l12 = (await as(B, `insert into public.lots (project_id, name, code) values ($1, 'Peinture', 'Lot 12') returning id`, [cprdProject])).rows[0].id
+await as(B, `insert into public.lots (project_id, name, code) values ($1, 'Voirie', 'Lot VRD'), ($1, 'Électricité', 'Électricité')`, [cprdProject])
+await as(B, `update public.lots set code = 'Lot 13', name = 'Peinture intérieure' where id = $1`, [l12])
+assert.deepEqual((await lotsOf()).slice(2), [{ code: 'L12', label: 'Peinture' }, { code: 'VRD', label: 'Voirie' }, { code: 'L13', label: 'Peinture intérieure' }], 'nouveaux lots ajoutés, écrits comme la liste ; un nom sans numéro n’y entre pas')
+// Lot d'une entreprise du CPRD choisi dans la liste
+await as(B, `update public.cprd_sheets set lot_code = ' l04 ', lot_id = null where id = $1`, [sheet5.id])
+const s5 = (await as(B, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0]
+assert.deepEqual([s5.lot_code, s5.lot_name], ['L04', 'L04 – Gros œuvre'], 'lot de l’entreprise pris dans la liste du projet')
+// Une consultation du même numéro s'y relie ; renumérotée, l'entreprise suit
+const l14 = (await as(B, `insert into public.lots (project_id, name, code) values ($1, 'Charpente', '4') returning id`, [cprdProject])).rows[0].id
+assert.equal((await db.query(`select lot_id from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].lot_id, l14, 'consultation du même numéro reliée à l’entreprise')
+await as(B, `update public.lots set code = 'Lot 13' where id = $1`, [l14])
+assert.equal((await db.query(`select lot_code from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].lot_code, 'L13', 'l’entreprise suit le nouveau numéro de sa consultation')
+await as(B, `update public.cprd_sheets set lot_code = '', lot_id = null where id = $1`, [sheet5.id])
+console.log('✓ Lots du projet : liste commune Consultation / CPRD, lots ajoutés et reliés')
+
 // Contacts détaillés de l'entreprise : nettoyés, e-mails reçus et droit sur le CPRD
 const c1mail = (await db.query(`select email from auth.users where id = $1`, [C1])).rows[0].email
 const people = [

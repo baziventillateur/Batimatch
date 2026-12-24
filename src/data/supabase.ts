@@ -553,6 +553,11 @@ export function createSupabaseBackend(): Backend {
       const { error } = await sb.rpc('cprd_codes_set', { p_project: projectId, p_codes: normalizeCodes(codes) })
       if (error) throw error
     },
+    async projectLotList(projectId) {
+      const { data, error } = await sb.from('cprd_settings').select('codes').eq('project_id', projectId).maybeSingle()
+      if (error) throw error
+      return normalizeCodes(data?.codes).lots
+    },
     async cprdPreview(token) {
       const { data, error } = await sb.rpc('cprd_preview', { p_token: token })
       if (error) throw error

@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { DEFAULT_PARTIES, addDays, normalizeCodes, normalizePeople, normalizeRows, todayIso, type CprdPerson, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
+import { DEFAULT_PARTIES, addDays, findLotCode, isLotNumber, lotCodeLike, lotKey, normalizeCodes, normalizePeople, normalizeRows, todayIso, type CprdPerson, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -17,6 +17,7 @@ interface CprdStored {
   id: string
   project_id: string
   lot_id: string | null
+  lot_code?: string
   company_name: string
   company_email: string
   trigram: string
@@ -189,6 +190,26 @@ export function createMockBackend(): Backend {
     if (staff.length) return [...new Set(staff.map((t) => t.user_id!))]
     const p = db.projects.find((x) => x.id === s.project_id)
     return [...new Set([p?.owner_id, ...(db.cprdTeam ?? []).filter((t) => t.project_id === s.project_id && t.role === 'admin' && t.user_id).map((t) => t.user_id)].filter(Boolean) as string[])]
+  }
+  const cleanLotCode = (c: string | null | undefined) => (c ?? '').replace(/\s+/g, '').toUpperCase().slice(0, 12)
+  // Comme la base : un lot de consultation numéroté entre dans la liste des lots du projet s'il n'y est pas déjà
+  // (un nom sans numéro n'y entre pas) ; les entreprises du CPRD de ce lot s'y relient et suivent sa renumérotation
+  const listProjectLot = (lot: LotRow, renumbered: boolean) => {
+    const key = lotKey(lot.code)
+    if (!key) return
+    const cur = db.cprdSettings?.[lot.project_id] ?? { weekly: true, paused_until: null }
+    const codes = normalizeCodes(cur.codes)
+    let entry = findLotCode(codes.lots, lot.code)?.code
+    if (!entry) {
+      if (!isLotNumber(lot.code) || codes.lots.length >= 200) return
+      entry = lotCodeLike(lot.code, codes.lots)
+      const lots = [...codes.lots, { code: entry, label: (lot.name ?? '').trim().slice(0, 80) }]
+      db.cprdSettings = { ...(db.cprdSettings ?? {}), [lot.project_id]: { ...cur, codes: { ...(cur.codes ?? {}), lots } } }
+    }
+    for (const s of db.cprd ?? []) {
+      if (s.project_id === lot.project_id && !s.lot_id && s.lot_code && lotKey(s.lot_code) === key) s.lot_id = lot.id
+      if (renumbered && s.lot_id === lot.id && s.lot_code) s.lot_code = entry
+    }
   }
   const cleanContacts = (xs: string[]) => [...new Set(xs.map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))].slice(0, 10)
   // Contacts détaillés → adresses qui reçoivent des e-mails (interlocuteur principal d'abord) et adresse principale
@@ -556,13 +577,17 @@ export function createMockBackend(): Backend {
       guard(input.project_id)
       const row: LotRow = { id: input.id ?? uid(), created_at: now(), updated_at: now(), status: 'draft', ...input }
       db.lots.push(row)
+      listProjectLot(row, false)
       save()
       return delay(clone(row))
     },
     async updateLot(id, patch) {
       if (!isOwner(lotProject(id))) deny()
       guard(lotProject(id))
-      Object.assign(db.lots.find((l) => l.id === id)!, patch, { updated_at: now() })
+      const lot = db.lots.find((l) => l.id === id)!
+      const codeChange = 'code' in patch && lotKey(patch.code) !== lotKey(lot.code)
+      Object.assign(lot, patch, { updated_at: now() })
+      if (codeChange) listProjectLot(lot, true)
       save()
     },
     async deleteLot(id) {
@@ -1002,7 +1027,12 @@ export function createMockBackend(): Backend {
           ...clone(s),
           ged_url: s.ged_url ?? '',
           project_name: p.name,
-          lot_name: l ? (!l.name || (l.code ?? '').toLowerCase().includes(l.name.toLowerCase()) ? l.code : l.code ? `${l.code} – ${l.name}` : l.name) || null : null,
+          lot_code: s.lot_code ?? '',
+          lot_name: s.lot_code
+            ? [s.lot_code, normalizeCodes(db.cprdSettings?.[s.project_id]?.codes).lots.find((c) => c.code === s.lot_code)?.label || l?.name].filter(Boolean).join(' – ')
+            : l
+              ? (!l.name || (l.code ?? '').toLowerCase().includes(l.name.toLowerCase()) ? l.code : l.code ? `${l.code} – ${l.name}` : l.name) || null
+              : null,
           role: eg ? 'owner' : 'company',
           access: eg ? cprdRoleOf(s.project_id) ?? 'member' : 'company',
           token: eg ? s.token : null,
@@ -1037,7 +1067,7 @@ export function createMockBackend(): Backend {
       const fp = input.people ? fromPeople(input.people) : null
       const contacts = fp ? fp.contacts : cleanContacts(input.contacts ?? (input.company_email ? [input.company_email] : []))
       const s: CprdStored = {
-        id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: contacts[0] ?? '',
+        id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, lot_code: cleanLotCode(input.lot_code), company_name: input.company_name.trim(), company_email: contacts[0] ?? '',
         trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6, ged_url: input.ged_url ?? '',
         parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(), created_at: now(),
         contacts, lead_id: role === 'member' ? mine.id : (input.lead_id ?? mine.id), due_date: input.due_date ?? addDays(todayIso(), 14), weekly: true,
@@ -1063,6 +1093,7 @@ export function createMockBackend(): Backend {
         if (lead && (!t || t.project_id !== s.project_id)) throw new Error('cprd_lead')
       }
       const next = { ...patch }
+      if ('lot_code' in next) next.lot_code = cleanLotCode(next.lot_code)
       if (next.people) Object.assign(next, fromPeople(next.people))
       else if (next.contacts) {
         next.contacts = cleanContacts(next.contacts)
@@ -1242,6 +1273,10 @@ export function createMockBackend(): Backend {
       db.cprdSettings = { ...(db.cprdSettings ?? {}), [projectId]: { ...db.cprdSettings?.[projectId], weekly, paused_until: pausedUntil } }
       save()
       await delay(null)
+    },
+    async projectLotList(projectId) {
+      if (!cprdRoleOf(projectId)) deny()
+      return delay(clone(normalizeCodes(db.cprdSettings?.[projectId]?.codes).lots))
     },
     async setCprdCodes(projectId, codes) {
       if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')

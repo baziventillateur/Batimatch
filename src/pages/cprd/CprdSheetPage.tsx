@@ -364,7 +364,7 @@ export default function CprdSheetPage() {
   const defaultKind = filter.kinds.length === 1 && filter.kinds[0] ? (kindList.find((x) => x.key === filter.kinds[0])?.label ?? '') : ''
   // Lot de la fiche, s'il figure dans la codification : donné aux documents ajoutés
   const rowNos = useMemo(() => new Map(rows.map((r, i) => [r.id, i + 1])), [rows])
-  const sheetLot = sheet ? sheetLotCode(sheet.lot_name, sheet.codes?.lots ?? []) : ''
+  const sheetLot = sheet ? sheetLotCode(sheet.lot_name, sheet.codes?.lots ?? [], sheet.lot_code) : ''
   const ctx: GridCtx | null = useMemo(
     () =>
       sheet

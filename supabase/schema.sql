@@ -2543,6 +2543,82 @@ create table if not exists public.cprd_settings (
 -- Codification du projet : listes de codes (types de document, lots, niveaux) communes à toutes les entreprises
 alter table public.cprd_settings add column if not exists codes jsonb not null default '{}'::jsonb;
 
+-- Lots du projet : une seule liste pour la Consultation et le CPRD (codes.lots de la codification).
+-- Lot d'une entreprise du CPRD : une entrée de cette liste (lot_code), reliée au lot de consultation du même numéro (lot_id).
+alter table public.cprd_sheets add column if not exists lot_code text not null default '';
+
+-- Clé d'un lot pour rapprocher les écritures : « Lot 04 », « L04 », « LOT4 », « 04 » → « 4 » ; « VRD » → « VRD »
+create or replace function public.lot_key(p_code text)
+returns text
+language sql
+immutable
+set search_path = public
+as $$
+  select regexp_replace(regexp_replace(upper(regexp_replace(regexp_replace(coalesce(p_code, ''), '^\s*lot\M\s*(n°|no\M|n\.)?\s*', '', 'i'), '\s+', '', 'g')),
+                                       '^(LOT|L)(N°|NO|N\.?)?(?=[0-9])', ''), '^0+(?=[0-9])', '')
+$$;
+
+-- Un lot de consultation créé ou renuméroté entre dans la liste des lots du projet s'il n'y est pas déjà
+-- (écrit comme les autres : L24 si la liste dit L04 ; un nom sans numéro n'y entre pas). Les entreprises du CPRD
+-- de ce lot se relient à la consultation, et celles reliées à la consultation suivent son nouveau numéro.
+-- Une erreur ici ne bloque jamais l'enregistrement du lot.
+create or replace function public.lots_project_list()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_list jsonb;
+  v_key text := public.lot_key(new.code);
+  v_num text[];
+  v_prefix text;
+  v_width integer;
+  v_entry text;
+begin
+  if v_key = '' then return new; end if;
+  if tg_op = 'UPDATE' and public.lot_key(old.code) = v_key then return new; end if;
+  select coalesce(codes -> 'lots', '[]'::jsonb) into v_list from public.cprd_settings where project_id = new.project_id for update;
+  v_list := coalesce(v_list, '[]'::jsonb);
+  if jsonb_typeof(v_list) <> 'array' then return new; end if;
+  select c ->> 'code' into v_entry from jsonb_array_elements(v_list) c where public.lot_key(c ->> 'code') = v_key limit 1;
+  if v_entry is null then
+    if (v_key !~ '[0-9]' and v_key !~ '^[A-Z]{1,4}$') or jsonb_array_length(v_list) >= 200 then return new; end if;
+    v_num := regexp_match(v_key, '^([0-9]+)(.*)$');
+    if v_num is null then
+      v_entry := left(v_key, 12);
+    else
+      select t.m[1], length(t.m[2]) into v_prefix, v_width
+      from (select regexp_match(c ->> 'code', '^([A-Z]*)([0-9]+)') as m from jsonb_array_elements(v_list) c) t
+      where t.m is not null
+      group by t.m[1], length(t.m[2])
+      order by count(*) desc
+      limit 1;
+      v_entry := left(coalesce(v_prefix, 'LOT') || lpad(v_num[1], greatest(coalesce(v_width, 2), length(v_num[1])), '0') || v_num[2], 12);
+    end if;
+    insert into public.cprd_settings (project_id, codes, updated_at)
+    values (new.project_id, jsonb_build_object('lots', jsonb_build_array(jsonb_build_object('code', v_entry, 'label', left(trim(new.name), 80)))), now())
+    on conflict (project_id) do update
+      set codes = jsonb_set(coalesce(public.cprd_settings.codes, '{}'::jsonb), '{lots}',
+                            coalesce(public.cprd_settings.codes -> 'lots', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('code', v_entry, 'label', left(trim(new.name), 80)))),
+          updated_at = now();
+  end if;
+  update public.cprd_sheets set lot_id = new.id
+  where project_id = new.project_id and lot_id is null and lot_code <> '' and public.lot_key(lot_code) = v_key;
+  if tg_op = 'UPDATE' then
+    update public.cprd_sheets set lot_code = v_entry where lot_id = new.id and lot_code <> '' and lot_code <> v_entry;
+  end if;
+  return new;
+exception when others then
+  raise warning 'lots_project_list: %', sqlerrm;
+  return new;
+end;
+$$;
+revoke all on function public.lots_project_list() from public, anon, authenticated;
+drop trigger if exists lots_project_list on public.lots;
+create trigger lots_project_list after insert or update of code on public.lots
+  for each row execute function public.lots_project_list();
+
 -- E-mails du CPRD : file d'envoi et journal à la fois (en attente → envoyé, sauté ou en échec)
 create table if not exists public.cprd_mails (
   id uuid primary key default gen_random_uuid(),
@@ -2867,6 +2943,8 @@ begin
                             from jsonb_array_elements(new.people) with ordinality q(p, o) where p ->> 'notify' <> 'none'), '{}');
   new.company_email := coalesce((select p ->> 'email' from jsonb_array_elements(new.people) with ordinality q(p, o)
                                  order by (p -> 'main') is not null desc, o limit 1), '');
+  -- Lot choisi dans la liste des lots du projet : code court en capitales
+  new.lot_code := left(upper(regexp_replace(coalesce(new.lot_code, ''), '\s+', '', 'g')), 12);
 
   if auth.uid() is not null then
     if tg_op = 'INSERT' then
@@ -2917,8 +2995,8 @@ drop trigger if exists cprd_sheets_guard on public.cprd_sheets;
 create trigger cprd_sheets_guard before insert or update on public.cprd_sheets
   for each row execute function public.cprd_sheets_guard();
 
-grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
-grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
+grant insert (project_id, lot_id, lot_code, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
+grant update (lot_id, lot_code, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
 
 drop policy if exists cprd_sheets_select on public.cprd_sheets;
 create policy cprd_sheets_select on public.cprd_sheets for select to authenticated
@@ -2952,8 +3030,13 @@ as $$
     select jsonb_build_object(
       'id', s.id, 'project_id', s.project_id, 'project_name', p.name,
       'lot_id', s.lot_id,
-      'lot_name', nullif(trim(case when coalesce(l.name, '') = '' or position(lower(l.name) in lower(coalesce(l.code, ''))) > 0 then l.code
-                                   when coalesce(l.code, '') = '' then l.name else l.code || ' – ' || l.name end), ''),
+      'lot_code', s.lot_code,
+      -- Lot choisi dans la liste du projet : « L04 – Gros œuvre » ; sinon le lot de consultation (« Lot 05 – Menuiseries »)
+      'lot_name', case when s.lot_code <> '' then concat_ws(' – ', s.lot_code, nullif(coalesce(
+                    (select c ->> 'label' from public.cprd_settings st cross join lateral jsonb_array_elements(coalesce(st.codes -> 'lots', '[]'::jsonb)) c
+                     where st.project_id = s.project_id and c ->> 'code' = s.lot_code limit 1), l.name, ''), ''))
+                  else nullif(trim(case when coalesce(l.name, '') = '' or position(lower(l.name) in lower(coalesce(l.code, ''))) > 0 then l.code
+                                   when coalesce(l.code, '') = '' then l.name else l.code || ' – ' || l.name end), '') end,
       'company_name', s.company_name, 'company_email', s.company_email, 'trigram', s.trigram,
       'status', s.status, 'visa_weeks', s.visa_weeks, 'ged_url', s.ged_url, 'parties', s.parties, 'rows', s.rows,
       'version', s.version, 'updated_at', s.updated_at, 'created_at', s.created_at,

@@ -1,4 +1,4 @@
-import type { CprdCodes, CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdPerson, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
+import type { CprdCode, CprdCodes, CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdPerson, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
 import type { FileRow } from '../lib/files'
@@ -221,8 +221,8 @@ export interface Backend {
   // CPRD : calendrier prévisionnel de remise des documents
   /** Feuilles visibles (acheteur du projet ou entreprise invitée), ou une seule */
   listCprd(sheetId?: string): Promise<CprdSheet[]>
-  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; contacts?: string[]; people?: CprdPerson[]; lead_id?: string | null; helpers?: string[]; due_date?: string | null; lot_id?: string | null; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
-  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'contacts' | 'people' | 'due_date' | 'weekly' | 'lot_id' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'> & { lead_id: string | null; helpers: string[] }>): Promise<void>
+  createCprdSheet(input: { project_id: string; company_name: string; company_email?: string; contacts?: string[]; people?: CprdPerson[]; lead_id?: string | null; helpers?: string[]; due_date?: string | null; lot_id?: string | null; lot_code?: string; trigram?: string; visa_weeks?: number; ged_url?: string; parties?: CprdParty[]; rows?: CprdRow[] }): Promise<string>
+  updateCprdSheet(id: string, patch: Partial<Pick<CprdSheet, 'company_name' | 'company_email' | 'contacts' | 'people' | 'due_date' | 'weekly' | 'lot_id' | 'lot_code' | 'trigram' | 'visa_weeks' | 'ged_url' | 'parties'> & { lead_id: string | null; helpers: string[] }>): Promise<void>
   deleteCprdSheet(id: string): Promise<void>
   /** Enregistre les lignes ; refusé (cprd_conflict) si quelqu'un a enregistré depuis `version` ; renvoie la nouvelle version */
   saveCprdRows(id: string, rows: CprdRow[], version: number): Promise<number>
@@ -243,6 +243,8 @@ export interface Backend {
   setCprdSettings(projectId: string, weekly: boolean, pausedUntil: string | null): Promise<void>
   /** Codification du projet (types, lots, niveaux) : administrateurs du projet */
   setCprdCodes(projectId: string, codes: CprdCodes): Promise<void>
+  /** Liste des lots du projet (codification), partagée par la Consultation et le CPRD ; [] sans codification */
+  projectLotList(projectId: string): Promise<CprdCode[]>
   /** Aperçu d'un lien d'invitation, accessible sans compte */
   cprdPreview(token: string): Promise<{ company_name: string; project_name: string } | null>
   /** Rejoint la feuille du lien ; renvoie son identifiant */

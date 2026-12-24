@@ -74,6 +74,8 @@ export interface CprdSheet {
   project_id: string
   project_name: string
   lot_id: string | null
+  /** Lot choisi dans la liste des lots du projet (« L04 ») ; '' : lot de consultation seul, ou aucun */
+  lot_code?: string
   lot_name: string | null
   company_name: string
   company_email: string
@@ -420,13 +422,97 @@ export const CODE_PRESETS: Record<CodeList, CprdCode[]> = {
 }
 
 /** Lots du projet (Consultation) en codes : « Lot 08 » Étanchéité → LOT08 */
-export function lotCodes(lots: { code: string | null; name: string | null }[]): CprdCode[] {
-  return lots.flatMap((l) => {
-    const n = (l.code ?? '').match(/\d+/)?.[0]
-    const code = n ? `LOT${n.padStart(2, '0')}` : cleanCode(l.code ?? '')
-    return code ? [{ code, label: (l.name ?? '').trim().slice(0, 80) }] : []
-  })
+// ─── Lots du projet : une seule liste pour la Consultation et le CPRD ─────────────
+
+/** Clé d'un lot pour rapprocher les écritures : « Lot 04 », « L04 », « LOT4 », « 04 » → « 4 » ; « L10A » → « 10A » ; « VRD » → « VRD » */
+export function lotKey(code: string | null | undefined): string {
+  return String(code ?? '')
+    .replace(/^\s*lot\b\s*(?:n°|no\b|n\.)?\s*/i, '')
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/^(?:LOT|L)(?:N°|NO|N\.?)?(?=\d)/, '')
+    .replace(/^0+(?=\d)/, '')
 }
+/** Un numéro de lot plutôt qu'un nom : il a un chiffre, ou c'est un sigle de 4 lettres au plus (VRD, GO) */
+export const isLotNumber = (v: string | null | undefined) => {
+  const k = lotKey(v)
+  return /\d/.test(k) || /^[A-Z]{1,4}$/.test(k)
+}
+/** Texte comparé sans accents ni ligatures : « electricite » trouve Électricité, « gros oeuvre » Gros œuvre */
+export const foldText = (v: string) =>
+  v
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/œ/gi, 'oe')
+    .replace(/æ/gi, 'ae')
+    .toLowerCase()
+    .trim()
+/** Entrée de la liste des lots qui correspond à ce numéro (même lot écrit autrement), ou undefined */
+export const findLotCode = (list: CprdCode[], code: string | null | undefined) => {
+  const k = lotKey(code)
+  return k ? list.find((c) => lotKey(c.code) === k) : undefined
+}
+
+/**
+ * Code d'un nouveau lot écrit comme ceux de la liste du projet (« Lot 24 » → L24 si la liste dit L04, LOT24 si elle dit LOT04) ;
+ * LOT + 2 chiffres par défaut ; nettoyé tel quel s'il n'a pas de numéro (VRD).
+ */
+export function lotCodeLike(input: string, list: CprdCode[] = []): string {
+  const m = lotKey(input).match(/^(\d+)(.*)$/)
+  if (!m) return cleanCode(lotKey(input))
+  const styles = new Map<string, number>()
+  for (const c of list) {
+    const x = c.code.match(/^([A-Z]*)(\d+)/)
+    if (x) styles.set(`${x[1]}|${x[2].length}`, (styles.get(`${x[1]}|${x[2].length}`) ?? 0) + 1)
+  }
+  const [prefix, width] = ([...styles].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'LOT|2').split('|')
+  return cleanCode(`${prefix}${m[1].padStart(Number(width), '0')}${m[2]}`)
+}
+
+/**
+ * Numéro de lot saisi, tel qu'il sera enregistré : l'entrée de la liste qui lui correspond (« 4 » → L04, avec son nom),
+ * sinon écrit comme la liste s'il a un chiffre (« Lot 24 » → L24), sinon tel quel.
+ */
+export function settleLotCode(input: string, list: CprdCode[]): { code: string; entry?: CprdCode } {
+  const v = input.trim()
+  const entry = findLotCode(list, v)
+  if (entry) return { code: entry.code, entry }
+  return { code: /\d/.test(lotKey(v)) ? lotCodeLike(v, list) : v }
+}
+
+/** Lots des consultations en codes de la liste (écrits comme elle), sans ceux qu'elle a déjà */
+export function lotCodes(lots: { code: string | null; name: string | null }[], list: CprdCode[] = []): CprdCode[] {
+  const out: CprdCode[] = []
+  for (const l of lots) {
+    if (!isLotNumber(l.code) || findLotCode(list, l.code) || findLotCode(out, l.code)) continue
+    out.push({ code: lotCodeLike(l.code ?? '', list), label: (l.name ?? '').trim().slice(0, 80) })
+  }
+  return out
+}
+
+/** Lot du projet : une entrée de la liste (code, libellé), reliée à la consultation du même numéro s'il y en a une */
+export interface ProjectLot {
+  code: string
+  label: string
+  /** Consultation (lot de la DPGF) du même numéro */
+  lot_id: string | null
+  lot_name: string | null
+  /** Dans la liste des lots du projet (sinon : consultation pas encore rangée dans la liste) */
+  listed: boolean
+}
+/** La liste des lots du projet, chaque entrée reliée à sa consultation, puis les consultations sans entrée dans la liste */
+export function projectLots(list: CprdCode[], lots: { id: string; code: string | null; name: string | null }[]): ProjectLot[] {
+  const used = new Set<string>()
+  const out: ProjectLot[] = list.map((c) => {
+    const l = lots.find((x) => !used.has(x.id) && lotKey(x.code) && lotKey(x.code) === lotKey(c.code))
+    if (l) used.add(l.id)
+    return { code: c.code, label: c.label || l?.name || '', lot_id: l?.id ?? null, lot_name: l?.name ?? null, listed: true }
+  })
+  for (const l of lots) if (!used.has(l.id)) out.push({ code: (l.code ?? '').trim(), label: (l.name ?? '').trim(), lot_id: l.id, lot_name: l.name, listed: false })
+  return out
+}
+/** « L04 – Gros œuvre » */
+export const projectLotText = (l: { code: string; label: string }) => [l.code, l.label].filter(Boolean).join(' – ')
 
 export const CODE_LISTS: { key: CodeList; title: string; icon: string; hint: string; placeholder: string }[] = [
   { key: 'types', title: 'Types de document', icon: '📄', hint: 'Proposés dans la colonne Type', placeholder: 'PLA Plan, COFF Coffrage…' },
@@ -461,13 +547,16 @@ export const FIELD_PRESETS: { label: string; icon: string; mode: 'fixed' | 'list
  * Code du lot de la fiche (« 11 – Plomberie » → LOT11), s'il figure dans la codification :
  * c'est le lot donné d'office aux documents ajoutés
  */
-export function sheetLotCode(lotName: string | null | undefined, lots: CprdCode[]): string {
-  if (!lotName?.trim() || !lots.length) return ''
+/** Code de la liste pour le lot d'une fiche : son lot choisi (lot_code), sinon rapproché de son nom (« 11 – Plomberie ») */
+export function sheetLotCode(lotName: string | null | undefined, lots: CprdCode[], lotCode?: string | null): string {
+  if (!lots.length) return ''
+  const own = findLotCode(lots, lotCode)
+  if (own) return own.code
+  if (!lotName?.trim()) return ''
   const [code, ...rest] = lotName.split(' – ')
   const name = rest.join(' – ').trim().toLowerCase()
-  const guess = lotCodes([{ code: code.trim(), name: '' }])[0]?.code
   return (
-    lots.find((c) => c.code === guess)?.code ??
+    findLotCode(lots, code.trim())?.code ??
     lots.find((c) => c.code === cleanCode(lotName))?.code ??
     lots.find((c) => c.label && (c.label.toLowerCase() === name || c.label.toLowerCase() === lotName.trim().toLowerCase()))?.code ??
     ''
@@ -730,7 +819,8 @@ function asFile(v: unknown): CprdFile | null {
 }
 
 /** « Lot 05 – Menuiseries » : on n'ajoute « Lot » que si le code ne le porte pas déjà */
-export const lotText = (lotName: string) => (/^lot\b/i.test(lotName.trim()) ? lotName.trim() : `Lot ${lotName.trim()}`)
+/** « Lot 11 – Plomberie » ; « L04 – Gros œuvre » ou « LOT04 – … » restent tels quels (pas de « Lot L04 ») */
+export const lotText = (lotName: string) => (/^lot\b|^(?:lot|l)\s*(?:n°)?\s*\d/i.test(lotName.trim()) ? lotName.trim() : `Lot ${lotName.trim()}`)
 
 // ─── Lien d'une ligne ────────────────────────────────────────────────────────
 /** Lien saisi ou collé : « www.site.fr/x » devient « https://www.site.fr/x » ; un texte qui n'est pas une adresse reste tel quel */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, fullRef, fullRefParts, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, fullRef, fullRefParts, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, lotKey, findLotCode, lotCodeLike, projectLots, isLotNumber, foldText, lotText, settleLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -201,6 +201,39 @@ describe('annuler / rétablir et lot de la fiche', () => {
     expect(sheetLotCode('08 – Étanchéité', lots)).toBe('')
     expect(sheetLotCode(null, lots)).toBe('')
     expect(codesUsage([{ ...a, lot: 'LOT11' }, b], 'lot', 'LOT11')).toBe(1)
+  })
+  it('une seule liste de lots pour la Consultation et le CPRD', () => {
+    // Le même lot, écrit de plusieurs façons
+    expect(['Lot 04', 'L04', 'LOT4', '04', 'lot n°4', 'Lot N° 04'].map(lotKey)).toEqual(['4', '4', '4', '4', '4', '4'])
+    expect([lotKey('L10A'), lotKey('VRD'), lotKey('Lot VRD'), lotKey('L00'), lotKey(''), lotKey(null)]).toEqual(['10A', 'VRD', 'VRD', '0', '', ''])
+    expect(['L24', 'Lot VRD', 'GO', 'Électricité', 'gros oeuvre', ''].map(isLotNumber)).toEqual([true, true, true, false, false, false])
+    expect(foldText(' Gros Œuvre ')).toBe('gros oeuvre')
+    expect(lotText('L04 – Gros œuvre')).toBe('L04 – Gros œuvre')
+    expect(lotText('LOT04 – GO')).toBe('LOT04 – GO')
+    expect(lotText('11 – Plomberie')).toBe('Lot 11 – Plomberie')
+    const list = [{ code: 'L00', label: 'Généralités' }, { code: 'L04', label: 'Gros œuvre' }, { code: 'L08', label: '' }]
+    expect(findLotCode(list, 'Lot 4')?.code).toBe('L04')
+    expect(findLotCode(list, 'Lot 5')).toBeUndefined()
+    // Un nouveau lot s'écrit comme ceux de la liste
+    expect([lotCodeLike('Lot 24', list), lotCodeLike('3', list), lotCodeLike('vrd', list), lotCodeLike('Lot VRD', list), lotCodeLike('Lot 8', [])]).toEqual(['L24', 'L03', 'VRD', 'VRD', 'LOT08'])
+    // Saisie réglée à l'enregistrement : l'entrée de la liste, sinon écrite comme elle, sinon telle quelle
+    expect(settleLotCode('4', list)).toEqual({ code: 'L04', entry: list[1] })
+    expect(settleLotCode(' Lot 24 ', list)).toEqual({ code: 'L24' })
+    expect(settleLotCode('Électricité', list)).toEqual({ code: 'Électricité' })
+    expect(lotCodes([{ code: 'Lot 04', name: 'GO' }, { code: 'Lot 12', name: 'Peinture' }, { code: '12', name: 'doublon' }], list)).toEqual([{ code: 'L12', label: 'Peinture' }])
+    // Chaque entrée reliée à la consultation du même numéro ; les consultations hors liste à la suite
+    const cons = [{ id: 'c8', code: 'Lot 08', name: 'Étanchéité' }, { id: 'c9', code: 'Lot 9', name: 'Menuiseries' }, { id: 'cx', code: '', name: 'Divers' }]
+    expect(projectLots(list, cons)).toEqual([
+      { code: 'L00', label: 'Généralités', lot_id: null, lot_name: null, listed: true },
+      { code: 'L04', label: 'Gros œuvre', lot_id: null, lot_name: null, listed: true },
+      { code: 'L08', label: 'Étanchéité', lot_id: 'c8', lot_name: 'Étanchéité', listed: true },
+      { code: 'Lot 9', label: 'Menuiseries', lot_id: 'c9', lot_name: 'Menuiseries', listed: false },
+      { code: '', label: 'Divers', lot_id: 'cx', lot_name: 'Divers', listed: false },
+    ])
+    // Lot d'une fiche : le lot choisi d'abord, sinon rapproché de son nom, quelle que soit l'écriture
+    expect(sheetLotCode('Lot 08 – Étanchéité', list)).toBe('L08')
+    expect(sheetLotCode('Lot 08 – Étanchéité', list, 'L04')).toBe('L04')
+    expect(sheetLotCode(null, list, 'Lot 0')).toBe('L00')
   })
 })
 

@@ -16,6 +16,9 @@ import { Button, CompanyLogo, Dialog, Segmented, EmptyState, ErrorBox, Field, Lo
 import { ProjectForm } from './Home'
 import { Dossier } from '../components/Dossier'
 import { PendingFiles } from '../components/PendingFiles'
+import { LOT_CODE_INFO, LotCodeField, useProjectLots } from '../components/LotCodeField'
+import { InfoTip } from './cprd/IndiceDialog'
+import { findLotCode, settleLotCode, type CprdCode } from '../lib/cprd'
 import { useUploads } from '../lib/uploads'
 import { useProjectContext } from '../lib/projectContext'
 import { ask, notice } from '../components/confirm'
@@ -58,6 +61,8 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
   // Le bouton CPRD du bandeau ouvre le CPRD de ce projet
   const setCtx = useProjectContext((x) => x.set)
   useEffect(() => setCtx({ pid: b.project.id, name: b.project.name, consult: true, cprd: true }), [b.project.id, b.project.name, setCtx])
+  // Liste des lots du projet (la même que le CPRD) : les numéros des lots s'y lisent comme dans la codification (11 → L11)
+  const lotList = useProjectLots(b.project.id, b.lots).list
   const [editing, setEditing] = useState(false)
   const [addingLot, setAddingLot] = useState(false)
   const [lockMode, setLockMode] = useState<LockMode>(null)
@@ -229,7 +234,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
         ) : (
           <ul className="panel">
             {b.lots.map((lot) => (
-              <LotRow key={lot.id} b={b} lotId={lot.id} reload={reload} />
+              <LotRow key={lot.id} b={b} lotId={lot.id} lotList={lotList} reload={reload} />
             ))}
           </ul>
         )}
@@ -249,6 +254,7 @@ function BuyerProject({ b, reload }: { b: ProjectBundle; reload: () => void }) {
         onClose={() => setAddingLot(false)}
         projectId={b.project.id}
         position={b.lots.length}
+        lots={b.lots}
         onCreated={(id, withFiles) => nav(`/p/${b.project.id}/l/${id}/${withFiles ? 'dossier' : 'dpgf'}`)}
       />
     </div>
@@ -333,7 +339,7 @@ function LotSignal({ kind, className }: { kind: LotSignalKind; className?: strin
   )
 }
 
-function LotRow({ b, lotId, reload }: { b: ProjectBundle; lotId: string; reload: () => void }) {
+function LotRow({ b, lotId, lotList, reload }: { b: ProjectBundle; lotId: string; lotList: CprdCode[]; reload: () => void }) {
   const lot = b.lots.find((l) => l.id === lotId)!
   const status: LotStatus = lot.status ?? 'published'
   const access = b.access.filter((a) => a.lot_id === lotId)
@@ -381,7 +387,7 @@ function LotRow({ b, lotId, reload }: { b: ProjectBundle; lotId: string; reload:
         <span className="min-w-0">
           <span className={cx('block truncate text-[1.0625rem] font-semibold', dim && 'text-ink-2')}>{lot.name || 'Lot sans nom'}</span>
           <span className="block truncate text-[0.8438rem] text-ink-3">
-            {[lot.code, `${lineItemsCount(lot.items)} ligne${lineItemsCount(lot.items) > 1 ? 's' : ''}`].filter(Boolean).join(', ')}
+            {[findLotCode(lotList, lot.code)?.code ?? lot.code, `${lineItemsCount(lot.items)} ligne${lineItemsCount(lot.items) > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}
           </span>
         </span>
         <span className="text-right text-[0.875rem] md:text-left">
@@ -814,23 +820,41 @@ export function LotForm({
   onClose,
   projectId,
   position,
+  lots,
   onCreated,
 }: {
   open: boolean
   onClose: () => void
   projectId: string
   position: number
+  /** Lots de consultation du projet : un numéro déjà pris est signalé */
+  lots?: { id: string; code: string; name: string }[]
   onCreated: (id: string, withFiles: boolean) => void
 }) {
   return (
     <Dialog open={open} onClose={onClose} title="Nouveau lot">
-      {open && <LotFormBody onClose={onClose} projectId={projectId} position={position} onCreated={onCreated} />}
+      {open && <LotFormBody onClose={onClose} projectId={projectId} position={position} lots={lots} onCreated={onCreated} />}
     </Dialog>
   )
 }
 
-function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () => void; projectId: string; position: number; onCreated: (id: string, withFiles: boolean) => void }) {
+function LotFormBody({
+  onClose,
+  projectId,
+  position,
+  lots,
+  onCreated,
+}: {
+  onClose: () => void
+  projectId: string
+  position: number
+  lots?: { id: string; code: string; name: string }[]
+  onCreated: (id: string, withFiles: boolean) => void
+}) {
   const [f, setF] = useState({ name: '', code: '', due: '', budget: null as number | null })
+  // Liste des lots du projet (la même que le CPRD) : choisir un lot reprend son nom tant qu'on ne l'a pas changé
+  const project = useProjectLots(projectId, lots)
+  const [autoName, setAutoName] = useState('')
   const [pending, setPending] = useState<{ file: File; folder: string }[]>([])
   const addUploads = useUploads((s) => s.add)
   const [busy, setBusy] = useState(false)
@@ -843,7 +867,9 @@ function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () 
         setBusy(true)
         setError(null)
         try {
-          const lot = await api.createLot({ project_id: projectId, name: f.name.trim(), code: f.code.trim(), due_date: f.due || null, description: '', items: [], position })
+          // Numéro tapé sans être choisi : réglé comme dans la liste (« 4 » → L04, « Lot 24 » → L24)
+          const code = f.code.trim() ? settleLotCode(f.code, project.list).code : ''
+          const lot = await api.createLot({ project_id: projectId, name: f.name.trim(), code, due_date: f.due || null, description: '', items: [], position })
           await api.upsertLotPrivate({ lot_id: lot.id, budget: f.budget, budget_prices: {}, settings: DEFAULT_SETTINGS, awarded_offer_id: null })
           // Les pièces jointes partent en tâche de fond ; leur progression s'affiche dans le dossier du lot
           if (pending.length) addUploads(projectId, lot.id, pending)
@@ -854,12 +880,29 @@ function LotFormBody({ onClose, projectId, position, onCreated }: { onClose: () 
         }
       }}
     >
-      <Field label="Nom du lot" htmlFor="l-name">
-        <input id="l-name" className="field" required autoFocus placeholder="Ex. Gros œuvre" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <Field label="Numéro du lot" htmlFor="l-code" info={<InfoTip>{LOT_CODE_INFO}</InfoTip>}>
+        <LotCodeField
+          id="l-code"
+          autoFocus
+          value={f.code}
+          list={project.list}
+          lots={project.lots}
+          projectId={projectId}
+          onChange={(code, entry, created) => {
+            // Nom repris du lot choisi tant qu'on ne l'a pas changé ; un autre numéro efface ce nom repris
+            let name = f.name
+            let auto = autoName
+            if (entry?.label && (!f.name.trim() || f.name === autoName)) name = auto = entry.label
+            else if (!entry && autoName && f.name === autoName) name = auto = ''
+            setAutoName(auto)
+            setF({ ...f, code, name })
+            if (created) setTimeout(() => document.getElementById('l-name')?.focus(), 0)
+          }}
+        />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Numéro du lot" htmlFor="l-code">
-          <input id="l-code" className="field" placeholder="Ex. Lot 04" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
+        <Field label="Nom du lot" htmlFor="l-name">
+          <input id="l-name" className="field" required placeholder="Ex. Gros œuvre" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </Field>
         <Field label="Date de rendu des offres" htmlFor="l-due">
           <input id="l-due" type="date" min={todayIso()} className="field" value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })} />

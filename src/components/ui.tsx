@@ -108,21 +108,33 @@ export function useAutoSelect() {
 export function Field({
   label,
   hint,
+  info,
   children,
   className,
   htmlFor,
 }: {
   label: string
   hint?: ReactNode
+  /** À côté du nom (hors de l'étiquette) : un bouton ⓘ d'explication */
+  info?: ReactNode
   children: ReactNode
   className?: string
   htmlFor?: string
 }) {
   return (
     <div className={cx('flex flex-col gap-1.5', className)}>
-      <label htmlFor={htmlFor} className="text-[0.8438rem] font-medium text-ink-2">
-        {label}
-      </label>
+      {info ? (
+        <span className="flex items-start gap-1">
+          <label htmlFor={htmlFor} className="text-[0.8438rem] font-medium text-ink-2">
+            {label}
+          </label>
+          {info}
+        </span>
+      ) : (
+        <label htmlFor={htmlFor} className="text-[0.8438rem] font-medium text-ink-2">
+          {label}
+        </label>
+      )}
       {children}
       {hint && <p className="text-[0.7812rem] leading-snug text-ink-3">{hint}</p>}
     </div>
