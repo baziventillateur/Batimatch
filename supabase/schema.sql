@@ -2379,6 +2379,7 @@ begin
       raise exception 'cprd_forbidden';
     end if;
     if p_status = 'validated' or v.status = 'validated' then raise exception 'cprd_forbidden'; end if;
+    if public.cprd_readonly(p_sheet) then raise exception 'cprd_readonly'; end if;
   end if;
   if v.status = p_status then return; end if;
   update public.cprd_sheets set status = p_status, updated_by = auth.uid() where id = p_sheet;
@@ -2511,6 +2512,25 @@ alter table public.cprd_sheets add column if not exists weekly boolean not null 
 alter table public.cprd_sheets add column if not exists company_seen_at timestamptz;
 alter table public.cprd_sheets drop constraint if exists cprd_sheets_contacts_check;
 alter table public.cprd_sheets add constraint cprd_sheets_contacts_check check (cardinality(contacts) <= 10);
+-- Contacts détaillés de l'entreprise : [{ email, first_name, last_name, phone, role, notify: all|key|none, access: edit|read, main }] ;
+-- contacts (adresses qui reçoivent des e-mails, l'interlocuteur principal d'abord) et company_email en sont tirés
+alter table public.cprd_sheets add column if not exists people jsonb not null default '[]'::jsonb;
+
+-- Contact de l'entreprise en lecture seule : son compte (repéré par son e-mail) consulte et commente sans modifier
+create or replace function public.cprd_readonly(p_sheet uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select not public.cprd_is_owner(p_sheet) and exists (
+    select 1 from public.cprd_sheets s cross join lateral jsonb_array_elements(s.people) p(x)
+    where s.id = p_sheet and p.x ->> 'access' = 'read'
+      and lower(p.x ->> 'email') = (select lower(u.email) from auth.users u where u.id = auth.uid()))
+$$;
+revoke all on function public.cprd_readonly(uuid) from public, anon;
+grant execute on function public.cprd_readonly(uuid) to authenticated;
 alter table public.cprd_sheets drop constraint if exists cprd_sheets_helpers_check;
 alter table public.cprd_sheets add constraint cprd_sheets_helpers_check check (cardinality(helpers) <= 20);
 
@@ -2816,7 +2836,37 @@ begin
       group by lower(trim(x))
     ) c), '{}');
   if cardinality(new.contacts) > 10 then raise exception 'cprd_contacts'; end if;
-  new.company_email := coalesce(new.contacts[1], '');
+  -- Contacts détaillés : un client qui n'envoie que des adresses (ancienne version) les reconstruit, en gardant les fiches connues
+  if jsonb_typeof(new.people) is distinct from 'array' then new.people := '[]'::jsonb; end if;
+  if (tg_op = 'INSERT' and jsonb_array_length(new.people) = 0)
+     or (tg_op = 'UPDATE' and new.people is not distinct from old.people
+         and (new.contacts is distinct from old.contacts or (jsonb_array_length(new.people) = 0 and cardinality(new.contacts) > 0))) then
+    new.people := coalesce((
+      select jsonb_agg(coalesce((select p from jsonb_array_elements(case when tg_op = 'UPDATE' then old.people else '[]'::jsonb end) p
+                                 where lower(p ->> 'email') = c limit 1), jsonb_build_object('email', c)) order by o)
+      from unnest(new.contacts) with ordinality u(c, o)), '[]'::jsonb);
+  end if;
+  new.people := coalesce((
+    select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+             'email', d.email,
+             'first_name', nullif(left(trim(regexp_replace(coalesce(d.x ->> 'first_name', ''), '\s+', ' ', 'g')), 60), ''),
+             'last_name', nullif(left(trim(regexp_replace(coalesce(d.x ->> 'last_name', ''), '\s+', ' ', 'g')), 60), ''),
+             'phone', nullif(left(trim(regexp_replace(coalesce(d.x ->> 'phone', ''), '[^0-9+ .()-]', '', 'g')), 30), ''),
+             'role', nullif(left(trim(regexp_replace(coalesce(d.x ->> 'role', ''), '\s+', ' ', 'g')), 60), ''),
+             'notify', case when d.x ->> 'notify' in ('key', 'none') then d.x ->> 'notify' else 'all' end,
+             'access', case when d.x ->> 'access' = 'read' then 'read' else 'edit' end,
+             'main', case when d.x -> 'main' = 'true'::jsonb then true end)) order by d.o)
+    from (select distinct on (lower(trim(x ->> 'email'))) lower(trim(x ->> 'email')) as email, x, o
+          from jsonb_array_elements(new.people) with ordinality p(x, o)
+          where jsonb_typeof(x) = 'object' and lower(trim(coalesce(x ->> 'email', ''))) ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+            and char_length(trim(x ->> 'email')) <= 200
+          order by lower(trim(x ->> 'email')), o) d), '[]'::jsonb);
+  if jsonb_array_length(new.people) > 10 then raise exception 'cprd_contacts'; end if;
+  -- Adresses qui reçoivent des e-mails (l'interlocuteur principal d'abord) et adresse principale de l'entreprise
+  new.contacts := coalesce((select array_agg(p ->> 'email' order by (p -> 'main') is not null desc, o)
+                            from jsonb_array_elements(new.people) with ordinality q(p, o) where p ->> 'notify' <> 'none'), '{}');
+  new.company_email := coalesce((select p ->> 'email' from jsonb_array_elements(new.people) with ordinality q(p, o)
+                                 order by (p -> 'main') is not null desc, o limit 1), '');
 
   if auth.uid() is not null then
     if tg_op = 'INSERT' then
@@ -2867,8 +2917,8 @@ drop trigger if exists cprd_sheets_guard on public.cprd_sheets;
 create trigger cprd_sheets_guard before insert or update on public.cprd_sheets
   for each row execute function public.cprd_sheets_guard();
 
-grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, helpers, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
-grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, helpers, contacts, due_date, weekly) on public.cprd_sheets to authenticated;
+grant insert (project_id, lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, rows, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
+grant update (lot_id, company_name, company_email, trigram, visa_weeks, ged_url, parties, lead_id, helpers, contacts, people, due_date, weekly) on public.cprd_sheets to authenticated;
 
 drop policy if exists cprd_sheets_select on public.cprd_sheets;
 create policy cprd_sheets_select on public.cprd_sheets for select to authenticated
@@ -2913,6 +2963,10 @@ as $$
       'members', (select count(*) from public.cprd_members m where m.sheet_id = s.id),
       'due_date', s.due_date,
       'contacts', case when eg then to_jsonb(s.contacts) else '[]'::jsonb end,
+      'people', case when eg then s.people end,
+      -- Comptes entrés dans le CPRD de l'entreprise (leurs e-mails), pour l'équipe
+      'joined', case when eg then (select coalesce(jsonb_agg(lower(u.email)), '[]'::jsonb) from public.cprd_members m join auth.users u on u.id = m.user_id where m.sheet_id = s.id) end,
+      'readonly', case when eg then false else public.cprd_readonly(s.id) end,
       'weekly', s.weekly,
       'company_seen_at', case when eg then s.company_seen_at end,
       'lead', (select jsonb_build_object('id', t.id, 'email', t.email, 'user_id', t.user_id,
@@ -3371,6 +3425,7 @@ begin
   select * into v from public.cprd_sheets where id = p_sheet for update;
   if not found then raise exception 'cprd_missing'; end if;
   if not public.cprd_can(p_sheet) then raise exception 'cprd_forbidden'; end if;
+  if public.cprd_readonly(p_sheet) then raise exception 'cprd_readonly'; end if;
   if v.version <> p_version then raise exception 'cprd_conflict'; end if;
   if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 2000 or pg_column_size(p_rows) > 3000000 then
     raise exception 'cprd_too_big';
@@ -3443,6 +3498,7 @@ begin
       raise exception 'cprd_forbidden';
     end if;
     if p_status = 'validated' or v.status = 'validated' then raise exception 'cprd_forbidden'; end if;
+    if public.cprd_readonly(p_sheet) then raise exception 'cprd_readonly'; end if;
   end if;
   if v.status = p_status then return; end if;
   if v_eg and p_status = 'draft' and char_length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'cprd_reason'; end if;

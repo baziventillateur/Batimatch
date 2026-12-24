@@ -96,8 +96,14 @@ export interface CprdSheet {
   created_at?: string
   /** Date de remise du CPRD demandée à l'entreprise */
   due_date?: string | null
-  /** Adresses de l'entreprise (équipe seulement) */
+  /** Adresses de l'entreprise qui reçoivent des e-mails (équipe seulement) */
   contacts?: string[]
+  /** Contacts de l'entreprise : nom, fonction, e-mails reçus, droit sur le CPRD (équipe seulement) */
+  people?: CprdPerson[]
+  /** Comptes qui ont rejoint le CPRD de l'entreprise (leurs e-mails, équipe seulement) */
+  joined?: string[]
+  /** Contact de l'entreprise en lecture seule : il consulte (et commente) sans modifier */
+  readonly?: boolean
   /** Relance du lundi active pour cette entreprise */
   weekly?: boolean
   /** Dernière action de l'entreprise (lien ouvert, enregistrement, envoi) */
@@ -1197,4 +1203,83 @@ export function duplicateRefs(rows: CprdRow[], replaced: { has: (id: string) => 
   const seen = new Map<string, number>()
   for (const r of rows) if (isDoc(r) && !replaced.has(r.id) && r.ref.trim()) seen.set(r.ref.trim().toUpperCase(), (seen.get(r.ref.trim().toUpperCase()) ?? 0) + 1)
   return new Set([...seen].filter(([, n]) => n > 1).map(([ref]) => ref))
+}
+
+// ─── Contacts de l'entreprise : une fiche par personne (nom, fonction, e-mails reçus, droit sur le CPRD) ───
+
+/** E-mails reçus : tout (relances, points…), l'essentiel (invitation, validation, à reprendre, refus de visa) ou rien */
+export type NotifyLevel = 'all' | 'key' | 'none'
+export interface CprdPerson {
+  email: string
+  first_name?: string
+  last_name?: string
+  phone?: string
+  /** Fonction : chargé d'affaires, conducteur de travaux… */
+  role?: string
+  notify: NotifyLevel
+  /** Droit sur le CPRD une fois connecté : modifier, ou lecture seule */
+  access: 'edit' | 'read'
+  /** Interlocuteur principal : en tête des destinataires */
+  main?: boolean
+}
+export const PEOPLE_MAX = 10
+export const PERSON_ROLES = ['Chargé d’affaires', 'Conducteur de travaux', 'Ingénieur études', 'Dessinateur / BE', 'Directeur', 'Assistant(e)']
+export const NOTIFY_LEVELS: { value: NotifyLevel; icon: string; label: string; hint: string }[] = [
+  { value: 'all', icon: '🔔', label: 'Tout', hint: 'Invitation, points, relances du lundi, validation, refus de visa' },
+  { value: 'key', icon: '⚡', label: 'L’essentiel', hint: 'Invitation, validation, « à reprendre » et refus de visa ; pas de relances' },
+  { value: 'none', icon: '🔕', label: 'Aucun', hint: 'Aucun e-mail (il garde son accès s’il est connecté)' },
+]
+const MAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+export const isEmail = (v: string) => MAIL.test(v.trim()) && v.trim().length <= 200
+
+/** Contacts relus : e-mails valides sans doublon, champs bornés, un seul interlocuteur principal ; sinon tirés des anciennes adresses */
+export function normalizePeople(raw: unknown, fallback: string[] = []): CprdPerson[] {
+  const src = Array.isArray(raw) && raw.length ? raw : fallback.map((email) => ({ email }))
+  const seen = new Set<string>()
+  const out: CprdPerson[] = []
+  for (const x of src) {
+    if (!x || typeof x !== 'object') continue
+    const o = x as Record<string, unknown>
+    const email = String(o.email ?? '').trim().toLowerCase()
+    if (!isEmail(email) || seen.has(email)) continue
+    seen.add(email)
+    const text = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max) || undefined
+    out.push({
+      email,
+      first_name: text(o.first_name, 60),
+      last_name: text(o.last_name, 60),
+      phone: text(String(o.phone ?? '').replace(/[^0-9+ .()-]/g, ''), 30),
+      role: text(o.role, 60),
+      notify: o.notify === 'key' || o.notify === 'none' ? o.notify : 'all',
+      access: o.access === 'read' ? 'read' : 'edit',
+      ...(o.main === true && !out.some((p) => p.main) ? { main: true } : {}),
+    })
+  }
+  return out.slice(0, PEOPLE_MAX)
+}
+
+/** Nom affiché d'un contact : « Pierre Chicois », sinon son e-mail */
+export const personLabel = (p: CprdPerson) => [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email
+
+/** Prénom et nom devinés d'une adresse « pierre.chicois@… » (rien si l'adresse n'en dit pas assez) */
+export function guessName(email: string): { first_name?: string; last_name?: string } {
+  const local = email.split('@')[0] ?? ''
+  const parts = local.split(/[._-]+/).filter((x) => /^[a-zà-ÿ]{2,}$/i.test(x))
+  if (parts.length !== 2) return {}
+  const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()
+  return { first_name: cap(parts[0]), last_name: cap(parts[1]) }
+}
+
+/** Saisie rapide : « Pierre Chicois <p.chicois@ideum.fr>, t.espeche@ideum.fr » → contacts (noms devinés si possible) */
+export function parsePeople(text: string): CprdPerson[] {
+  const out: CprdPerson[] = []
+  for (const chunk of text.split(/[,;\n]+/)) {
+    const m = chunk.match(/^\s*(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/)
+    const email = (m ? m[2] : chunk).trim().toLowerCase()
+    if (!isEmail(email)) continue
+    const named = m?.[1]?.trim().split(/\s+/) ?? []
+    const names = named.length >= 2 ? { first_name: named[0], last_name: named.slice(1).join(' ') } : guessName(email)
+    out.push({ email, ...names, notify: 'all', access: 'edit' })
+  }
+  return out
 }

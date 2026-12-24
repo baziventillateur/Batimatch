@@ -693,4 +693,39 @@ assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id]))
 await fails(B, `select public.cprd_codes_set('${cprdProject}', '{"types": "PLA"}'::jsonb)`, 'liste mal formée')
 console.log('✓ CPRD codification : administrateur seul, lue par l’entreprise, codes nettoyés')
 
+// Contacts détaillés de l'entreprise : nettoyés, e-mails reçus et droit sur le CPRD
+const c1mail = (await db.query(`select email from auth.users where id = $1`, [C1])).rows[0].email
+const people = [
+  { email: ' Directeur@Carrelages.fr ', first_name: ' Jean ', last_name: 'Dupont', role: 'Directeur', notify: 'none', access: 'edit' },
+  { email: c1mail.toUpperCase(), first_name: 'Chloé', phone: '06 12 34 56 78<script>', notify: 'key', access: 'read', main: true },
+  { email: 'pas-une-adresse', first_name: 'X' },
+  { email: 'directeur@carrelages.fr', first_name: 'doublon' },
+]
+await as(B, `update public.cprd_sheets set people = $2::jsonb where id = $1`, [sheet5.id, JSON.stringify(people)])
+const pst = (await db.query(`select people, contacts, company_email from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0]
+assert.deepEqual(pst.people, [
+  { email: 'directeur@carrelages.fr', first_name: 'Jean', last_name: 'Dupont', role: 'Directeur', notify: 'none', access: 'edit' },
+  { email: c1mail.toLowerCase(), first_name: 'Chloé', phone: '06 12 34 56 78', notify: 'key', access: 'read', main: true },
+], 'contacts nettoyés, sans doublon')
+assert.deepEqual(pst.contacts, [c1mail.toLowerCase()], 'seuls ceux qui veulent des e-mails, interlocuteur principal d’abord')
+assert.equal(pst.company_email, c1mail.toLowerCase())
+const l6 = (await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0]
+assert.equal(l6.readonly, true, 'contact en lecture seule')
+assert.equal(l6.people ?? null, null, 'l’entreprise ne lit pas la fiche de ses contacts')
+const v6 = (await db.query(`select version from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].version
+await fails(C1, `select public.cprd_save('${sheet5.id}', '[]'::jsonb, ${v6})`, 'contact en lecture seule qui enregistre')
+await fails(C1, `select public.cprd_set_status('${sheet5.id}', 'draft')`, 'contact en lecture seule qui change le statut')
+const le = (await as(B, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0]
+assert.deepEqual(le.joined, [c1mail.toLowerCase()], 'l’équipe voit qui a rejoint')
+// Ancienne version : seules les adresses changent, les fiches connues sont gardées ; une sauvegarde ne vide rien
+await as(B, `update public.cprd_sheets set contacts = array['directeur@carrelages.fr', 'nouveau@carrelages.fr'] where id = $1`, [sheet5.id])
+const st2 = (await db.query(`select people, contacts from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0]
+assert.deepEqual(st2.people.map((p) => [p.email, p.first_name ?? null, p.notify]), [['directeur@carrelages.fr', 'Jean', 'none'], ['nouveau@carrelages.fr', null, 'all']])
+await db.exec(`alter table public.cprd_sheets disable trigger cprd_sheets_guard`)
+await db.query(`update public.cprd_sheets set people = '[]'::jsonb, contacts = array['ancien@carrelages.fr'] where id = $1`, [sheet5.id])
+await db.exec(`alter table public.cprd_sheets enable trigger cprd_sheets_guard`)
+await as(B, `select public.cprd_save($1, '[]'::jsonb, (select version from public.cprd_sheets where id = $1))`, [sheet5.id])
+assert.deepEqual((await db.query(`select contacts from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].contacts, ['ancien@carrelages.fr'], 'une feuille d’avant garde ses adresses')
+console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seule tenue')
+
 console.log('\nTous les tests de sécurité passent.')

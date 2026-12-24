@@ -88,6 +88,8 @@ export interface GridCtx {
   onToggleHistory: (rowId: string) => void
   /** PDF déposés sur la grille : sur une ligne, ou à côté (null) */
   onDropFiles: (files: File[], rowId: string | null) => void
+  /** Lecture seule (contact de l'entreprise sans droit de modifier) : toutes les cases sont figées */
+  readOnly?: boolean
   /** Sous un filtre : n° de chaque ligne dans le CPRD entier (la gouttière garde les n° d'origine) */
   rowNo?: Map<string, number>
 }
@@ -634,7 +636,7 @@ const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: 
 })
 
 // ─── Colonnes calculées ──────────────────────────────────────────────────────
-type StateData = Pick<GridCtx, 'parties' | 'today' | 'replaced' | 'onRediffuse'>
+type StateData = Pick<GridCtx, 'parties' | 'today' | 'replaced' | 'onRediffuse' | 'readOnly'>
 
 const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, StateData>) => {
   if (!isDoc(rowData)) return <span />
@@ -649,8 +651,10 @@ const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, 
     )
   }
   const { state, done, needed } = docState(rowData, columnData.parties, columnData.today)
-  const action =
-    !rowData.sent ? (
+  // Lecture seule : l'état se lit, sans bouton
+  const action = columnData.readOnly
+    ? null
+    : !rowData.sent ? (
       <button
         type="button"
         className="cprd-mini"
@@ -722,6 +726,7 @@ function HeadingMenu({ actions }: { actions: () => RowAction[] }) {
 function PopMenu({ label, className, actions, children }: { label: string; className: string; actions: () => RowAction[]; children: ReactNode }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const none = actions().length === 0
   useEffect(() => {
     if (!at) return
     const out = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setAt(null)
@@ -733,6 +738,7 @@ function PopMenu({ label, className, actions, children }: { label: string; class
       document.removeEventListener('keydown', key)
     }
   }, [at])
+  if (none) return <span className={className}>{children}</span>
   return (
     <>
       <button
@@ -1157,7 +1163,7 @@ export function CprdGrid({
         title: head('state', 'État'),
         ...size('state'),
         component: StateCell as never,
-        columnData: { parties: ctx.parties, today: ctx.today, replaced: ctx.replaced, onRediffuse: ctx.onRediffuse } satisfies StateData,
+        columnData: { parties: ctx.parties, today: ctx.today, replaced: ctx.replaced, onRediffuse: ctx.onRediffuse, readOnly: ctx.readOnly } satisfies StateData,
         disableKeys: true,
         keepFocus: false,
         copyValue: ({ rowData }) => docState(rowData, ctx.parties, ctx.today).state,
@@ -1219,7 +1225,7 @@ export function CprdGrid({
     return cols.map((c) => {
       const base = c.disabled
       const own = c.id === 'title'
-      const off = (r: CprdRow | undefined) => !r || replaced.has(r.id) || (!own && !!r.heading)
+      const off = (r: CprdRow | undefined) => !r || ctx.readOnly || replaced.has(r.id) || (!own && !!r.heading)
       return {
         ...c,
         disabled:
@@ -1236,7 +1242,7 @@ export function CprdGrid({
             : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes, ctx.readOnly])
 
   // ─── Lignes de titre : insérer, transformer, supprimer (toujours par onChange, donc annulables) ───
   const grid = useRef<DataSheetGridRef>(null)
@@ -1262,24 +1268,25 @@ export function CprdGrid({
   const headingMenu = useCallback(
     (id: string): RowAction[] => {
       const i = rowsNow.current.findIndex((r) => r.id === id)
+      if (ctx.readOnly) return []
       return [
         { label: '📄 Transformer en document', run: () => setRow(id, (r) => toDocument(r, ctx.trigram)) },
         { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(i) },
         { label: '🗑️ Supprimer le titre', run: () => onChange(rowsNow.current.filter((r) => r.id !== id)), danger: true },
       ]
     },
-    [setRow, insertHeading, onChange, ctx.trigram],
+    [setRow, insertHeading, onChange, ctx.trigram, ctx.readOnly],
   )
   const rowMenu = useCallback(
     (index: number): RowAction[] => {
       const r = rowsNow.current[index]
-      if (!r) return []
+      if (!r || ctx.readOnly) return []
       const out: RowAction[] = [{ label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
       if (r.heading) out.push({ label: '📄 Transformer en document', run: () => setRow(r.id, (x) => toDocument(x, ctx.trigram)) })
       else if (headingAllowed(r)) out.push({ label: '🔖 Transformer en titre', run: () => setRow(r.id, toHeading) })
       return out
     },
-    [insertHeading, setRow, headingAllowed, ctx.trigram],
+    [insertHeading, setRow, headingAllowed, ctx.trigram, ctx.readOnly],
   )
   // « 🔖 Titre » : au-dessus de la dernière ligne choisie, sinon après le dernier document
   const selIndex = selRow ? rows.findIndex((r) => r.id === selRow) : -1
@@ -1434,7 +1441,8 @@ export function CprdGrid({
         duplicateRow={duplicateRow}
         rowKey="id"
         autoAddRow
-        addRowsComponent={AddRows}
+        addRowsComponent={ctx.readOnly ? false : AddRows}
+        lockRows={!!ctx.readOnly}
         contextMenuComponent={ContextMenuFr}
         onScroll={onScroll}
         onActiveCellChange={onActiveCellChange}

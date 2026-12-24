@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
-import { normalizeCodes, normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
+import { normalizeCodes, normalizePeople, normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 
 /** Compte pour lequel les invitations ont déjà été rattachées pendant cette visite */
@@ -477,7 +477,7 @@ export function createSupabaseBackend(): Backend {
     async listCprd(sheetId) {
       const { data, error } = await sb.rpc('cprd_list', { p_sheet: sheetId ?? null })
       if (error) throw error
-      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), ged_url: x.ged_url ?? '', parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows), codes: normalizeCodes(x.codes) }))
+      return ((data ?? []) as CprdSheet[]).map((x) => ({ ...x, visa_weeks: Number(x.visa_weeks), ged_url: x.ged_url ?? '', parties: (x.parties ?? []) as CprdParty[], rows: normalizeRows(x.rows), codes: normalizeCodes(x.codes), ...(x.people ? { people: normalizePeople(x.people) } : {}) }))
     },
     async createCprdSheet(input) {
       const { data, error } = await sb.from('cprd_sheets').insert(input).select('id').single()

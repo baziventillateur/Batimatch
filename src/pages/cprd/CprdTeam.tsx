@@ -98,7 +98,7 @@ export function TeamTab({
                     {cs.slice(0, 3).map((s) => {
                       const lead = s.lead?.id === m.id
                       return (
-                        <span key={s.id} className="rounded-full bg-paper px-1.5 text-[0.6875rem] whitespace-nowrap text-ink-2" title={lead ? 'Interlocuteur de l’entreprise' : 'Co-responsable'}>
+                        <span key={s.id} className="rounded-full bg-paper px-1.5 text-[0.6875rem] whitespace-nowrap text-ink-2" title={lead ? 'Référent de l’entreprise' : 'Co-responsable'}>
                           {lead ? (staffOf(s).length > 1 ? '⭐ ' : '') : '👥 '}
                           {s.company_name}
                         </span>

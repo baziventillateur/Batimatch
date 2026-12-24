@@ -289,7 +289,7 @@ export function composeCprdMail(c: MailCtx): MailContent | null {
       quote: null,
       paragraphs: [
         'CPRD à valider, lien ouvert par l’entreprise, documents diffusés : vous êtes prévenu, avec les autres responsables éventuels.',
-        ...(leads ? ['⭐ : vous en êtes l’interlocuteur, nommé dans les e-mails à l’entreprise.'] : []),
+        ...(leads ? ['⭐ : vous en êtes le référent, nommé dans les e-mails à l’entreprise.'] : []),
       ],
       lists: [{ icon: '🏢', label: 'Entreprises', tone: 'plan', items: (c.sheets ?? []).map((x, i) => `${x.lead ? '⭐ ' : ''}${sheetItems[i]}`).slice(0, 10), more: Math.max(0, sheetItems.length - 10) }],
       cta: 'Voir mes CPRD',

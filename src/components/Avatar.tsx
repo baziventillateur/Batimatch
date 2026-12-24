@@ -19,7 +19,7 @@ export function Avatar({ p, size = 'sm', lead, className, z }: { p: Person; size
     <span className={cx('avatar relative inline-grid shrink-0 place-items-center rounded-full font-bold tracking-[0.02em] select-none', SIZE[size], className)} style={{ '--av': hueOf(p), zIndex: z } as React.CSSProperties} aria-hidden="true">
       {initials(p)}
       {lead && (
-        <span className="absolute -bottom-1 -left-1 grid size-3.5 place-items-center rounded-full bg-sheet shadow-[0_0_0_1px_var(--color-line-2)]" title="Interlocuteur">
+        <span className="absolute -bottom-1 -left-1 grid size-3.5 place-items-center rounded-full bg-sheet shadow-[0_0_0_1px_var(--color-line-2)]" title="Référent">
           <Star size={9} strokeWidth={0} className="fill-amber-400" />
         </span>
       )}

@@ -157,6 +157,9 @@ export default function CprdSheetPage() {
   // Codification du projet : la numérotation automatique s'applique à chaque modification
   const codesRef = useRef<CprdCodes>(EMPTY_CODES)
   codesRef.current = sheet?.codes ?? EMPTY_CODES
+  // Contact de l'entreprise en lecture seule : il consulte et commente, sans rien modifier
+  const readOnlyRef = useRef(false)
+  readOnlyRef.current = !!sheet?.readonly
   const today = todayIso()
   // Annuler / Rétablir : historique des lignes tenu par zundo, comme le DPGF
   const [hist] = useState(() => rowHistory())
@@ -248,6 +251,7 @@ export default function CprdSheetPage() {
   // numbered : lignes déjà numérotées (bouton « Numéroter ») ; sinon la numérotation suit la modification
   const change = useCallback(
     (raw: CprdRow[], numbered = false) => {
+      if (readOnlyRef.current) return
       const next = stampRows(live.current.rows, numbered ? raw : autoRefs(live.current.rows, raw, codesRef.current), author.current)
       hist.store.setState({ rows: next })
       put(next)
@@ -352,7 +356,7 @@ export default function CprdSheetPage() {
   const older = useMemo(() => new Map(olderKey ? olderKey.split('|').map((x) => [x.split(':')[0], Number(x.split(':')[1])] as [string, number]) : []), [olderKey])
   const onRediffuse = useCallback((id: string) => setIndiceReq({ rowId: id, files: [], rediffuse: true }), [])
   const onToggleHistory = useCallback((id: string) => setExpanded((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n }), [])
-  const onDropFiles = useCallback((files: File[], rowId: string | null) => files.length && setIndiceReq({ rowId, files }), [])
+  const onDropFiles = useCallback((files: File[], rowId: string | null) => files.length && !readOnlyRef.current && setIndiceReq({ rowId, files }), [])
   // Types employés (et type donné aux nouvelles lignes sous un filtre de type) : stables tant que la liste ne change pas
   const kindList = kindCounts(rows).kinds
   const kindsKey = kindList.map((x) => x.label).join('\n')
@@ -368,6 +372,7 @@ export default function CprdSheetPage() {
             parties: sheet.parties,
             visaWeeks: sheet.visa_weeks,
             owner: sheet.role === 'owner',
+            readOnly: !!sheet.readonly,
             today,
             trigram: sheet.trigram,
             notes: notesByRow,
@@ -601,7 +606,9 @@ export default function CprdSheetPage() {
             ),
           }
         : { text: `CPRD validé : ${s.company_name} coche « Diffusé » après chaque dépôt dans la GED ; les retours de visa se reportent dans les colonnes des intervenants ou dans la fiche du document.`, short: '✅ Validé : suivi des diffusions et visas', action: <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus('draft')}>🔓 Rouvrir</Button> }
-    : s.status === 'draft'
+    : s.readonly
+      ? { text: '👁️ Lecture seule : consultez et commentez les documents. Pour les modifier, demandez l’accès à l’entreprise générale.', short: '👁️ Lecture seule : consulter et commenter', tone: 'plan' }
+      : s.status === 'draft'
       ? {
           text: rework
             ? `↩️ À reprendre : « ${rework.message} ». Corrigez puis cliquez « Envoyer pour validation ».`
@@ -654,7 +661,7 @@ export default function CprdSheetPage() {
             {/* Enregistré, Annuler, Rétablir : ensemble, sur la même ligne au téléphone */}
             <span className="inline-flex items-center gap-1.5">
               <SaveBadge state={saveState} onRetry={flush} onReload={load} />
-              <UndoRedo className="-my-1" canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
+              {!s.readonly && <UndoRedo className="-my-1" canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />}
             </span>
           </div>
         </div>

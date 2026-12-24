@@ -6,12 +6,13 @@ import { Check, ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import type { ProjectListItem } from '../../data/backend'
-import { addDays, EMPTY_CODES, fmtFr, fmtShort, inviteUrl, kpis, codesUsage, lotCodes, staffOf, todayIso, toggleStaff, type CprdCodes, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
+import { addDays, normalizePeople, EMPTY_CODES, fmtFr, fmtShort, inviteUrl, kpis, codesUsage, lotCodes, staffOf, todayIso, toggleStaff, type CprdCodes, type CprdLead, type CprdMailLog, type CprdMember, type CprdProjectInfo, type CprdSheet, lotText } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge, type Hand, type HandInfo } from '../../lib/cprdMail'
 import { Button, Dialog, EmptyState, ErrorBox, Field, IconButton, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { ask, notice } from '../../components/confirm'
 import { DocBar, StatusChip } from './parts'
 import { CodesEditor } from './CodesEditor'
+import { PeopleEditor } from './PeopleEditor'
 import { SendDialog, recentMail } from './SendDialog'
 import { TeamTab } from './CprdTeam'
 import { InfoTip } from './IndiceDialog'
@@ -531,11 +532,11 @@ function StaffChip({
     const added = next.lead_id === m.id ? !ids.includes(m.id) : next.helpers.includes(m.id)
     if (added) return apply(next, m.user_id === meId ? `${sheet.company_name} : vous en êtes responsable.` : `${sheet.company_name} : ${personName(m)} fait partie des responsables.`)
     // Retrait : toujours annulable (un appui de trop sur la ligne suffit à retirer quelqu'un)
-    const lead = next.lead_id !== before.lead_id && next.lead_id ? ` · ⭐ ${nameOf(next.lead_id)} devient l’interlocuteur` : ''
+    const lead = next.lead_id !== before.lead_id && next.lead_id ? ` · ⭐ ${nameOf(next.lead_id)} devient le référent` : ''
     apply(next, `${personName(m)} retiré des responsables de ${sheet.company_name}${lead}.`, () => apply(before, `${sheet.company_name} : responsables rétablis.`))
   }
   const promote = (m: CprdMember) =>
-    apply({ lead_id: m.id, helpers: [...cur.helpers.filter((h) => h !== m.id), ...(cur.lead_id ? [cur.lead_id] : [])] }, `⭐ ${sheet.company_name} : ${personName(m)} devient l’interlocuteur.`)
+    apply({ lead_id: m.id, helpers: [...cur.helpers.filter((h) => h !== m.id), ...(cur.lead_id ? [cur.lead_id] : [])] }, `⭐ ${sheet.company_name} : ${personName(m)} devient le référent.`)
   // Responsables d'abord (interlocuteur en tête), un trait, puis le reste de l'équipe
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length + team.findIndex((t) => t.id === id))
   const sorted = [...team].sort((a, b) => rank(a.id) - rank(b.id))
@@ -582,11 +583,11 @@ function StaffChip({
                   </span>
                 </button>
                 {isLead ? (
-                  <span className="grid size-8 shrink-0 place-items-center text-[0.9375rem]" title="Interlocuteur : nommé dans les e-mails à l’entreprise">
+                  <span className="grid size-8 shrink-0 place-items-center text-[0.9375rem]" title="Référent : nommé dans les e-mails à l’entreprise">
                     ⭐
                   </span>
                 ) : on ? (
-                  <button type="button" className="grid size-8 shrink-0 place-items-center rounded-[5px] text-[1rem] text-ink-3 hover:bg-plan-soft hover:text-plan" title="En faire l’interlocuteur de l’entreprise" aria-label={`Faire de ${personName(m)} l’interlocuteur`} onClick={() => promote(m)}>
+                  <button type="button" className="grid size-8 shrink-0 place-items-center rounded-[5px] text-[1rem] text-ink-3 hover:bg-plan-soft hover:text-plan" title="En faire le référent de l’entreprise" aria-label={`Faire de ${personName(m)} le référent`} onClick={() => promote(m)}>
                     ☆
                   </button>
                 ) : (
@@ -595,7 +596,7 @@ function StaffChip({
               </div>
             )
           })}
-          <p className="border-t border-line-2 px-3 pt-1.5 pb-1 text-[0.6875rem] text-ink-3">⭐ interlocuteur (nommé dans les e-mails) · ✓ reçoivent les alertes</p>
+          <p className="border-t border-line-2 px-3 pt-1.5 pb-1 text-[0.6875rem] text-ink-3">⭐ référent (nommé dans les e-mails) · ✓ reçoivent les alertes</p>
         </>
       )}
     </Menu>
@@ -630,7 +631,7 @@ function CompanyDialog({
   const [form, setForm] = useState({
     company_name: sheet?.company_name ?? '',
     lot_id: sheet?.lot_id ?? '',
-    contacts: (sheet?.contacts ?? (sheet?.company_email ? [sheet.company_email] : [])).join(', '),
+    people: normalizePeople(sheet?.people, sheet?.contacts ?? (sheet?.company_email ? [sheet.company_email] : [])),
     trigram: sheet?.trigram ?? '',
     lead_id: sheet ? (sheet.lead?.id ?? '') : (meMember?.id ?? ''),
     helpers: (sheet?.helpers ?? []).map((h) => h.id),
@@ -643,9 +644,9 @@ function CompanyDialog({
   const [createdId, setCreatedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const emails = form.contacts.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
-  const bad = emails.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
-  const set = (k: 'company_name' | 'lot_id' | 'contacts' | 'trigram' | 'due_date') => (e: { target: { value: string } }) =>
+  // Adresses qui recevront l'invitation (contacts qui veulent des e-mails)
+  const emails = form.people.filter((p) => p.notify !== 'none').map((p) => p.email)
+  const set = (k: 'company_name' | 'lot_id' | 'trigram' | 'due_date') => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: k === 'trigram' ? e.target.value.toUpperCase() : e.target.value }))
   // Responsables : mêmes règles que le menu 👤 (le premier coché devient l'interlocuteur, on ne retire pas le dernier)
   const toggleStaffIn = (id: string) =>
@@ -659,11 +660,10 @@ function CompanyDialog({
   const staffChanged = !!sheet && (form.lead_id !== (sheet.lead?.id ?? '') || form.helpers.join() !== (sheet.helpers ?? []).map((h) => h.id).join())
 
   const submit = async () => {
-    if (bad.length) return setError(`Adresse invalide : ${bad[0]}`)
     setBusy(true)
     setError(null)
     try {
-      const data = { company_name: form.company_name.trim(), lot_id: form.lot_id || null, contacts: emails, trigram: form.trigram.trim(), due_date: form.due_date || null }
+      const data = { company_name: form.company_name.trim(), lot_id: form.lot_id || null, people: form.people, trigram: form.trigram.trim(), due_date: form.due_date || null }
       if (sheet) {
         await api.updateCprdSheet(sheet.id, { ...data, weekly: form.weekly, ...(admin && form.lead_id && staffChanged ? { lead_id: form.lead_id, helpers: form.helpers } : {}) })
         onDone('Entreprise enregistrée.')
@@ -716,7 +716,7 @@ function CompanyDialog({
       }
     >
       <form
-        className="grid gap-2.5 sm:grid-cols-2"
+        className="grid gap-2.5 pb-2 sm:grid-cols-2"
         onSubmit={(e) => {
           e.preventDefault()
           if (form.company_name.trim()) submit()
@@ -738,14 +738,29 @@ function CompanyDialog({
         <Field label="Trigramme (code émetteur)" htmlFor="cc-tri">
           <input id="cc-tri" className="field py-1.5 uppercase" maxLength={12} value={form.trigram} onChange={set('trigram')} placeholder="Ex. PLD" />
         </Field>
-        <Field label="E-mails de l’entreprise" htmlFor="cc-mail" className="sm:col-span-2" hint="Plusieurs adresses : séparez-les par une virgule.">
-          <input id="cc-mail" className={cx('field py-1.5', bad.length > 0 && 'border-bad')} value={form.contacts} onChange={set('contacts')} placeholder="conducteur@plomberie-durand.fr, etudes@…" inputMode="email" />
+        <Field label="CPRD à rendre avant le" htmlFor="cc-due">
+          <input id="cc-due" type="date" className="field py-1.5" value={form.due_date ?? ''} onChange={set('due_date')} />
         </Field>
+        {sheet && (
+          <label className="flex items-center gap-2 text-[0.875rem] sm:self-end sm:pb-2">
+            <input type="checkbox" className="size-4 accent-[var(--color-plan)]" checked={form.weekly} onChange={(e) => setForm((f) => ({ ...f, weekly: e.target.checked }))} />
+            Relance du lundi
+            <InfoTip>Le lundi à 8 h, un point lui part seulement s’il y a quelque chose à faire, et jamais moins de 3 jours après un autre e-mail.</InfoTip>
+          </label>
+        )}
+        <fieldset className="grid gap-1 sm:col-span-2">
+          <legend className="mb-1 flex items-center gap-1 text-[0.8125rem] font-semibold text-ink-2">
+            <span className="min-w-0 truncate">👷 Contacts {form.company_name.trim() ? `chez ${form.company_name.trim()}` : 'de l’entreprise'}</span>
+            {form.people.length > 0 && <span className="num font-normal text-ink-3">({form.people.length})</span>}
+            <InfoTip>Les personnes de l’entreprise : chacune avec les e-mails qu’elle reçoit (🔔 tout, ⚡ l’essentiel, 🔕 aucun) et son accès au CPRD une fois connectée (✏️ modifier, 👁️ lecture seule). ⭐ le référent, en tête des destinataires.</InfoTip>
+          </legend>
+          <PeopleEditor people={form.people} onChange={(people) => setForm((f) => ({ ...f, people }))} joined={sheet?.joined} />
+        </fieldset>
         {team.length > 1 && (
           <fieldset className="grid gap-1 sm:col-span-2">
             <legend className="mb-1 flex items-center gap-1 text-[0.8125rem] font-semibold text-ink-2">
-              👥 Responsables
-              <InfoTip>Tous reçoivent les alertes de l’entreprise et peuvent suivre son CPRD. ⭐ L’interlocuteur est nommé dans les e-mails à l’entreprise ; ☆ pour le changer.</InfoTip>
+              👥 Suivi par votre équipe
+              <InfoTip>Vos collègues (onglet 👥 Équipe) qui suivent cette entreprise : tous reçoivent ses alertes et peuvent suivre son CPRD. ⭐ Le référent est nommé dans les e-mails à l’entreprise ; ☆ pour le changer.</InfoTip>
             </legend>
             {admin ? (
               <span className="flex flex-wrap gap-1">
@@ -761,11 +776,11 @@ function CompanyDialog({
                         {shortName(m)}
                       </button>
                       {isLead ? (
-                        <span className="pr-2" title="Interlocuteur : nommé dans les e-mails à l’entreprise">
+                        <span className="pr-2" title="Référent : nommé dans les e-mails à l’entreprise">
                           ⭐
                         </span>
                       ) : on ? (
-                        <button type="button" className="pr-2 pl-0.5 text-ink-3 hover:text-plan" title="En faire l’interlocuteur" aria-label={`Faire de ${personName(m)} l’interlocuteur`} onClick={() => promote(m.id)}>
+                        <button type="button" className="pr-2 pl-0.5 text-ink-3 hover:text-plan" title="En faire le référent" aria-label={`Faire de ${personName(m)} le référent`} onClick={() => promote(m.id)}>
                           ☆
                         </button>
                       ) : (
@@ -780,16 +795,7 @@ function CompanyDialog({
             )}
           </fieldset>
         )}
-        <Field label="CPRD à rendre avant le" htmlFor="cc-due">
-          <input id="cc-due" type="date" className="field py-1.5" value={form.due_date ?? ''} onChange={set('due_date')} />
-        </Field>
-        {sheet ? (
-          <label className="flex items-center gap-2 text-[0.875rem] sm:self-end sm:pb-2">
-            <input type="checkbox" className="size-4 accent-[var(--color-plan)]" checked={form.weekly} onChange={(e) => setForm((f) => ({ ...f, weekly: e.target.checked }))} />
-            Relance du lundi
-            <InfoTip>Le lundi à 8 h, un point lui part seulement s’il y a quelque chose à faire, et jamais moins de 3 jours après un autre e-mail.</InfoTip>
-          </label>
-        ) : (
+        {!sheet && (
           <fieldset className="grid gap-1 sm:col-span-2">
             <legend className="mb-1 text-[0.8125rem] font-semibold text-ink-2">Ensuite</legend>
             <label className="flex items-center gap-2 text-[0.875rem]">

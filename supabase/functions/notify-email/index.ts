@@ -352,7 +352,7 @@ async function sendCprdMail(sb: any, key: string, id: string) {
   const owner = await profile(pr.owner_id)
 
   const sheetInfo = async (sid: string) => {
-    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, lead_id, helpers, due_date').eq('id', sid).maybeSingle()
+    const { data: s } = await sb.from('cprd_sheets').select('id, company_name, lot_id, status, rows, parties, token, contacts, people, lead_id, helpers, due_date').eq('id', sid).maybeSingle()
     if (!s) return null
     const { data: lot } = s.lot_id ? await sb.from('lots').select('code, name').eq('id', s.lot_id).maybeSingle() : { data: null }
     const { data: mem } = await sb.from('cprd_members').select('user_id').eq('sheet_id', sid)
@@ -403,7 +403,14 @@ async function sendCprdMail(sb: any, key: string, id: string) {
     const s = await sheetInfo(m.sheet_id)
     if (!s) return skip('feuille')
     const memberEmails = (await Promise.all(s.members.map((u: string) => emailOf(u)))).filter(Boolean) as string[]
-    to = [...new Set([...(s.contacts ?? []), ...memberEmails].map((e) => e.trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))].slice(0, 20)
+    // Chaque contact choisit ses e-mails : tout, l'essentiel (invitation, validation, à reprendre, refus de visa) ou aucun
+    const essential = ['invite', 'validated', 'rework', 'refused'].includes(m.kind)
+    const muted = new Set(
+      ((s.people ?? []) as { email?: string; notify?: string }[])
+        .filter((p) => p.notify === 'none' || (p.notify === 'key' && !essential))
+        .map((p) => String(p.email ?? '').toLowerCase()),
+    )
+    to = [...new Set([...(s.contacts ?? []), ...memberEmails].map((e) => e.trim().toLowerCase()).filter((e) => EMAIL_RE.test(e) && !muted.has(e)))].slice(0, 20)
     if (!to.length) return skip('aucune adresse')
     const lead = await leadOf(s.lead_id)
     const egName = lead?.company || eg

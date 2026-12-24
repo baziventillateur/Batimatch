@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { DEFAULT_PARTIES, addDays, normalizeCodes, normalizeRows, todayIso, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
+import { DEFAULT_PARTIES, addDays, normalizeCodes, normalizePeople, normalizeRows, todayIso, type CprdPerson, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
 const files = new Map<string, Blob>()
@@ -31,6 +31,7 @@ interface CprdStored {
   lead_id?: string | null
   helpers?: string[]
   contacts?: string[]
+  people?: CprdPerson[]
   due_date?: string | null
   weekly?: boolean
   company_seen_at?: string | null
@@ -190,9 +191,20 @@ export function createMockBackend(): Backend {
     return [...new Set([p?.owner_id, ...(db.cprdTeam ?? []).filter((t) => t.project_id === s.project_id && t.role === 'admin' && t.user_id).map((t) => t.user_id)].filter(Boolean) as string[])]
   }
   const cleanContacts = (xs: string[]) => [...new Set(xs.map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))].slice(0, 10)
+  // Contacts détaillés → adresses qui reçoivent des e-mails (interlocuteur principal d'abord) et adresse principale
+  const fromPeople = (people: CprdPerson[]) => {
+    const p = normalizePeople(people)
+    const ordered = [...p.filter((x) => x.main), ...p.filter((x) => !x.main)]
+    return { people: p, contacts: ordered.filter((x) => x.notify !== 'none').map((x) => x.email), company_email: ordered[0]?.email ?? '' }
+  }
   /** Démonstration : l'e-mail est seulement noté au journal */
   const logMail = (s: { project_id: string; id: string | null; contacts?: string[]; company_email?: string }, kind: CprdMailKind, message: string, to?: string[]) => {
     db.cprdMails = [...(db.cprdMails ?? []), { id: uid(), project_id: s.project_id, sheet_id: s.id, kind, message, sent_by: db.session, status: 'sent', to: to ?? s.contacts ?? (s.company_email ? [s.company_email] : []), created_at: now() }]
+  }
+  /** Contact de l'entreprise en lecture seule (repéré par l'e-mail de son compte) */
+  const readOnlyIn = (s: { people?: CprdPerson[] }, uid: string) => {
+    const email = (db.profiles.find((u) => u.id === uid)?.email ?? '').toLowerCase()
+    return normalizePeople(s.people).some((x) => x.access === 'read' && x.email === email)
   }
   const isMember = (pid: string) => db.members.some((m) => m.project_id === pid && m.user_id === db.session)
   const lotProject = (lid: string) => db.lots.find((l) => l.id === lid)?.project_id ?? ''
@@ -997,6 +1009,9 @@ export function createMockBackend(): Backend {
           members: members.filter((m) => m.sheet_id === s.id).length,
           rows: normalizeRows(s.rows),
           contacts: eg ? (s.contacts ?? (s.company_email ? [s.company_email] : [])) : [],
+          people: eg ? normalizePeople(s.people, s.contacts ?? (s.company_email ? [s.company_email] : [])) : undefined,
+          joined: eg ? members.filter((m) => m.sheet_id === s.id).map((m) => (db.profiles.find((x) => x.id === m.user_id)?.email ?? '').toLowerCase()).filter(Boolean) : undefined,
+          readonly: !eg && normalizePeople(s.people).some((x) => x.access === 'read' && x.email === (db.profiles.find((u) => u.id === db.session)?.email ?? '').toLowerCase()),
           due_date: s.due_date ?? null,
           weekly: s.weekly ?? true,
           codes: normalizeCodes(db.cprdSettings?.[s.project_id]?.codes),
@@ -1019,12 +1034,14 @@ export function createMockBackend(): Backend {
       const role = cprdRoleOf(input.project_id)
       if (!role) throw new Error('cprd_forbidden')
       const mine = (db.cprdTeam ?? []).find((t) => t.project_id === input.project_id && t.user_id === meId) ?? cprdOwnerRow(input.project_id)
-      const contacts = cleanContacts(input.contacts ?? (input.company_email ? [input.company_email] : []))
+      const fp = input.people ? fromPeople(input.people) : null
+      const contacts = fp ? fp.contacts : cleanContacts(input.contacts ?? (input.company_email ? [input.company_email] : []))
       const s: CprdStored = {
         id: uid(), project_id: input.project_id, lot_id: input.lot_id ?? null, company_name: input.company_name.trim(), company_email: contacts[0] ?? '',
         trigram: input.trigram ?? '', token: uid().replace(/-/g, '') + uid().replace(/-/g, '').slice(0, 8), status: 'draft', visa_weeks: input.visa_weeks ?? 6, ged_url: input.ged_url ?? '',
         parties: input.parties ?? DEFAULT_PARTIES, rows: input.rows ?? [], version: 1, updated_at: now(), created_at: now(),
         contacts, lead_id: role === 'member' ? mine.id : (input.lead_id ?? mine.id), due_date: input.due_date ?? addDays(todayIso(), 14), weekly: true,
+        ...(fp ? { people: fp.people, company_email: fp.company_email } : {}),
       }
       s.helpers = role === 'member' ? [] : cleanHelpers(s.project_id, s.lead_id, input.helpers ?? [])
       db.cprd = [...(db.cprd ?? []), s]
@@ -1046,7 +1063,8 @@ export function createMockBackend(): Backend {
         if (lead && (!t || t.project_id !== s.project_id)) throw new Error('cprd_lead')
       }
       const next = { ...patch }
-      if (next.contacts) {
+      if (next.people) Object.assign(next, fromPeople(next.people))
+      else if (next.contacts) {
         next.contacts = cleanContacts(next.contacts)
         next.company_email = next.contacts[0] ?? ''
       }
@@ -1071,6 +1089,7 @@ export function createMockBackend(): Backend {
       if (!s) throw new Error('cprd_missing')
       const eg = cprdStaff(s)
       if (!eg && !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId)) throw new Error('cprd_forbidden')
+      if (!eg && readOnlyIn(s, meId)) throw new Error('cprd_readonly')
       if (s.version !== version) throw new Error('cprd_conflict')
       const old = new Map(s.rows.map((r) => [r.id, r]))
       // Date de référence figée ; refus signalés à l'entreprise, diffusions au responsable
@@ -1095,6 +1114,7 @@ export function createMockBackend(): Backend {
       if (!s) throw new Error('cprd_missing')
       const eg = cprdStaff(s)
       if (!eg && (status === 'validated' || s.status === 'validated' || !(db.cprdMembers ?? []).some((m) => m.sheet_id === id && m.user_id === meId))) throw new Error('cprd_forbidden')
+      if (!eg && readOnlyIn(s, meId)) throw new Error('cprd_readonly')
       if (s.status === status) return
       if (eg && status === 'draft' && (reason ?? '').trim().length < 3) throw new Error('cprd_reason')
       s.status = status
