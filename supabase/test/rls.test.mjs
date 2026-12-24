@@ -679,6 +679,7 @@ await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.st
   { key: 'lot', label: 'Lot', mode: 'fixed', inRef: true },
   { key: 'cbat', label: 'Bat', mode: 'list', codes: [{ code: ' 001 ', label: 'A' }, { code: '001' }, 'x'], inRef: false },
   { key: 'num', label: 'Num', inRef: false },
+  { key: 'indice', label: 'Ind', mode: 'fixed', value: 'A', inRef: true },
   { key: 'Evil', label: 'x' },
   { key: 'cproj', label: 'doublon' },
 ], format: { sep: '_' } })])
@@ -687,6 +688,7 @@ assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id]))
   { key: 'lot', label: 'Lot', mode: 'list', inRef: true },
   { key: 'cbat', label: 'Bat', mode: 'list', codes: [{ code: '001', label: 'A' }], inRef: false },
   { key: 'num', label: 'Num', mode: 'num', inRef: true },
+  { key: 'indice', label: 'Ind', mode: 'indice', inRef: true },
 ], 'champs de la codification nettoyés')
 await as(B, `select public.cprd_codes_set($1, $2::jsonb)`, [cprdProject, JSON.stringify({ types: [], lots: [], levels: [], format: { parts: ['trigram', 'kind', 'kind', 'evil'], sep: ';', digits: '9', prefix: "til'; drop", joker: 'xx', count: 'sheet' } })])
 assert.deepEqual((await as(C1, `select public.cprd_list($1) as l`, [sheet5.id])).rows[0].l[0].codes.format, { parts: ['trigram', 'kind'], sep: '-', digits: 3, prefix: 'TILDROP', joker: 'XX', count: 'sheet' }, 'format de numérotation nettoyé')

@@ -1,5 +1,5 @@
 // Export du CPRD en fichier Excel (exceljs, déjà utilisé par la visionneuse), chargé à la demande
-import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, isBlank, limitDate, safeHref, versionIndex, type CprdSheet } from './cprd'
+import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, fullRef, isBlank, limitDate, safeHref, versionIndex, type CprdSheet } from './cprd'
 
 // Excel lit les dates en temps universel : on y range le jour (et l'heure) tels qu'affichés ici, sans décalage de fuseau
 const toDate = (iso: string | null) => (iso ? new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))) : null)
@@ -56,7 +56,7 @@ export async function exportCprd(sheet: CprdSheet) {
       return
     }
     const values = [
-      r.ref,
+      sheet.codes ? fullRef(r, sheet.codes) : r.ref,
       r.title,
       r.kind,
       r.trigram,

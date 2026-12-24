@@ -28,8 +28,8 @@ import {
 } from '../../lib/cprd'
 import { InfoTip } from './IndiceDialog'
 
-const MODE_ICON: Record<CodeField['mode'], string> = { fixed: '📌', list: '📋', company: '🏢', num: '#️⃣' }
-const BUILTIN_ICON: Record<string, string> = { trigram: '🏢', kind: '📄', lot: '🏗️', level: '🪜', num: '#️⃣' }
+const MODE_ICON: Record<CodeField['mode'], string> = { fixed: '📌', list: '📋', company: '🏢', num: '#️⃣', indice: '🔤' }
+const BUILTIN_ICON: Record<string, string> = { trigram: '🏢', kind: '📄', lot: '🏗️', level: '🪜', num: '#️⃣', indice: '🔤' }
 const PLACEHOLDER: Record<string, string> = { kind: 'PLA Plan, NOT Note…', lot: 'L04 Gros œuvre, ou L01-L20', level: 'R0, R1-R9, FO Fondations, TN' }
 
 export function CodesEditor({
@@ -293,6 +293,8 @@ function FieldRow({
       )
     ) : f.mode === 'company' ? (
       <span className="text-ink-3">trigramme de chaque entreprise</span>
+    ) : f.mode === 'indice' ? (
+      <span className="text-ink-3">colonne Indice de chaque document</span>
     ) : f.mode === 'num' ? (
       <span>
         <b className="tracking-[0.02em]">{'0'.repeat(Math.max(0, (fmt?.digits ?? 3) - 1))}1</b>
@@ -412,6 +414,12 @@ function FieldRow({
               <CodeInput label="Valeur pour tous les documents" value={f.value ?? ''} max={16} placeholder="75NPAR2" autoFocus={fresh} onCommit={(value) => onField({ value })} />
             ))}
           {f.mode === 'company' && <span>Le trigramme de chaque entreprise (colonne Émetteur de sa fiche).</span>}
+          {f.mode === 'indice' && (
+            <span>
+              L’indice de chaque document, repris de la colonne Indice (A, B, C…). Tant qu’il est vide : {fmt?.joker ? <b className="text-ink">{fmt.joker}</b> : 'rien'}. Un nouvel indice garde le même N° : seul ce morceau
+              change.
+            </span>
+          )}
           {f.mode === 'num' && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span className="inline-flex items-center gap-1">

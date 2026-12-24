@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
+import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, fullRef, fullRefParts, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -229,7 +229,7 @@ describe('numérotation automatique', () => {
   it('à la suite pour toute la fiche, préfixe projet, réindiçage figé', () => {
     // Codification de la v1.64 (format.parts, préfixe projet) relue en champs
     const fmt = normalizeCodes({ types: codes.types, format: { parts: ['prefix', 'kind'], count: 'sheet', prefix: 'til', digits: 2, sep: '_', joker: 'XX' } })
-    expect(fmt.fields.map((x) => `${x.key}${x.inRef ? '' : '-'}`)).toEqual(['cprojet', 'kind', 'num', 'trigram-', 'lot-', 'level-'])
+    expect(fmt.fields.map((x) => `${x.key}${x.inRef ? '' : '-'}`)).toEqual(['cprojet', 'kind', 'num', 'trigram-', 'lot-', 'level-', 'indice-'])
     const out = autoRefs([], [doc('a'), doc('b', { kind: 'NDC' })], fmt)
     expect(out.map((r) => r.ref)).toEqual(['TIL_PLA_01', 'TIL_NDC_02'])
     expect(autoRefs([out[1]], [{ ...out[1], kind: 'DET' }], fmt)[0].ref).toBe('TIL_DET_02')
@@ -277,8 +277,32 @@ describe('numérotation automatique', () => {
     expect(duplicateRefs([forced, { ...forced, id: 'z' }, { ...b, ref: 'X' }], new Set()).has(forced.ref)).toBe(true)
     expect(normalizeRows([{ id: 'n', num: ' 2a01 ' }])[0].num).toBe('201')
     // Champs d'origine absents : ajoutés hors N°
-    expect(ged.fields.map((x) => x.key)).toEqual(['cptvx', 'cei', 'cphase', 'lot', 'trigram', 'kind', 'cbat', 'level', 'num', 'cetat'])
+    expect(ged.fields.map((x) => x.key)).toEqual(['cptvx', 'cei', 'cphase', 'lot', 'trigram', 'kind', 'cbat', 'level', 'num', 'cetat', 'indice'])
+    expect(ged.fields.at(-1)).toMatchObject({ key: 'indice', mode: 'indice', inRef: false })
+    expect(fullRef(forced, ged)).toBe(forced.ref)
     expect(normalizeRows([{ id: 'x', extra: { cbat: ' 002 ', Evil: 'x', cvide: '' } }])[0].extra).toEqual({ cbat: '002' })
+  })
+  it('indice dans le N° : affiché et exporté, hors du N° enregistré', () => {
+    const ged = normalizeCodes({
+      types: [{ code: 'PLA' }],
+      fields: [{ key: 'cptvx', label: 'Ptvx', mode: 'fixed', value: '75NPAR2' }, { key: 'trigram' }, { key: 'kind' }, { key: 'num' }, { key: 'indice', inRef: true }],
+      format: { sep: '-', digits: 3, joker: 'XX' },
+    })
+    expect(refExample(ged, 'IDE')).toBe('75NPAR2-IDE-PLA-001-A')
+    const [a, b] = autoRefs([], [doc('a', { trigram: 'IDE', kind: 'PLA', indice: 'B' }), doc('b', { trigram: 'IDE', kind: 'PLA' })], ged)
+    // Le N° enregistré ne porte pas l'indice : le n° d'ordre continue, un nouvel indice garde le même N°
+    expect([a.ref, b.ref]).toEqual(['75NPAR2-IDE-PLA-001', '75NPAR2-IDE-PLA-002'])
+    expect(fullRef(a, ged)).toBe('75NPAR2-IDE-PLA-001-B')
+    expect(fullRefParts(b, ged)).toEqual({ segs: ['75NPAR2', 'IDE', 'PLA', '002', 'XX'], ind: 4 })
+    expect(refNumberText(a.ref, ged)).toBe('001')
+    expect(fullRef(newIndiceRow(a, { indice: 'C', sent: null, planned: '2027-01-10' }), ged)).toBe('75NPAR2-IDE-PLA-001-C')
+    // Indice placé avant le n° d'ordre : glissé à sa place ; N° tapé hors format : ajouté à la fin
+    const mid = { ...ged, fields: [ged.fields[0], ged.fields[1], ged.fields[2], ged.fields[4], ged.fields[3]] }
+    expect(fullRef(a, mid)).toBe('75NPAR2-IDE-PLA-B-001')
+    expect(fullRef({ ...a, ref: 'GO-12' }, ged)).toBe('GO-12-B')
+    // Sans format, ou indice hors N° : le N° tel quel
+    expect(fullRef(a, { ...ged, format: null })).toBe(a.ref)
+    expect(fullRef(a, { ...ged, fields: ged.fields.map((f) => ({ ...f, inRef: f.mode === 'indice' ? false : f.inRef })) })).toBe(a.ref)
   })
 })
 

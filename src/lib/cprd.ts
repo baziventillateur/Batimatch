@@ -206,10 +206,12 @@ export type CodeList = 'types' | 'lots' | 'levels'
  * - fixed : même valeur pour tous les documents du projet (75NPAR2, 8052, NC, EXE) ;
  * - list : choisi document par document dans une liste de codes (Lot, Type, Bat, Niv), une colonne de la grille ;
  * - company : le trigramme de l'entreprise de la fiche (Ent) ;
- * - num : le n° d'ordre (001).
+ * - num : le n° d'ordre (001) ;
+ * - indice : l'indice du document (colonne Indice : A, B…). Il s'ajoute au N° affiché et exporté, sans entrer dans le N°
+ *   enregistré : un nouvel indice garde le même N° (le document reste le même).
  * Type, Lot et Niveau gardent leurs listes (types, lots, levels) ; un champ ajouté porte la sienne.
  */
-export type FieldMode = 'fixed' | 'list' | 'company' | 'num'
+export type FieldMode = 'fixed' | 'list' | 'company' | 'num' | 'indice'
 export interface CodeField {
   key: string
   label: string
@@ -227,6 +229,7 @@ export const BUILTIN_FIELDS: CodeField[] = [
   { key: 'lot', label: 'Lot', mode: 'list', inRef: true },
   { key: 'level', label: 'Niveau', mode: 'list', inRef: true },
   { key: 'num', label: 'N° d’ordre', mode: 'num', inRef: true },
+  { key: 'indice', label: 'Indice', mode: 'indice', inRef: false },
 ]
 const BUILTIN_KEYS = new Set(BUILTIN_FIELDS.map((f) => f.key))
 export const isBuiltinField = (key: string) => BUILTIN_KEYS.has(key)
@@ -1092,15 +1095,43 @@ function fieldValue(r: CprdRow, f: CodeField, codes: CprdCodes, fmt: RefFormat):
     raw = codes.types.find((c) => c.label && c.label.toLowerCase() === text.toLowerCase())?.code ?? text
   } else if (f.key === 'lot') raw = r.lot ?? ''
   else if (f.key === 'level') raw = r.level ?? ''
+  else if (f.key === 'indice') raw = r.indice
   else raw = r.extra?.[f.key] ?? ''
   return codeText(raw, 16).split(fmt.sep).join('') || fmt.joker
 }
+
+/** Champs du N° enregistré : ceux du N°, sauf l'indice (ajouté seulement à l'affichage et à l'export) */
+const storedParts = (codes: CprdCodes) => codes.fields.filter((f) => f.inRef && f.mode !== 'indice')
 
 /** Morceaux du N° d'une ligne, dans l'ordre ; null à la place du n° d'ordre */
 function refSegments(r: CprdRow, codes: CprdCodes): (string | null)[] {
   const fmt = codes.format
   if (!fmt) return []
-  return codes.fields.filter((f) => f.inRef).map((f) => (f.mode === 'num' ? null : fieldValue(r, f, codes, fmt)))
+  return storedParts(codes).map((f) => (f.mode === 'num' ? null : fieldValue(r, f, codes, fmt)))
+}
+
+/**
+ * N° complet d'un document, indice compris quand le champ Indice est dans le N° : « …-001-B ».
+ * L'indice se glisse à sa place dans un N° de la forme du format, sinon à la fin ; ind : sa position (-1 sans indice).
+ */
+export function fullRefParts(r: CprdRow, codes: CprdCodes): { segs: string[]; ind: number } | null {
+  const fmt = codes.format
+  const ref = r.ref.trim()
+  if (!fmt || !ref) return null
+  const parts = codes.fields.filter((f) => f.inRef)
+  const at = parts.findIndex((f) => f.mode === 'indice')
+  if (at < 0) return null
+  const value = fieldValue(r, parts[at], codes, fmt)
+  if (!value) return null
+  const segs = ref.split(fmt.sep)
+  const ind = segs.length === parts.length - 1 ? at : segs.length
+  segs.splice(ind, 0, value)
+  return { segs, ind }
+}
+/** N° complet (indice compris s'il est dans la codification), pour l'affichage et l'export */
+export function fullRef(r: CprdRow, codes: CprdCodes): string {
+  const p = fullRefParts(r, codes)
+  return p ? p.segs.join(codes.format!.sep) : r.ref
 }
 const rootKey = (segs: (string | null)[], sep: string) => segs.map((x) => x ?? '#').join(sep)
 const compose = (segs: (string | null)[], n: number, fmt: RefFormat) => segs.map((x) => x ?? String(n).padStart(fmt.digits, '0')).join(fmt.sep)
@@ -1114,7 +1145,7 @@ export function refRoot(r: CprdRow, codes: CprdCodes): string {
 function parseRef(ref: string, codes: CprdCodes): { key: string; n: number } | null {
   const fmt = codes.format
   if (!fmt) return null
-  const parts = codes.fields.filter((f) => f.inRef)
+  const parts = storedParts(codes)
   const at = parts.findIndex((f) => f.mode === 'num')
   const segs = ref.trim().toUpperCase().split(fmt.sep)
   if (at < 0 || segs.length !== parts.length || !/^\d+$/.test(segs[at])) return null
@@ -1134,8 +1165,8 @@ export function refExample(codes: CprdCodes, trigram = 'EMT'): string {
   const fmt = codes.format
   if (!fmt) return ''
   const extra = Object.fromEntries(extraListFields(codes).map((f) => [f.key, f.codes?.[0]?.code ?? 'XX']))
-  const r = { ...newRow(trigram), kind: codes.types[0]?.code ?? 'PLA', lot: codes.lots[0]?.code ?? 'LOT01', level: codes.levels[0]?.code ?? 'R0', extra }
-  return compose(refSegments(r, codes), 1, fmt)
+  const r = { ...newRow(trigram), kind: codes.types[0]?.code ?? 'PLA', lot: codes.lots[0]?.code ?? 'LOT01', level: codes.levels[0]?.code ?? 'R0', indice: 'A', extra }
+  return fullRef({ ...r, ref: compose(refSegments(r, codes), 1, fmt) }, codes)
 }
 
 /**

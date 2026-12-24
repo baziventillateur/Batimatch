@@ -52,6 +52,7 @@ import {
   duplicateRefs,
   numOf,
   refNumberText,
+  fullRefParts,
 } from '../../lib/cprd'
 import { cx } from '../../components/ui'
 import { StatePill } from './parts'
@@ -457,7 +458,7 @@ const NumCell = memo((p: CellProps<CprdRow, NumData>) => {
     </span>
   )
 })
-type RefData = Pick<GridCtx, 'replaced' | 'older'> & { sep: string; joker: string; numAt: number; dups: Map<string, { id: string; label: string }[]> }
+type RefData = Pick<GridCtx, 'replaced' | 'older' | 'codes'> & { sep: string; joker: string; numAt: number; dups: Map<string, { id: string; label: string }[]> }
 
 const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   const row = useRef(p.rowData)
@@ -468,28 +469,38 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   // N° automatique encore modifiable (non diffusé) : en gris, les codes manquants (XX) en orange
   const { sep, joker } = p.columnData
   const auto = !p.focus && !!p.rowData.ref_auto && !!p.rowData.ref && !p.rowData.sent && !chained && !!sep
-  const parts = auto ? p.rowData.ref.split(sep) : []
-  const missing = auto && !!joker && parts.includes(joker)
+  // Indice dans la codification : le N° s'affiche complet (« …-001-B »), l'indice repris de sa colonne
+  const full = p.focus ? null : fullRefParts(p.rowData, p.columnData.codes)
+  const parts = full ? full.segs : auto ? p.rowData.ref.split(sep) : []
+  const missing = (auto || !!full) && !!joker && parts.some((s, i) => s === joker && (auto || i === full?.ind))
   const others = !p.focus && p.rowData.ref.trim() ? (p.columnData.dups.get(p.rowData.ref.trim().toUpperCase()) ?? []).filter((o) => o.id !== p.rowData.id) : []
   const dup = others.length > 0
   return (
     <span
-      className={cx('cprd-titlecell', chained && !p.focus && 'has-refind', auto && 'is-autoref', dup && 'is-dupref')}
+      className={cx('cprd-titlecell', chained && !p.focus && !full && 'has-refind', (auto || full) && 'is-autoref', full && !auto && 'is-fullref', dup && 'is-dupref')}
       title={
         dup
           ? `${p.rowData.ref}\n⚠️ N° déjà pris par ${others.map((o) => o.label).join(', ')}`
-          : auto
-            ? `${p.rowData.ref}\n${missing ? `N° automatique : ${joker} = code manquant à renseigner` : 'N° automatique : il suit les codes du document jusqu’à la diffusion'}`
+          : auto || full
+            ? `${parts.join(sep)}\n${missing ? `${joker} = code manquant à renseigner` : auto ? 'N° automatique : il suit les codes du document jusqu’à la diffusion' : ''}${full ? `${missing || auto ? '\n' : ''}Indice repris de la colonne Indice` : ''}`
             : p.rowData.ref || undefined
       }
     >
       <RefInput {...p} rowData={p.rowData.ref} setRowData={set as never} columnData={refText.columnData} />
-      {auto && (
+      {(auto || full) && (
         <span className="cprd-autoref" aria-hidden>
           {parts.map((s, i) => (
             <Fragment key={i}>
               {i > 0 && sep}
-              {joker && s === joker ? <mark className="cprd-joker">{s}</mark> : p.rowData.num && i === p.columnData.numAt ? <b className="text-ink">{s}</b> : s}
+              {joker && s === joker && (auto || i === full?.ind) ? (
+                <mark className="cprd-joker">{s}</mark>
+              ) : full && i === full.ind ? (
+                <span className="cprd-ref-indseg">{s}</span>
+              ) : p.rowData.num && i === p.columnData.numAt ? (
+                <b className="text-ink">{s}</b>
+              ) : (
+                s
+              )}
             </Fragment>
           ))}
         </span>
@@ -499,7 +510,7 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
           ⚠️
         </span>
       )}
-      {chained && !p.focus && p.rowData.indice && <span className="cprd-ref-ind">{p.rowData.indice}</span>}
+      {chained && !p.focus && !full && p.rowData.indice && <span className="cprd-ref-ind">{p.rowData.indice}</span>}
     </span>
   )
 })
@@ -1101,6 +1112,7 @@ export function CprdGrid({
         columnData: {
           replaced: ctx.replaced,
           older: ctx.older,
+          codes: ctx.codes,
           sep: ctx.codes.format?.sep ?? '',
           joker: ctx.codes.format?.joker ?? '',
           numAt: ctx.codes.fields.filter((f) => f.inRef).findIndex((f) => f.mode === 'num'),

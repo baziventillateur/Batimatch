@@ -3242,7 +3242,7 @@ begin
             where jsonb_typeof(e.x) = 'object' and coalesce(e.x ->> 'code', '') ~ '\S'
             order by upper(left(regexp_replace(e.x ->> 'code', '\s', '', 'g'), 12)), e.ord) c), '[]'::jsonb));
   end loop;
-  -- Champs de la codification, dans l'ordre du N° : champs d'origine et champs ajoutés (clé « c… »), valeurs bornées
+  -- Champs de la codification, dans l'ordre du N° : champs d'origine (indice compris) et champs ajoutés (clé « c… »), valeurs bornées
   if jsonb_typeof(p_codes -> 'fields') = 'array' then
     if jsonb_array_length(p_codes -> 'fields') > 24 then raise exception 'cprd_codes'; end if;
     v := v || jsonb_build_object('fields', coalesce((
@@ -3264,9 +3264,10 @@ begin
             cross join lateral (select case when e.x ->> 'key' = 'trigram' then 'company'
                                             when e.x ->> 'key' in ('kind', 'lot', 'level') then 'list'
                                             when e.x ->> 'key' = 'num' then 'num'
+                                            when e.x ->> 'key' = 'indice' then 'indice'
                                             when e.x ->> 'mode' = 'list' then 'list' else 'fixed' end as mode) m
             where jsonb_typeof(e.x) = 'object'
-              and (e.x ->> 'key' in ('trigram', 'kind', 'lot', 'level', 'num') or coalesce(e.x ->> 'key', '') ~ '^c[a-z0-9]{2,15}$')
+              and (e.x ->> 'key' in ('trigram', 'kind', 'lot', 'level', 'num', 'indice') or coalesce(e.x ->> 'key', '') ~ '^c[a-z0-9]{2,15}$')
             order by e.x ->> 'key', e.o) t), '[]'::jsonb));
   end if;
   -- Numérotation automatique : morceaux connus sans doublon, valeurs bornées
