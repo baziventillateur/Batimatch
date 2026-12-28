@@ -472,6 +472,117 @@ async function sendCprdMail(sb: any, key: string, id: string) {
   return { error: 'resend', status: res.status }
 }
 
+// ─── FQR : envoi et relance aux destinataires, réponse reçue à l'auteur ───
+async function sendFqrMail(sb: any, key: string, id: string) {
+  const now = new Date().toISOString()
+  const { data: m } = await sb.from('fqr_mails').update({ status: 'sending' }).eq('id', id).eq('status', 'queued').lte('send_after', now).select('*').maybeSingle()
+  if (!m) return { sent: false }
+  const done = (patch: Record<string, unknown>, count = true) => sb.from('fqr_mails').update({ attempts: m.attempts + (count ? 1 : 0), ...patch }).eq('id', id)
+  const skip = async (why: string) => (await done({ status: 'skipped', error: why }), { sent: false, skipped: why })
+  if (!EMAIL_RE.test(m.to_email ?? '')) return skip('adresse')
+  const { data: f } = await sb.from('fqr_items').select('id, project_id, number, indice, ref, subject, due_date, recipients, template, data, created_by, status, replaced_by').eq('id', m.fqr_id).maybeSingle()
+  if (!f || f.replaced_by) return skip('fqr')
+  const { data: pr } = await sb.from('projects').select('name, is_example, deleted_at').eq('id', f.project_id).maybeSingle()
+  if (!pr || pr.is_example || pr.deleted_at) return skip('projet')
+  const { data: author } = f.created_by ? await sb.from('profiles').select('first_name, last_name, company_name, email').eq('id', f.created_by).maybeSingle() : { data: null }
+  const authorName = fullName(author) || author?.email || 'L’entreprise générale'
+  const company = author?.company_name || ''
+  const who = company ? `${authorName} (${company})` : authorName
+  const no = `N°${String(f.number).padStart(2, '0')}`
+  const day = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '')
+  const url = `${SITE}/#/fqr/f/${f.id}`
+  const subject = (f.subject || 'Fiche question réponse').slice(0, 90)
+  const blocks = ((f.template?.blocks ?? []) as { id: string; type: string; label: string; party?: string }[])
+  const partyNames: Record<string, string> = { MOE: 'la maîtrise d’œuvre', MOA: 'le maître d’ouvrage', AMO: 'l’assistant au maître d’ouvrage', BC: 'le bureau de contrôle', BET: 'le bureau d’études', ARC: 'l’architecte', OPC: 'l’OPC' }
+  let mail: Mail
+  if (m.kind === 'answered') {
+    const block = blocks.find((b) => b.id === m.data?.block)
+    const by = String(m.data?.by ?? 'Un destinataire')
+    const text = String(f.data?.[m.data?.block]?.text ?? '').slice(0, 600)
+    mail = {
+      subject: `Réponse reçue : FQR ${no} – ${subject}`,
+      preheader: `${by} a répondu à la FQR ${no}.`,
+      title: 'Réponse reçue',
+      subtitle: `${by} a répondu à votre FQR.`,
+      bodyHtml:
+        facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject], ['Bloc', block?.label ?? 'Réponse']]) +
+        (text ? quote(by, text) : '') +
+        p(f.status === 'answered' ? 'Toutes les réponses attendues sont arrivées : la FQR est répondue.' : 'D’autres réponses sont encore attendues.'),
+      cta: { label: 'Voir la réponse', url },
+      reason: 'Vous recevez cet e-mail parce que vous avez rédigé cette FQR sur Batimatch.',
+      text: `${by} a répondu à la FQR ${no} (${subject}).\nProjet : ${pr.name}\n\n${text}\n\n${url}`,
+    }
+  } else if (m.kind === 'closed') {
+    const answers = blocks
+      .filter((b) => b.type === 'answer' && String(f.data?.[b.id]?.text ?? '').trim())
+      .map((b) => quote(`${b.label}${f.data?.[b.id]?.by ? ` – ${String(f.data[b.id].by)}` : ''}`, String(f.data[b.id].text).slice(0, 400)))
+      .join('')
+    mail = {
+      subject: `FQR ${no} clôturée : ${subject}`,
+      preheader: `La FQR ${no} de ${pr.name} est clôturée.`,
+      title: 'FQR clôturée',
+      subtitle: `${who} a clôturé la FQR ${no}. Voici la fiche finale.`,
+      bodyHtml: facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject]]) + answers + p('Les réponses ne sont plus modifiables.'),
+      cta: { label: 'Voir la fiche finale', url },
+      reason: `Vous recevez cet e-mail parce que vous êtes destinataire ou en copie de cette FQR sur Batimatch.`,
+      text: `${who} a clôturé la FQR ${no} (${subject}).\nProjet : ${pr.name}\n\n${url}`,
+      replyTo: author?.email && EMAIL_RE.test(author.email) ? author.email : undefined,
+    }
+  } else {
+    const rs = ((f.recipients ?? []) as { email: string; name?: string; party?: string }[]).filter((r) => r.email === m.to_email)
+    const roles = [...new Set(rs.map((r) => r.party ?? ''))].filter((x) => blocks.some((b) => b.type === 'answer' && b.party === x))
+    const copy = !roles.length && rs.some((r) => r.party === 'COPIE')
+    const opinion = m.kind === 'reminder' && m.data?.opinion === true
+    const remind = m.kind === 'reminder' && !opinion
+    const late = remind && f.due_date && f.due_date < parisToday()
+    const question = blocks.filter((b) => b.type === 'text' && /question/i.test(b.label)).map((b) => String(f.data?.[b.id]?.text ?? '')).find((t) => t.trim()) ?? ''
+    const fromParty = partyNames[String(m.data?.from_party ?? '')] ?? 'la maîtrise d’œuvre'
+    mail = {
+      subject: opinion
+        ? `Avis sollicité – FQR ${no} : ${subject}`
+        : `${remind ? 'Relance – ' : ''}${copy ? 'Pour information – ' : ''}FQR ${no} : ${subject}${f.due_date && !copy ? ` – réponse attendue le ${day(f.due_date)}` : ''}`,
+      preheader: copy ? `${who} vous met en copie d’une FQR sur ${pr.name}.` : `${who} vous pose une question sur ${pr.name}.`,
+      title: opinion ? 'Votre avis est sollicité' : copy ? 'FQR pour information' : remind ? (late ? 'Réponse attendue (en retard)' : 'Petit rappel') : 'Une question vous est posée',
+      subtitle: opinion
+        ? `${fromParty.charAt(0).toUpperCase()}${fromParty.slice(1)} sollicite votre avis sur la FQR ${no}.`
+        : copy
+          ? `${who} vous met en copie de la FQR ${no}. Aucune réponse n’est attendue de vous.`
+          : `${who} vous adresse la FQR ${no}${roles.length ? `, pour ${roles.map((r) => partyNames[r] ?? r).join(' et ')}` : ''}.`,
+      bodyHtml:
+        facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject], ...(f.due_date ? ([['Retour demandé le', day(f.due_date)]] as [string, string][]) : [])]) +
+        (question ? quote('Question posée', question.slice(0, 500)) : '') +
+        (m.message ? quote(authorName, m.message, '#75838F') : '') +
+        p(roles.length ? 'Ouvrez la fiche et répondez directement dans votre bloc : texte, images ou plans, et la case à cocher s’il y en a une.' : 'Ouvrez la fiche pour la consulter.') +
+        p('Connectez-vous avec cette adresse e-mail (un code vous est envoyé si vous n’avez pas de mot de passe).'),
+      cta: { label: roles.length ? 'Ouvrir la FQR et répondre' : 'Ouvrir la FQR', url },
+      reason: `Vous recevez cet e-mail parce que ${company || authorName} vous a adressé une FQR sur Batimatch.`,
+      text: `${who} vous adresse la FQR ${no} : ${subject}\nProjet : ${pr.name}${f.due_date ? `\nRetour demandé le ${day(f.due_date)}` : ''}\n${question ? `\nQuestion : ${question.slice(0, 500)}\n` : ''}${m.message ? `\n${m.message}\n` : ''}\n${url}`,
+      replyTo: author?.email && EMAIL_RE.test(author.email) ? author.email : undefined,
+    }
+  }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': `fqr-${id}` },
+    body: JSON.stringify({
+      from: m.kind === 'answered' ? FROM : `"${(company || authorName).replace(/["<>\\]/g, '').slice(0, 60)} via Batimatch" <batimatch@paceapp.fr>`,
+      to: [m.to_email],
+      reply_to: mail.replyTo ?? REPLY_TO,
+      subject: mail.subject,
+      html: layout(mail),
+      text: mail.text,
+    }),
+  })
+  if (res.ok) {
+    await done({ status: 'sent', emailed_at: new Date().toISOString(), error: null })
+    return { sent: true }
+  }
+  const detail = (await res.text()).slice(0, 300)
+  if (res.status === 429) await done({ status: 'queued', send_after: new Date(Date.now() + 60_000 + Math.random() * 30_000).toISOString(), error: `${res.status} ${detail}` }, false)
+  else if (res.status >= 500 && m.attempts + 1 < 5) await done({ status: 'queued', send_after: new Date(Date.now() + 120_000).toISOString(), error: `${res.status} ${detail}` })
+  else await done({ status: 'failed', error: `${res.status} ${detail}` })
+  return { error: 'resend', status: res.status }
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -482,7 +593,8 @@ Deno.serve(async (req) => {
   const lockId = payload?.lock_reset
   const invId = payload?.invitation
   const cprdId = payload?.cprd_mail
-  const id = ssoId ?? lockId ?? invId ?? cprdId ?? payload?.id
+  const fqrId = payload?.fqr_mail
+  const id = ssoId ?? lockId ?? invId ?? cprdId ?? fqrId ?? payload?.id
   if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'id' }, 400)
 
   const key = Deno.env.get('RESEND_API_KEY')
@@ -498,6 +610,7 @@ Deno.serve(async (req) => {
 
   // E-mail du CPRD : file d'envoi relue et verrouillée ; contenu calculé maintenant (même générateur que l'aperçu)
   if (cprdId) return json(await sendCprdMail(sb, key, id))
+  if (fqrId) return json(await sendFqrMail(sb, key, id))
 
   /** Taille du dossier : pièces communes du projet et pièces des lots donnés */
   const dossierOf = async (projectId: string | null, lotIds: string[]): Promise<Dossier | null> => {

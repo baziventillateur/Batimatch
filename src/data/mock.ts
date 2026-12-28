@@ -4,6 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
+import { companyTrigram, expectedAnswers, isAnswered, nextFqrIndice, pendingParties, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate } from '../lib/fqr'
 import { DEFAULT_PARTIES, addDays, findLotCode, isLotNumber, lotCodeLike, lotKey, normalizeCodes, normalizePeople, normalizeRows, todayIso, type CprdPerson, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
@@ -64,7 +65,15 @@ interface CprdMailStored {
   created_at: string
 }
 
+interface FqrStored extends Omit<FqrItem, 'project_name' | 'role' | 'my_parties' | 'created_by_name' | 'created_by_company' | 'mails'> {
+  created_by: string
+}
+
 interface Db {
+  fqr?: FqrStored[]
+  fqrTemplates?: (FqrTemplate & { owner_id: string })[]
+  fqrSettings?: Record<string, unknown>
+  fqrMails?: { id: string; fqr_id: string; kind: string; to: string; status: string; at: string }[]
   cprd?: CprdStored[]
   cprdMembers?: { sheet_id: string; user_id: string }[]
   cprdNotes?: CprdNote[]
@@ -190,6 +199,12 @@ export function createMockBackend(): Backend {
     if (staff.length) return [...new Set(staff.map((t) => t.user_id!))]
     const p = db.projects.find((x) => x.id === s.project_id)
     return [...new Set([p?.owner_id, ...(db.cprdTeam ?? []).filter((t) => t.project_id === s.project_id && t.role === 'admin' && t.user_id).map((t) => t.user_id)].filter(Boolean) as string[])]
+  }
+  const myEmail = () => (db.users.find((u) => u.id === db.session)?.email ?? '').toLowerCase()
+  const fqrOf = (id: string) => {
+    const f = (db.fqr ?? []).find((x) => x.id === id)
+    if (!f) throw new Error('fqr_missing')
+    return f
   }
   const cleanLotCode = (c: string | null | undefined) => (c ?? '').replace(/\s+/g, '').toUpperCase().slice(0, 12)
   // Comme la base : un lot de consultation numéroté entre dans la liste des lots du projet s'il n'y est pas déjà
@@ -1277,6 +1292,236 @@ export function createMockBackend(): Backend {
     async projectLotList(projectId) {
       if (!cprdRoleOf(projectId)) deny()
       return delay(clone(normalizeCodes(db.cprdSettings?.[projectId]?.codes).lots))
+    },
+    // ─── FQR (démonstration : mêmes règles que la base, aucun e-mail ne part) ───
+    async fqrProjects() {
+      return delay(
+        db.projects
+          .filter((p) => !p.deleted_at && !p.is_example && cprdRoleOf(p.id))
+          .map((p) => {
+            const company = db.profiles.find((x) => x.id === p.owner_id)?.company_name ?? ''
+            return { id: p.id, name: p.name, company, codes: normalizeFqrCodes(db.fqrSettings?.[p.id], companyTrigram(company)), admin: cprdRoleOf(p.id) === 'admin' }
+          })
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      )
+    },
+    async listFqr(projectId, itemId) {
+      const mail = myEmail()
+      const out: FqrItem[] = []
+      for (const f of db.fqr ?? []) {
+        const p = db.projects.find((x) => x.id === f.project_id)
+        if (!p || p.deleted_at || (projectId && f.project_id !== projectId) || (itemId && f.id !== itemId)) continue
+        const manager = !!cprdRoleOf(f.project_id)
+        const mine = f.status === 'draft' ? [] : [...new Set(f.recipients.filter((r) => r.email === mail).map((r) => r.party))]
+        if (!manager && !mine.length) continue
+        const by = db.profiles.find((x) => x.id === f.created_by)
+        out.push({
+          ...clone(f),
+          project_name: p.name,
+          role: manager ? 'manager' : 'recipient',
+          my_parties: mine,
+          created_by_name: [by?.first_name, by?.last_name].filter(Boolean).join(' ') || by?.email || '',
+          created_by_company: by?.company_name ?? '',
+          mails: manager && itemId ? (db.fqrMails ?? []).filter((m) => m.fqr_id === f.id).map((m) => ({ at: m.at, kind: m.kind, to: m.to, status: m.status })).reverse() : undefined,
+        })
+      }
+      return delay(out.sort((a, b) => (a.project_name ?? '').localeCompare(b.project_name ?? '') || b.number - a.number || b.indice.localeCompare(a.indice)))
+    },
+    async createFqr(projectId, template, ref) {
+      if (!cprdRoleOf(projectId)) deny()
+      const list = db.fqr ?? []
+      const number = Math.max(0, ...list.filter((f) => f.project_id === projectId).map((f) => f.number)) + 1
+      const f: FqrStored = {
+        id: uid(), project_id: projectId, number, indice: '1', ref: ref.slice(0, 120), subject: '', status: 'draft', template: normalizeTemplate(template), values: {}, recipients: [], copies: '',
+        due_date: null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1,
+      }
+      db.fqr = [...list, f]
+      save()
+      return delay(f.id)
+    },
+    async saveFqr(id, patch, version) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (f.version !== version) throw new Error('fqr_conflict')
+      if (f.replaced_by) throw new Error('fqr_old')
+      if (f.status === 'draft') {
+        if (patch.template) f.template = normalizeTemplate(patch.template)
+        if (patch.values) f.values = clone(patch.values)
+        if (patch.subject != null) f.subject = patch.subject.trim().slice(0, 200)
+        if (patch.indice) f.indice = patch.indice.trim().toUpperCase().slice(0, 8) || f.indice
+      }
+      if (patch.recipients) f.recipients = normalizeRecipients(patch.recipients)
+      if (patch.copies != null) f.copies = patch.copies.slice(0, 1000)
+      if ('due_date' in patch) f.due_date = patch.due_date || null
+      if (patch.ref != null) f.ref = patch.ref.trim().slice(0, 120)
+      f.version++
+      f.updated_at = now()
+      save()
+      return delay(f.version)
+    },
+    async sendFqr(id) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (f.replaced_by) throw new Error('fqr_old')
+      if (f.status === 'closed') throw new Error('fqr_closed')
+      if (!f.recipients.length) throw new Error('fqr_no_recipient')
+      const kind = f.status === 'draft' ? 'sent' : 'reminder'
+      if (kind === 'reminder' && (db.fqrMails ?? []).some((m) => m.fqr_id === id && m.kind === 'reminder' && Date.now() - Date.parse(m.at) < 3_600_000)) throw new Error('fqr_recent')
+      if (f.status === 'draft') {
+        f.status = 'sent'
+        f.sent_at = now()
+        f.version++
+      }
+      const waiting = new Set(pendingParties(f))
+      const to = f.recipients.filter((r) => kind === 'sent' || waiting.has(r.party))
+      db.fqrMails = [...(db.fqrMails ?? []), ...to.map((r) => ({ id: uid(), fqr_id: id, kind, to: r.email, status: 'sent', at: now() }))]
+      save()
+      return delay(to.length)
+    },
+    async answerFqr(id, block, value) {
+      const f = fqrOf(id)
+      if (f.replaced_by) throw new Error('fqr_old')
+      if (f.status !== 'sent' && f.status !== 'answered') throw new Error('fqr_closed')
+      const b = f.template.blocks.find((x) => x.id === block && x.type === 'answer')
+      if (!b) throw new Error('fqr_block')
+      const manager = !!cprdRoleOf(f.project_id)
+      const mail = myEmail()
+      const mine = f.recipients.some((r) => r.email === mail && r.party === b.party)
+      if (!manager && !mine) deny()
+      const p = db.profiles.find((x) => x.id === me())
+      const name = ([p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.email || mail) + (p?.company_name ? ` (${p.company_name})` : '')
+      // L'équipe qui reporte une réponse reçue : qui a répondu, et quand
+      const onBehalf = manager && !mine
+      const at = onBehalf && /^\d{4}-\d{2}-\d{2}$/.test(value.received ?? '') ? `${value.received}T12:00:00.000Z` : now()
+      const files = (value.files ?? []).filter((x) => x && x.path).slice(0, 12)
+      const wasYes = f.values[block]?.check === true
+      f.values = {
+        ...f.values,
+        [block]: {
+          text: (value.text ?? '').slice(0, 20000),
+          images: (value.images ?? []).slice(0, 12),
+          ...(files.length ? { files } : {}),
+          ...(b.ask && typeof value.check === 'boolean' ? { check: value.check } : {}),
+          by: onBehalf ? value.by_name?.trim().slice(0, 120) || name : name,
+          ...(onBehalf ? { entered_by: name } : { by_email: mail }),
+          at,
+        },
+      }
+      if (b.ask && value.check === true && !wasYes) {
+        const waiting = new Set(pendingParties(f))
+        db.fqrMails = [...(db.fqrMails ?? []), ...f.recipients.filter((r) => waiting.has(r.party) && r.party !== b.party).map((r) => ({ id: uid(), fqr_id: id, kind: 'reminder', to: r.email, status: 'sent', at: now() }))]
+      }
+      const exp = expectedAnswers(f)
+      const all = exp.length > 0 && exp.every((x) => isAnswered(f.values[x.id]))
+      f.status = all ? 'answered' : 'sent'
+      f.answered_at = all ? (f.answered_at ?? now()) : null
+      f.version++
+      f.updated_at = now()
+      if (!onBehalf) db.fqrMails = [...(db.fqrMails ?? []), { id: uid(), fqr_id: id, kind: 'answered', to: db.users.find((u) => u.id === f.created_by)?.email ?? '', status: 'sent', at: now() }]
+      save()
+      await delay(null)
+    },
+    async setFqrStatus(id, status) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (status === 'closed' && (f.status === 'sent' || f.status === 'answered')) {
+        f.status = 'closed'
+        f.closed_at = now()
+      } else if (status === 'open' && f.status === 'closed') {
+        f.status = f.answered_at ? 'answered' : 'sent'
+        f.closed_at = null
+      } else throw new Error('fqr_status')
+      f.version++
+      save()
+      await delay(null)
+    },
+    async closeFqr(id, notify) {
+      await this.setFqrStatus(id, 'closed')
+      const f = fqrOf(id)
+      if (!notify) return 0
+      const to = [...new Set(f.recipients.map((r) => r.email))]
+      db.fqrMails = [...(db.fqrMails ?? []), ...to.map((email) => ({ id: uid(), fqr_id: id, kind: 'closed', to: email, status: 'sent', at: now() }))]
+      save()
+      return delay(to.length)
+    },
+    async newFqrIndice(id) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (f.replaced_by || f.status === 'draft') throw new Error('fqr_status')
+      const answers = new Set(f.template.blocks.filter((b) => b.type === 'answer').map((b) => b.id))
+      const n: FqrStored = {
+        ...clone(f), id: uid(), indice: nextFqrIndice(f.indice), status: 'draft', values: Object.fromEntries(Object.entries(f.values).filter(([k]) => !answers.has(k))),
+        due_date: null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1, ref: '',
+      }
+      f.replaced_by = n.id
+      db.fqr = [...(db.fqr ?? []), n]
+      save()
+      return delay(n.id)
+    },
+    async deleteFqr(id) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (f.status !== 'draft') throw new Error('fqr_status')
+      db.fqr = (db.fqr ?? []).filter((x) => x.id !== id).map((x) => (x.replaced_by === id ? { ...x, replaced_by: null } : x))
+      save()
+      await delay(null)
+    },
+    async setFqrCodes(projectId, codes) {
+      if (cprdRoleOf(projectId) !== 'admin') deny()
+      db.fqrSettings = { ...(db.fqrSettings ?? {}), [projectId]: normalizeFqrCodes(codes) }
+      save()
+      await delay(null)
+    },
+    async listFqrTemplates() {
+      return delay((db.fqrTemplates ?? []).filter((t) => t.owner_id === me()).map((t) => normalizeTemplate(t)).sort((a, b) => a.name.localeCompare(b.name)))
+    },
+    async saveFqrTemplate(t) {
+      const clean = normalizeTemplate(t)
+      const list = db.fqrTemplates ?? []
+      const cur = list.find((x) => x.id === t.id && x.owner_id === me())
+      const row = { ...clean, id: cur ? cur.id : uid(), owner_id: me(), updated_at: now() }
+      if (!cur && list.filter((x) => x.owner_id === me()).length >= 30) throw new Error('fqr_templates')
+      db.fqrTemplates = cur ? list.map((x) => (x.id === cur.id ? row : x)) : [...list, row]
+      save()
+      return delay(normalizeTemplate(row))
+    },
+    async deleteFqrTemplate(id) {
+      db.fqrTemplates = (db.fqrTemplates ?? []).filter((x) => !(x.id === id && x.owner_id === me()))
+      save()
+      await delay(null)
+    },
+    async uploadFqrImage(_projectId, _fqrId, file) {
+      // En démonstration, l'image reste dans le navigateur
+      return new Promise<string>((res) => {
+        const r = new FileReader()
+        r.onload = () => res(String(r.result))
+        r.readAsDataURL(file)
+      })
+    },
+    async uploadFqrFile(_projectId, _fqrId, file) {
+      if (file.size > 15 * 1024 * 1024) throw new Error('fqr_file_size')
+      // En démonstration, le fichier reste dans le navigateur
+      const path = await new Promise<string>((res) => {
+        const r = new FileReader()
+        r.onload = () => res(String(r.result))
+        r.readAsDataURL(file)
+      })
+      return delay({ path, name: file.name.slice(0, 200), size: file.size })
+    },
+    async uploadFqrLogo(file) {
+      return new Promise<string>((res) => {
+        const r = new FileReader()
+        r.onload = () => res(String(r.result))
+        r.readAsDataURL(file)
+      })
+    },
+    async fqrFileUrl(path) {
+      return delay(path)
+    },
+    async fqrPreview(id) {
+      const f = (db.fqr ?? []).find((x) => x.id === id && x.status !== 'draft')
+      const p = f && db.projects.find((x) => x.id === f.project_id && !x.deleted_at)
+      return delay(f && p ? { project_name: p.name, number: f.number } : null)
     },
     async setCprdCodes(projectId, codes) {
       if (cprdRoleOf(projectId) !== 'admin') throw new Error('cprd_forbidden')

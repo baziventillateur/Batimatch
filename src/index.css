@@ -1480,6 +1480,8 @@ body {
 /* ─── Outils : consultations et CPRD ─────────────────────────────────────────── */
 .tool-cprd { --mode: #0f766e; --mode-soft: #dcf2ee; --mode-ink: #0b5650; }
 :root[data-theme='dark'] .tool-cprd { --mode: #2cc2ae; --mode-soft: #0f2d2a; --mode-ink: #7fe0d2; }
+.tool-fqr { --mode: #7c4a9e; --mode-soft: #f1e8f7; --mode-ink: #5a2f7a; }
+:root[data-theme='dark'] .tool-fqr { --mode: #c59be6; --mode-soft: #2a1d35; --mode-ink: #dcc0f0; }
 .tool-switch {
   display: inline-flex;
   align-items: center;
@@ -1502,6 +1504,11 @@ body {
   transition: background-color 0.15s, color 0.15s;
 }
 .tool-switch a:hover { color: var(--color-ink); }
+/* Petit écran : les outils inactifs en icône seule, l'outil ouvert garde son nom */
+@media (max-width: 479px) {
+  .tool-switch a { padding: 0 0.4375rem; }
+  .tool-switch a:not([aria-current='page']) .tool-label { display: none; }
+}
 .tool-switch a[aria-current='page'] {
   background: var(--mode-soft);
   color: var(--mode-ink);
@@ -1803,4 +1810,39 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
     background: hsl(var(--av, 212) 32% 27%);
     color: hsl(var(--av, 212) 70% 86%);
   }
+}
+
+/* ─── FQR : la fiche ─────────────────────────────────────────────────────────── */
+.fqr-input {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-paper) 60%, transparent);
+  padding: 4px 7px;
+  font-size: 0.9062rem;
+  line-height: 1.5;
+  color: var(--color-ink);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.fqr-input:hover { border-color: var(--color-line-2); }
+.fqr-input:focus { outline: none; border-color: var(--color-plan); background: var(--color-sheet); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-plan) 15%, transparent); }
+.fqr-input::placeholder { color: var(--color-ink-3); }
+.fqr-reg-row.is-late td:first-child { box-shadow: inset 3px 0 0 var(--color-bad); }
+.fqr-card.is-late { box-shadow: inset 3px 0 0 var(--color-bad); }
+
+@media print {
+  @page { size: A4; margin: 12mm; }
+  .fqr-page { border: 1.5px solid #000 !important; border-radius: 0 !important; box-shadow: none !important; background: #fff !important; color: #000; }
+  .fqr-page *, .fqr-page *::before { border-color: #000 !important; }
+  .fqr-input { border: none !important; background: none !important; padding: 0 !important; box-shadow: none !important; }
+  .fqr-input::placeholder { color: transparent !important; }
+  select.fqr-input { appearance: none; }
+  .fqr-file { border: none !important; background: none !important; padding: 0 !important; }
+  .fqr-heading, .fqr-page .bg-paper { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .fqr-answers { grid-template-columns: 1fr 1fr !important; }
+  .fqr-answers:has(> :only-child) { grid-template-columns: 1fr !important; }
+  .fqr-answer { break-inside: avoid; min-height: 60mm; }
+  .fqr-gallery { grid-template-columns: repeat(3, 1fr) !important; }
+  .fqr-img { break-inside: avoid; }
+  .fqr-cartouche { break-inside: avoid; }
+  main { padding: 0 !important; max-width: none !important; }
 }

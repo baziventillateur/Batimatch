@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { AdminAudience, Backend, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
+import type { AdminAudience, Backend, FqrProjectInfo, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
+import { companyTrigram, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate } from '../lib/fqr'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
 import { normalizeCodes, normalizePeople, normalizeRows, type CprdFile, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
 import type { InboxAddress, InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
@@ -552,6 +553,116 @@ export function createSupabaseBackend(): Backend {
     async setCprdCodes(projectId, codes) {
       const { error } = await sb.rpc('cprd_codes_set', { p_project: projectId, p_codes: normalizeCodes(codes) })
       if (error) throw error
+    },
+    async fqrProjects() {
+      const { data, error } = await sb.rpc('fqr_projects')
+      if (error) throw error
+      return ((data ?? []) as FqrProjectInfo[]).map((p) => ({ ...p, codes: normalizeFqrCodes(p.codes, companyTrigram(p.company)) }))
+    },
+    async listFqr(projectId, itemId) {
+      const { data, error } = await sb.rpc('fqr_list', { p_project: projectId ?? null, p_item: itemId ?? null })
+      if (error) throw error
+      return ((data ?? []) as FqrItem[]).map((f) => ({ ...f, template: normalizeTemplate(f.template), values: f.values ?? {}, recipients: normalizeRecipients(f.recipients), my_parties: f.my_parties ?? [] }))
+    },
+    async createFqr(projectId, template, ref) {
+      const { data, error } = await sb.rpc('fqr_create', { p_project: projectId, p_template: { ...template, logo: '' }, p_ref: ref })
+      if (error) throw error
+      const id = data as string
+      // Le logo du modèle suit la fiche (lisible par ses destinataires)
+      if (template.logo.startsWith('tpl/')) {
+        const to = `${projectId}/${id}/logo-${crypto.randomUUID().slice(0, 8)}.${template.logo.split('.').pop() || 'png'}`
+        const { error: e } = await sb.storage.from('fqr-files').copy(template.logo, to)
+        if (!e) await sb.rpc('fqr_save', { p_id: id, p_patch: { template: { ...template, logo: to } }, p_version: 1 })
+      }
+      return id
+    },
+    async saveFqr(id, patch, version) {
+      const { data, error } = await sb.rpc('fqr_save', { p_id: id, p_patch: patch, p_version: version })
+      if (error) throw error
+      return data as number
+    },
+    async sendFqr(id, message) {
+      const { data, error } = await sb.rpc('fqr_send', { p_id: id, p_message: message })
+      if (error) throw error
+      return data as number
+    },
+    async answerFqr(id, block, value) {
+      const { error } = await sb.rpc('fqr_answer', { p_id: id, p_block: block, p_value: value })
+      if (error) throw error
+    },
+    async setFqrStatus(id, status) {
+      const { error } = await sb.rpc('fqr_set_status', { p_id: id, p_status: status })
+      if (error) throw error
+    },
+    async closeFqr(id, notify) {
+      const { data, error } = await sb.rpc('fqr_close', { p_id: id, p_notify: notify })
+      if (error) throw error
+      return Number(data ?? 0)
+    },
+    async newFqrIndice(id) {
+      const { data, error } = await sb.rpc('fqr_new_indice', { p_id: id })
+      if (error) throw error
+      return data as string
+    },
+    async deleteFqr(id) {
+      const { error } = await sb.rpc('fqr_delete', { p_id: id })
+      if (error) throw error
+    },
+    async setFqrCodes(projectId, codes) {
+      const { error } = await sb.rpc('fqr_codes_set', { p_project: projectId, p_codes: normalizeFqrCodes(codes) })
+      if (error) throw error
+    },
+    async listFqrTemplates() {
+      const { data, error } = await sb.from('fqr_templates').select('id, name, title, logo, blocks, updated_at').order('name')
+      if (error) throw error
+      return (data ?? []).map((t) => normalizeTemplate(t))
+    },
+    async saveFqrTemplate(t) {
+      const clean = normalizeTemplate(t)
+      const row = { name: clean.name, title: clean.title, logo: clean.logo, blocks: clean.blocks }
+      const isNew = !/^[0-9a-f-]{36}$/i.test(t.id)
+      const q = isNew ? sb.from('fqr_templates').insert(row) : sb.from('fqr_templates').update(row).eq('id', t.id)
+      const { data, error } = await q.select('id, name, title, logo, blocks, updated_at').single()
+      if (error) throw error
+      return normalizeTemplate(data) as FqrTemplate
+    },
+    async deleteFqrTemplate(id) {
+      const { error } = await sb.from('fqr_templates').delete().eq('id', id)
+      if (error) throw error
+    },
+    async uploadFqrImage(projectId, fqrId, file) {
+      const ext = (file.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
+      const path = `${projectId}/${fqrId}/${crypto.randomUUID()}.${ext}`
+      const { error } = await sb.storage.from('fqr-files').upload(path, file, { contentType: file.type || 'image/jpeg' })
+      if (error) throw error
+      return path
+    },
+    async uploadFqrFile(projectId, fqrId, file) {
+      if (file.size > 15 * 1024 * 1024) throw new Error('fqr_file_size')
+      const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin'
+      const path = `${projectId}/${fqrId}/${crypto.randomUUID()}.${ext}`
+      const { error } = await sb.storage.from('fqr-files').upload(path, file, { contentType: file.type || 'application/octet-stream' })
+      if (error) throw error
+      return { path, name: file.name.slice(0, 200), size: file.size }
+    },
+    async uploadFqrLogo(file) {
+      const { data: u } = await sb.auth.getUser()
+      if (!u.user) throw new Error('fqr_auth')
+      const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
+      const path = `tpl/${u.user.id}/${crypto.randomUUID()}.${ext}`
+      const { error } = await sb.storage.from('fqr-files').upload(path, file, { contentType: file.type || 'image/png' })
+      if (error) throw error
+      return path
+    },
+    async fqrFileUrl(path) {
+      const { data, error } = await sb.storage.from('fqr-files').createSignedUrl(path, 3600)
+      if (error) throw error
+      return data.signedUrl
+    },
+    async fqrPreview(id) {
+      const { data, error } = await sb.rpc('fqr_preview', { p_item: id })
+      if (error) return null
+      return (data as { project_name: string; number: number } | null) ?? null
     },
     async projectLotList(projectId) {
       const { data, error } = await sb.from('cprd_settings').select('codes').eq('project_id', projectId).maybeSingle()

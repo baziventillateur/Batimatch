@@ -3809,3 +3809,692 @@ exception when others then
 end;
 $$;
 revoke all on function public.inbox_resend_key() from public, anon, authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- FQR (fiche question réponse) : l'équipe du projet (rôle CPRD) pose une question à la maîtrise d'œuvre,
+-- au maître d'ouvrage… et suit les réponses. Les destinataires répondent dans l'appli, connectés avec leur adresse.
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+-- Codification GED des FQR du projet (morceaux, séparateur, chiffres du n°)
+create table if not exists public.fqr_settings (
+  project_id uuid primary key references public.projects(id) on delete cascade,
+  codes jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.fqr_settings enable row level security;
+drop policy if exists fqr_settings_read on public.fqr_settings;
+create policy fqr_settings_read on public.fqr_settings for select to authenticated using (public.cprd_role(project_id) is not null);
+grant select on public.fqr_settings to authenticated;
+
+-- Modèles de FQR : propres à chaque compte (le modèle de base est dans l'appli)
+create table if not exists public.fqr_templates (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null default 'Modèle' check (char_length(name) <= 60),
+  title text not null default '' check (char_length(title) <= 80),
+  logo text not null default '' check (char_length(logo) <= 300),
+  blocks jsonb not null default '[]'::jsonb check (jsonb_typeof(blocks) = 'array' and pg_column_size(blocks) < 60000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.fqr_templates enable row level security;
+drop policy if exists fqr_templates_own on public.fqr_templates;
+create policy fqr_templates_own on public.fqr_templates for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+grant select, insert, update, delete on public.fqr_templates to authenticated;
+
+create or replace function public.fqr_templates_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  new.owner_id := coalesce(auth.uid(), new.owner_id);
+  new.updated_at := now();
+  if tg_op = 'INSERT' and (select count(*) from public.fqr_templates where owner_id = new.owner_id) >= 30 then
+    raise exception 'fqr_templates';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.fqr_templates_guard() from public, anon, authenticated;
+drop trigger if exists fqr_templates_guard on public.fqr_templates;
+create trigger fqr_templates_guard before insert or update on public.fqr_templates for each row execute function public.fqr_templates_guard();
+
+-- Les FQR : un n° par projet, un indice par révision ; la fiche garde le modèle avec lequel elle a été faite
+create table if not exists public.fqr_items (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  number integer not null check (number > 0),
+  indice text not null default '1' check (char_length(indice) <= 8),
+  ref text not null default '' check (char_length(ref) <= 120),
+  subject text not null default '' check (char_length(subject) <= 200),
+  status text not null default 'draft' check (status in ('draft', 'sent', 'answered', 'closed')),
+  template jsonb not null default '{}'::jsonb,
+  data jsonb not null default '{}'::jsonb,
+  recipients jsonb not null default '[]'::jsonb,
+  copies text not null default '' check (char_length(copies) <= 1000),
+  due_date date,
+  sent_at timestamptz,
+  answered_at timestamptz,
+  closed_at timestamptz,
+  replaced_by uuid references public.fqr_items(id) on delete set null,
+  created_by uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  version integer not null default 1,
+  unique (project_id, number, indice)
+);
+create index if not exists fqr_items_project on public.fqr_items (project_id, number);
+alter table public.fqr_items enable row level security;
+
+-- Adresse de l'utilisateur connecté
+create or replace function public.fqr_me()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select lower(email) from auth.users where id = auth.uid()
+$$;
+revoke all on function public.fqr_me() from public, anon;
+grant execute on function public.fqr_me() to authenticated;
+
+-- Rôles qu'un destinataire tient dans une FQR envoyée (MOE, MOA…) ; vide s'il n'en est pas destinataire
+create or replace function public.fqr_my_parties(p_item uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(array_agg(distinct upper(r ->> 'party')), '{}')
+  from public.fqr_items f cross join lateral jsonb_array_elements(case when jsonb_typeof(f.recipients) = 'array' then f.recipients else '[]'::jsonb end) r
+  where f.id = p_item and f.status <> 'draft' and lower(r ->> 'email') = public.fqr_me()
+$$;
+revoke all on function public.fqr_my_parties(uuid) from public, anon;
+grant execute on function public.fqr_my_parties(uuid) to authenticated;
+
+-- Gérer (équipe du projet) ou lire (destinataire d'une FQR envoyée)
+create or replace function public.fqr_can(p_item uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.fqr_items f where f.id = p_item and public.cprd_role(f.project_id) is not null)
+      or cardinality(public.fqr_my_parties(p_item)) > 0
+$$;
+revoke all on function public.fqr_can(uuid) from public, anon;
+grant execute on function public.fqr_can(uuid) to authenticated;
+
+drop policy if exists fqr_items_read on public.fqr_items;
+create policy fqr_items_read on public.fqr_items for select to authenticated using (public.fqr_can(id));
+grant select on public.fqr_items to authenticated;
+
+-- File d'envoi des e-mails des FQR (envoi, relance, réponse reçue)
+create table if not exists public.fqr_mails (
+  id uuid primary key default gen_random_uuid(),
+  fqr_id uuid not null references public.fqr_items(id) on delete cascade,
+  project_id uuid not null references public.projects(id) on delete cascade,
+  kind text not null check (kind in ('sent', 'reminder', 'answered', 'closed')),
+  to_email text not null,
+  message text not null default '',
+  data jsonb not null default '{}'::jsonb,
+  status text not null default 'queued' check (status in ('queued', 'sending', 'sent', 'failed', 'skipped')),
+  attempts integer not null default 0,
+  error text,
+  sent_by uuid default auth.uid(),
+  send_after timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  emailed_at timestamptz
+);
+create index if not exists fqr_mails_queue on public.fqr_mails (status, send_after);
+create index if not exists fqr_mails_fqr on public.fqr_mails (fqr_id, created_at desc);
+alter table public.fqr_mails enable row level security;
+drop policy if exists fqr_mails_read on public.fqr_mails;
+create policy fqr_mails_read on public.fqr_mails for select to authenticated using (public.cprd_role(project_id) is not null);
+grant select on public.fqr_mails to authenticated;
+
+create or replace function public.fqr_mail_kick()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status = 'queued' and new.send_after <= now() and exists (select 1 from pg_extension where extname = 'pg_net') then
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/notify-email',
+      body := jsonb_build_object('fqr_mail', new.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+  end if;
+  return new;
+exception when others then
+  return new;
+end;
+$$;
+revoke all on function public.fqr_mail_kick() from public, anon, authenticated;
+drop trigger if exists fqr_mails_kick on public.fqr_mails;
+create trigger fqr_mails_kick after insert on public.fqr_mails for each row execute function public.fqr_mail_kick();
+
+-- Chaque minute : e-mails différés arrivés à échéance, et ceux restés bloqués
+create or replace function public.fqr_mail_flush()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  rec record;
+  n integer := 0;
+begin
+  update public.fqr_mails set status = 'queued' where status = 'sending' and emailed_at is null and send_after < now() - interval '10 minutes';
+  update public.fqr_mails set status = 'failed', error = coalesce(error, 'trop de tentatives')
+  where status = 'queued' and (attempts >= 5 or created_at < now() - interval '1 day');
+  if not exists (select 1 from pg_extension where extname = 'pg_net') then return 0; end if;
+  for rec in select id from public.fqr_mails where status = 'queued' and send_after <= now() order by send_after limit 10 loop
+    perform net.http_post(
+      url := 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/notify-email',
+      body := jsonb_build_object('fqr_mail', rec.id),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.fqr_mail_flush() from public, anon, authenticated;
+
+-- Projets où l'utilisateur gère des FQR (équipe du projet)
+create or replace function public.fqr_projects()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'codes', coalesce(st.codes, '{}'::jsonb),
+                                               'admin', public.cprd_role(p.id) = 'admin',
+                                               'company', (select pr.company_name from public.profiles pr where pr.id = p.owner_id)) order by p.name), '[]'::jsonb)
+  from public.projects p
+  left join public.fqr_settings st on st.project_id = p.id
+  where p.deleted_at is null and not coalesce(p.is_example, false) and public.cprd_role(p.id) is not null
+$$;
+revoke all on function public.fqr_projects() from public, anon;
+grant execute on function public.fqr_projects() to authenticated;
+
+-- FQR accessibles (d'un projet, ou toutes) : l'équipe voit tout, un destinataire ses FQR envoyées
+create or replace function public.fqr_list(p_project uuid default null, p_item uuid default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(x order by x ->> 'project_name', (x ->> 'number')::int desc, x ->> 'indice' desc), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', f.id, 'project_id', f.project_id, 'project_name', p.name, 'number', f.number, 'indice', f.indice, 'ref', f.ref,
+      'subject', f.subject, 'status', f.status, 'template', f.template, 'values', f.data, 'recipients', f.recipients,
+      'copies', f.copies, 'due_date', f.due_date, 'sent_at', f.sent_at, 'answered_at', f.answered_at, 'closed_at', f.closed_at,
+      'replaced_by', f.replaced_by, 'created_at', f.created_at, 'updated_at', f.updated_at, 'version', f.version,
+      'created_by_name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), pr.email, ''),
+      'created_by_company', coalesce(pr.company_name, ''),
+      'role', case when m.manager then 'manager' else 'recipient' end,
+      'my_parties', to_jsonb(public.fqr_my_parties(f.id)),
+      'mails', case when m.manager and p_item is not null then (select coalesce(jsonb_agg(jsonb_build_object('at', coalesce(ml.emailed_at, ml.created_at), 'kind', ml.kind, 'to', ml.to_email, 'status', ml.status) order by ml.created_at desc), '[]'::jsonb)
+                 from (select * from public.fqr_mails ml where ml.fqr_id = f.id order by ml.created_at desc limit 30) ml) end
+    ) as x
+    from public.fqr_items f
+    join public.projects p on p.id = f.project_id and p.deleted_at is null
+    left join public.profiles pr on pr.id = f.created_by
+    cross join lateral (select public.cprd_role(f.project_id) is not null as manager) m
+    where (p_project is null or f.project_id = p_project)
+      and (p_item is null or f.id = p_item)
+      and (m.manager or cardinality(public.fqr_my_parties(f.id)) > 0)
+  ) t
+$$;
+revoke all on function public.fqr_list(uuid, uuid) from public, anon;
+grant execute on function public.fqr_list(uuid, uuid) to authenticated;
+
+-- Avant connexion, depuis le lien de l'e-mail : le projet et le n°, rien de plus
+create or replace function public.fqr_preview(p_item uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object('project_name', p.name, 'number', f.number)
+  from public.fqr_items f join public.projects p on p.id = f.project_id
+  where f.id = p_item and f.status <> 'draft' and p.deleted_at is null
+$$;
+revoke all on function public.fqr_preview(uuid) from public;
+grant execute on function public.fqr_preview(uuid) to anon, authenticated;
+
+-- Destinataires nettoyés : adresses valides, sans doublon, 20 au plus
+create or replace function public.fqr_clean_recipients(p jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+           'email', d.email,
+           'name', left(trim(coalesce(d.x ->> 'name', '')), 80),
+           'company', nullif(left(trim(coalesce(d.x ->> 'company', '')), 60), ''),
+           'party', coalesce(nullif(left(upper(trim(coalesce(d.x ->> 'party', ''))), 12), ''), 'MOE'))) order by d.o), '[]'::jsonb)
+  from (select distinct on (lower(trim(x ->> 'email'))) lower(trim(x ->> 'email')) as email, x, o
+        from jsonb_array_elements(case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end) with ordinality r(x, o)
+        where jsonb_typeof(x) = 'object' and lower(trim(coalesce(x ->> 'email', ''))) ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' and char_length(x ->> 'email') <= 200
+        order by lower(trim(x ->> 'email')), o
+        limit 20) d
+$$;
+
+create or replace function public.fqr_codes_set(p_project uuid, p_codes jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'fqr_forbidden'; end if;
+  if jsonb_typeof(p_codes) <> 'object' or pg_column_size(p_codes) > 10000 then raise exception 'fqr_codes'; end if;
+  insert into public.fqr_settings (project_id, codes, updated_at) values (p_project, p_codes, now())
+  on conflict (project_id) do update set codes = excluded.codes, updated_at = now();
+end;
+$$;
+revoke all on function public.fqr_codes_set(uuid, jsonb) from public, anon;
+grant execute on function public.fqr_codes_set(uuid, jsonb) to authenticated;
+
+-- Nouvelle FQR (brouillon) sur un modèle : n° suivant du projet
+create or replace function public.fqr_create(p_project uuid, p_template jsonb, p_ref text default '')
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+  v_n integer;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  if public.cprd_role(p_project) is null then raise exception 'fqr_forbidden'; end if;
+  if jsonb_typeof(p_template) <> 'object' or pg_column_size(p_template) > 60000 then raise exception 'fqr_template'; end if;
+  if (select count(*) from public.fqr_items where project_id = p_project) >= 2000 then raise exception 'fqr_limit'; end if;
+  perform pg_advisory_xact_lock(hashtext('fqr:' || p_project::text));
+  select coalesce(max(number), 0) + 1 into v_n from public.fqr_items where project_id = p_project;
+  insert into public.fqr_items (project_id, number, template, ref)
+  values (p_project, v_n, p_template, left(coalesce(p_ref, ''), 120)) returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.fqr_create(uuid, jsonb, text) from public, anon;
+grant execute on function public.fqr_create(uuid, jsonb, text) to authenticated;
+
+-- Enregistrer : tout en brouillon ; une fois envoyée, seuls la date de retour, les destinataires, les copies et le code
+create or replace function public.fqr_save(p_id uuid, p_patch jsonb, p_version integer)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.version <> p_version then raise exception 'fqr_conflict'; end if;
+  if v.replaced_by is not null then raise exception 'fqr_old'; end if;
+  if jsonb_typeof(p_patch) <> 'object' or pg_column_size(p_patch) > 3000000 then raise exception 'fqr_too_big'; end if;
+  if v.status = 'draft' then
+    if p_patch ? 'template' then
+      if jsonb_typeof(p_patch -> 'template') <> 'object' or pg_column_size(p_patch -> 'template') > 60000 then raise exception 'fqr_template'; end if;
+      v.template := p_patch -> 'template';
+    end if;
+    if p_patch ? 'values' then
+      if jsonb_typeof(p_patch -> 'values') <> 'object' then raise exception 'fqr_values'; end if;
+      v.data := p_patch -> 'values';
+    end if;
+    if p_patch ? 'subject' then v.subject := left(trim(coalesce(p_patch ->> 'subject', '')), 200); end if;
+    if p_patch ? 'indice' then v.indice := coalesce(nullif(left(upper(trim(coalesce(p_patch ->> 'indice', ''))), 8), ''), v.indice); end if;
+  end if;
+  if p_patch ? 'recipients' then v.recipients := public.fqr_clean_recipients(p_patch -> 'recipients'); end if;
+  if p_patch ? 'copies' then v.copies := left(coalesce(p_patch ->> 'copies', ''), 1000); end if;
+  if p_patch ? 'due_date' then v.due_date := nullif(p_patch ->> 'due_date', '')::date; end if;
+  if p_patch ? 'ref' then v.ref := left(trim(coalesce(p_patch ->> 'ref', '')), 120); end if;
+  update public.fqr_items
+  set template = v.template, data = v.data, subject = v.subject, indice = v.indice, recipients = v.recipients, copies = v.copies,
+      due_date = v.due_date, ref = v.ref, version = v.version + 1, updated_at = now()
+  where id = p_id;
+  return v.version + 1;
+end;
+$$;
+revoke all on function public.fqr_save(uuid, jsonb, integer) from public, anon;
+grant execute on function public.fqr_save(uuid, jsonb, integer) to authenticated;
+
+-- Réponses attendues d'une FQR : blocs « réponse » d'un rôle qui a un destinataire ; une case « non »
+-- (avis du client non sollicité) rend les réponses suivantes sans objet. Renvoie {expected, pending: [rôles]}
+create or replace function public.fqr_pending(p_template jsonb, p_data jsonb, p_recipients jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  b jsonb;
+  v_skip boolean := false;
+  v_expected integer := 0;
+  v_pending text[] := '{}';
+  v_party text;
+begin
+  for b in select x from jsonb_array_elements(case when jsonb_typeof(p_template -> 'blocks') = 'array' then p_template -> 'blocks' else '[]'::jsonb end) with ordinality t(x, o) order by o loop
+    continue when b ->> 'type' <> 'answer' or v_skip;
+    v_party := upper(coalesce(b ->> 'party', ''));
+    if exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p_recipients) = 'array' then p_recipients else '[]'::jsonb end) r where upper(r ->> 'party') = v_party) then
+      v_expected := v_expected + 1;
+      if coalesce(trim(p_data -> (b ->> 'id') ->> 'text'), '') = ''
+         and jsonb_array_length(coalesce(p_data -> (b ->> 'id') -> 'images', '[]'::jsonb)) = 0
+         and jsonb_array_length(coalesce(p_data -> (b ->> 'id') -> 'files', '[]'::jsonb)) = 0 then
+        v_pending := array_append(v_pending, v_party);
+      end if;
+    end if;
+    if coalesce(b ->> 'ask', '') <> '' and p_data -> (b ->> 'id') -> 'check' = 'false'::jsonb then v_skip := true; end if;
+  end loop;
+  return jsonb_build_object('expected', v_expected, 'pending', to_jsonb(v_pending));
+end;
+$$;
+
+-- Envoyer aux destinataires (brouillon → envoyée), ou relancer ceux qui n'ont pas répondu
+create or replace function public.fqr_send(p_id uuid, p_message text default '')
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_kind text;
+  v_example boolean;
+  rec record;
+  n integer := 0;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.replaced_by is not null then raise exception 'fqr_old'; end if;
+  if v.status = 'closed' then raise exception 'fqr_closed'; end if;
+  if jsonb_array_length(v.recipients) = 0 then raise exception 'fqr_no_recipient'; end if;
+  v_kind := case when v.status = 'draft' then 'sent' else 'reminder' end;
+  if v_kind = 'reminder' and exists (select 1 from public.fqr_mails where fqr_id = p_id and kind = 'reminder' and created_at > now() - interval '1 hour') then
+    raise exception 'fqr_recent';
+  end if;
+  if v.status = 'draft' then
+    update public.fqr_items set status = 'sent', sent_at = now(), version = version + 1, updated_at = now() where id = p_id;
+  end if;
+  select coalesce(is_example, false) into v_example from public.projects where id = v.project_id;
+  if v_example then return 0; end if;
+  -- Relance : seulement les rôles dont la réponse attendue manque
+  for rec in
+    select lower(r ->> 'email') as email, upper(r ->> 'party') as party
+    from jsonb_array_elements(v.recipients) r
+    where v_kind = 'sent' or (public.fqr_pending(v.template, v.data, v.recipients) -> 'pending') ? upper(r ->> 'party')
+  loop
+    insert into public.fqr_mails (fqr_id, project_id, kind, to_email, message) values (p_id, v.project_id, v_kind, rec.email, left(coalesce(p_message, ''), 2000));
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.fqr_send(uuid, text) from public, anon;
+grant execute on function public.fqr_send(uuid, text) to authenticated;
+
+-- Répondre dans un bloc « réponse » : un destinataire de ce rôle (ou l'équipe, pour reporter une réponse reçue autrement :
+-- elle indique alors qui a répondu et quand). Texte, images, pièces jointes, case oui / non.
+create or replace function public.fqr_answer(p_id uuid, p_block text, p_value jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_party text;
+  v_ask boolean;
+  v_manager boolean;
+  v_mine boolean;
+  v_name text;
+  v_images jsonb;
+  v_files jsonb;
+  v_val jsonb;
+  v_was boolean;
+  v_pend jsonb;
+  v_all boolean;
+  v_at timestamptz := now();
+  v_by text;
+  v_entered text;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if v.replaced_by is not null then raise exception 'fqr_old'; end if;
+  if v.status not in ('sent', 'answered') then raise exception 'fqr_closed'; end if;
+  select upper(b ->> 'party'), coalesce(b ->> 'ask', '') <> '' into v_party, v_ask from jsonb_array_elements(coalesce(v.template -> 'blocks', '[]'::jsonb)) b
+  where b ->> 'id' = p_block and b ->> 'type' = 'answer' limit 1;
+  if v_party is null then raise exception 'fqr_block'; end if;
+  v_manager := public.cprd_role(v.project_id) is not null;
+  v_mine := v_party = any(public.fqr_my_parties(p_id));
+  if not v_manager and not v_mine then raise exception 'fqr_forbidden'; end if;
+  if jsonb_typeof(p_value) <> 'object' or pg_column_size(p_value) > 200000 then raise exception 'fqr_too_big'; end if;
+  -- Images et pièces jointes : seulement celles déposées dans le dossier de cette FQR
+  select coalesce(jsonb_agg(i), '[]'::jsonb) into v_images
+  from (select i from jsonb_array_elements_text(case when jsonb_typeof(p_value -> 'images') = 'array' then p_value -> 'images' else '[]'::jsonb end) i
+        where i like v.project_id::text || '/' || p_id::text || '/%' and char_length(i) <= 300 limit 12) x;
+  select coalesce(jsonb_agg(jsonb_build_object('path', x ->> 'path', 'name', left(coalesce(x ->> 'name', 'Pièce jointe'), 200),
+                                               'size', case when coalesce(x ->> 'size', '') ~ '^\d{1,10}$' then (x ->> 'size')::bigint else 0 end)), '[]'::jsonb) into v_files
+  from (select x from jsonb_array_elements(case when jsonb_typeof(p_value -> 'files') = 'array' then p_value -> 'files' else '[]'::jsonb end) x
+        where jsonb_typeof(x) = 'object' and coalesce(x ->> 'path', '') like v.project_id::text || '/' || p_id::text || '/%' and char_length(x ->> 'path') <= 300 limit 12) y;
+  select coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), pr.email, public.fqr_me()) || coalesce(' (' || nullif(pr.company_name, '') || ')', '')
+    into v_name from public.profiles pr where pr.id = auth.uid();
+  v_name := coalesce(v_name, public.fqr_me());
+  v_by := v_name;
+  -- Équipe qui reporte une réponse reçue : le nom de celui qui a répondu, la date de réception
+  if v_manager and not v_mine then
+    v_by := coalesce(nullif(left(trim(coalesce(p_value ->> 'by_name', '')), 120), ''), v_name);
+    if coalesce(p_value ->> 'received', '') ~ '^\d{4}-\d{2}-\d{2}$' then v_at := (p_value ->> 'received')::date + time '12:00'; end if;
+    v_entered := v_name;
+  end if;
+  v_was := v.data -> p_block -> 'check' = 'true'::jsonb;
+  v_val := jsonb_strip_nulls(jsonb_build_object(
+    'text', left(coalesce(p_value ->> 'text', ''), 20000),
+    'images', v_images,
+    'files', case when jsonb_array_length(v_files) > 0 then v_files end,
+    'check', case when v_ask and jsonb_typeof(p_value -> 'check') = 'boolean' then p_value -> 'check' end,
+    'by', v_by,
+    'by_email', case when v_entered is null then public.fqr_me() end,
+    'entered_by', v_entered,
+    'at', v_at));
+  v.data := jsonb_set(case when jsonb_typeof(v.data) = 'object' then v.data else '{}'::jsonb end, array[p_block], v_val);
+  -- Répondue quand chaque réponse attendue est là
+  v_pend := public.fqr_pending(v.template, v.data, v.recipients);
+  v_all := (v_pend ->> 'expected')::int > 0 and jsonb_array_length(v_pend -> 'pending') = 0;
+  update public.fqr_items
+  set data = v.data,
+      status = case when v_all then 'answered' else 'sent' end,
+      answered_at = case when v_all then coalesce(answered_at, now()) else null end,
+      version = version + 1, updated_at = now()
+  where id = p_id;
+  if exists (select 1 from public.projects where id = v.project_id and coalesce(is_example, false)) then return; end if;
+  -- Avis du client sollicité (case « oui ») : les rôles suivants sont prévenus
+  if v_ask and v_val -> 'check' = 'true'::jsonb and not v_was then
+    insert into public.fqr_mails (fqr_id, project_id, kind, to_email, data)
+    select p_id, v.project_id, 'reminder', lower(r ->> 'email'), jsonb_build_object('opinion', true, 'from_party', v_party)
+    from jsonb_array_elements(v.recipients) r
+    where (v_pend -> 'pending') ? upper(r ->> 'party') and upper(r ->> 'party') <> v_party;
+  end if;
+  -- Prévenir l'auteur de la FQR quand un destinataire répond (une fois par heure au plus)
+  if v_mine and not v_manager and v.created_by is not null
+     and not exists (select 1 from public.fqr_mails where fqr_id = p_id and kind = 'answered' and created_at > now() - interval '1 hour') then
+    insert into public.fqr_mails (fqr_id, project_id, kind, to_email, data)
+    select p_id, v.project_id, 'answered', lower(u.email), jsonb_build_object('block', p_block, 'party', v_party, 'by', v_name)
+    from auth.users u where u.id = v.created_by and u.email is not null;
+  end if;
+end;
+$$;
+revoke all on function public.fqr_answer(uuid, text, jsonb) from public, anon;
+grant execute on function public.fqr_answer(uuid, text, jsonb) to authenticated;
+
+-- Clôturer ou rouvrir
+create or replace function public.fqr_set_status(p_id uuid, p_status text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if p_status = 'closed' and v.status in ('sent', 'answered') then
+    update public.fqr_items set status = 'closed', closed_at = now(), version = version + 1, updated_at = now() where id = p_id;
+  elsif p_status = 'open' and v.status = 'closed' then
+    update public.fqr_items set status = case when answered_at is not null then 'answered' else 'sent' end, closed_at = null, version = version + 1, updated_at = now() where id = p_id;
+  else
+    raise exception 'fqr_status';
+  end if;
+end;
+$$;
+revoke all on function public.fqr_set_status(uuid, text) from public, anon;
+grant execute on function public.fqr_set_status(uuid, text) to authenticated;
+
+-- Fiche finale (clôture) envoyée aux destinataires et aux copies
+alter table public.fqr_mails drop constraint if exists fqr_mails_kind_check;
+alter table public.fqr_mails add constraint fqr_mails_kind_check check (kind in ('sent', 'reminder', 'answered', 'closed'));
+
+-- Clôturer, et envoyer la fiche finale à tous les destinataires (copies comprises) si demandé
+create or replace function public.fqr_close(p_id uuid, p_notify boolean default false)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_n integer := 0;
+begin
+  perform public.fqr_set_status(p_id, 'closed');
+  if not p_notify then return 0; end if;
+  select * into v from public.fqr_items where id = p_id;
+  if exists (select 1 from public.projects where id = v.project_id and coalesce(is_example, false)) then return 0; end if;
+  insert into public.fqr_mails (fqr_id, project_id, kind, to_email)
+  select distinct p_id, v.project_id, 'closed', lower(r ->> 'email') from jsonb_array_elements(v.recipients) r where coalesce(r ->> 'email', '') <> '';
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$$;
+revoke all on function public.fqr_close(uuid, boolean) from public, anon;
+grant execute on function public.fqr_close(uuid, boolean) to authenticated;
+
+-- Nouvel indice : la question reprise en brouillon (indice suivant), sans les réponses ; l'ancien indice reste, remplacé
+create or replace function public.fqr_new_indice(p_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_id uuid;
+  v_ind text;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.replaced_by is not null or v.status = 'draft' then raise exception 'fqr_status'; end if;
+  v_ind := case when v.indice ~ '^\d+$' then (v.indice::int + 1)::text
+                when v.indice ~ '^[A-Ya-y]$' then chr(ascii(upper(v.indice)) + 1)
+                else left(v.indice || '2', 8) end;
+  insert into public.fqr_items (project_id, number, indice, subject, template, data, recipients, copies)
+  values (v.project_id, v.number, v_ind, v.subject, v.template,
+          coalesce((select jsonb_object_agg(k, val) from jsonb_each(v.data) e(k, val)
+                    where not exists (select 1 from jsonb_array_elements(coalesce(v.template -> 'blocks', '[]'::jsonb)) b where b ->> 'id' = e.k and b ->> 'type' = 'answer')), '{}'::jsonb),
+          v.recipients, v.copies)
+  returning id into v_id;
+  update public.fqr_items set replaced_by = v_id, updated_at = now() where id = p_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.fqr_new_indice(uuid) from public, anon;
+grant execute on function public.fqr_new_indice(uuid) to authenticated;
+
+-- Supprimer un brouillon
+create or replace function public.fqr_delete(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+begin
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.status <> 'draft' then raise exception 'fqr_status'; end if;
+  update public.fqr_items set replaced_by = null where replaced_by = p_id;
+  delete from public.fqr_items where id = p_id;
+end;
+$$;
+revoke all on function public.fqr_delete(uuid) from public, anon;
+grant execute on function public.fqr_delete(uuid) to authenticated;
+
+-- Images et logos : <projet>/<fqr>/… (équipe du projet et destinataires de la FQR) ; tpl/<compte>/… (logos des modèles)
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('fqr-files', 'fqr-files', false, 15728640)
+on conflict (id) do nothing;
+
+create or replace function public.fqr_file_can(p_project uuid, p_item uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select p_project is not null and (
+    public.cprd_role(p_project) is not null
+    or (p_item is not null and exists (select 1 from public.fqr_items f where f.id = p_item and f.project_id = p_project)
+        and cardinality(public.fqr_my_parties(p_item)) > 0))
+$$;
+revoke all on function public.fqr_file_can(uuid, uuid) from public, anon;
+grant execute on function public.fqr_file_can(uuid, uuid) to authenticated;
+
+drop policy if exists fqr_files_read on storage.objects;
+create policy fqr_files_read on storage.objects for select to authenticated
+  using (bucket_id = 'fqr-files' and (
+    ((storage.foldername(name))[1] = 'tpl' and (storage.foldername(name))[2] = auth.uid()::text)
+    or public.fqr_file_can(public.try_uuid((storage.foldername(name))[1]), public.try_uuid((storage.foldername(name))[2]))));
+drop policy if exists fqr_files_insert on storage.objects;
+create policy fqr_files_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'fqr-files' and (
+    ((storage.foldername(name))[1] = 'tpl' and (storage.foldername(name))[2] = auth.uid()::text)
+    or public.fqr_file_can(public.try_uuid((storage.foldername(name))[1]), public.try_uuid((storage.foldername(name))[2]))));
+
+do $cron$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('fqr-mail-flush', '* * * * *', 'select public.fqr_mail_flush()');
+  end if;
+exception when others then null;
+end
+$cron$;

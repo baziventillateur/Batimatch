@@ -9,15 +9,17 @@ export interface ProjectContext {
   name: string
   /** Fiche CPRD ouverte (/cprd/s/:sid) qui appartient à ce projet */
   sid?: string
+  /** FQR ouverte (/fqr/f/:fid) qui appartient à ce projet */
+  fid?: string
   /** Le projet s'ouvre côté Consultation (propriétaire) */
   consult: boolean
   /** Le projet s'ouvre côté CPRD (propriétaire ou équipe CPRD) */
   cprd: boolean
 }
 
-type Last = Record<string, { consult?: string; cprd?: string }>
+type Last = Record<string, { consult?: string; cprd?: string; fqr?: string }>
 
-export const useProjectContext = create<{ ctx: ProjectContext | null; last: Last; set: (ctx: ProjectContext | null) => void; remember: (pid: string, tool: 'consult' | 'cprd', path: string) => void }>((set) => ({
+export const useProjectContext = create<{ ctx: ProjectContext | null; last: Last; set: (ctx: ProjectContext | null) => void; remember: (pid: string, tool: 'consult' | 'cprd' | 'fqr', path: string) => void }>((set) => ({
   ctx: null,
   last: {},
   set: (ctx) => set({ ctx }),
@@ -25,20 +27,21 @@ export const useProjectContext = create<{ ctx: ProjectContext | null; last: Last
 }))
 
 /** Où l'on est par rapport au projet du contexte */
-export function placeOf(pathname: string, ctx: ProjectContext | null): 'consult' | 'cprd' | null {
+export function placeOf(pathname: string, ctx: ProjectContext | null): 'consult' | 'cprd' | 'fqr' | null {
   if (!ctx) return null
   if (pathname === `/p/${ctx.pid}` || pathname.startsWith(`/p/${ctx.pid}/`)) return 'consult'
   if (pathname === `/cprd/p/${ctx.pid}` || (!!ctx.sid && pathname === `/cprd/s/${ctx.sid}`)) return 'cprd'
+  if (pathname === `/fqr/p/${ctx.pid}` || (!!ctx.fid && pathname === `/fqr/f/${ctx.fid}`)) return 'fqr'
   return null
 }
 
 /** Liens du sélecteur pour la page affichée (null : accueil de l'outil) */
-export function crossLink(pathname: string, ctx: ProjectContext | null, last: Last = {}): { consult: string | null; cprd: string | null } {
+export function crossLink(pathname: string, ctx: ProjectContext | null, last: Last = {}): { consult: string | null; cprd: string | null; fqr: string | null } {
   const at = placeOf(pathname, ctx)
-  if (!ctx || !at) return { consult: null, cprd: null }
-  const home = { consult: `/p/${ctx.pid}`, cprd: `/cprd/p/${ctx.pid}` }
+  if (!ctx || !at) return { consult: null, cprd: null, fqr: null }
+  const home = { consult: `/p/${ctx.pid}`, cprd: `/cprd/p/${ctx.pid}`, fqr: `/fqr/p/${ctx.pid}` }
   const seen = last[ctx.pid] ?? {}
-  return at === 'consult'
-    ? { consult: home.consult, cprd: ctx.cprd ? (seen.cprd ?? home.cprd) : null }
-    : { cprd: home.cprd, consult: ctx.consult ? (seen.consult ?? home.consult) : null }
+  // L'onglet actif ramène à la page du projet dans cet outil ; les autres rouvrent la dernière page vue
+  const link = (tool: 'consult' | 'cprd' | 'fqr', allowed: boolean) => (at === tool ? home[tool] : allowed ? (seen[tool] ?? home[tool]) : null)
+  return { consult: link('consult', ctx.consult), cprd: link('cprd', ctx.cprd), fqr: link('fqr', ctx.cprd) }
 }

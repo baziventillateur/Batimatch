@@ -10,7 +10,8 @@ import { LockedToast } from './components/ProjectLock'
 import { Bell } from './components/Bell'
 import { Onboarding } from './components/Onboarding'
 import { MODES, useModeSwitch } from './components/ModeSwitch'
-import { ToolSwitch, isCprdPath } from './components/ToolSwitch'
+import { ToolSwitch, isCprdPath, isFqrPath } from './components/ToolSwitch'
+import { pendingFqr } from './lib/fqr'
 import { pendingCprd } from './lib/cprd'
 import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'
@@ -26,6 +27,10 @@ const CprdProject = lazy(() => import('./pages/cprd/CprdProject'))
 const CprdSheetPage = lazy(() => import('./pages/cprd/CprdSheetPage'))
 const CprdJoin = lazy(() => import('./pages/cprd/CprdJoin'))
 const CprdTeamJoin = lazy(() => import('./pages/cprd/CprdTeamJoin'))
+const FqrHome = lazy(() => import('./pages/fqr/FqrHome'))
+const FqrProject = lazy(() => import('./pages/fqr/FqrProject'))
+const FqrSheet = lazy(() => import('./pages/fqr/FqrSheet'))
+const FqrOpen = lazy(() => import('./pages/fqr/FqrOpen'))
 
 const lazyPage = (el: ReactNode, label?: string) => <Suspense fallback={<Loading label={label} />}>{el}</Suspense>
 
@@ -43,6 +48,12 @@ function CprdResume() {
       /* ignoré */
     }
     if (!t && team && !pathname.startsWith('/cprd/equipe/')) nav(`/cprd/equipe/${team}`, { replace: true })
+    // FQR ouverte depuis l'e-mail avant la connexion : elle s'ouvre une fois connecté
+    const fqr = pendingFqr.get()
+    if (!t && !team && fqr) {
+      pendingFqr.clear()
+      if (pathname !== `/fqr/f/${fqr}`) nav(`/fqr/f/${fqr}`, { replace: true })
+    }
   }, [nav, pathname])
   return null
 }
@@ -181,6 +192,13 @@ function Shell() {
         </Routes>
       )
     }
+    if (loc.pathname.startsWith('/fqr/f/')) {
+      return (
+        <Routes>
+          <Route path="/fqr/f/:id" element={lazyPage(<FqrOpen />)} />
+        </Routes>
+      )
+    }
     if (loc.pathname.startsWith('/cprd/equipe/')) {
       return (
         <Routes>
@@ -200,6 +218,7 @@ function Shell() {
 
   const isBuyer = mode === 'buyer'
   const cprd = isCprdPath(loc.pathname)
+  const fqr = isFqrPath(loc.pathname)
   return (
     <div className="flex min-h-dvh flex-col">
       {api.kind === 'mock' && (
@@ -208,7 +227,7 @@ function Shell() {
         </p>
       )}
       <CprdResume />
-      <header className={cx('app-bar no-print', cprd ? 'tool-cprd' : isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={cprd ? 'cprd' : mode}>
+      <header className={cx('app-bar no-print', cprd ? 'tool-cprd' : fqr ? 'tool-fqr' : isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={cprd ? 'cprd' : fqr ? 'fqr' : mode}>
         <div className="mx-auto flex h-12 max-w-[1320px] sm:h-14 items-center justify-between gap-4 px-3 sm:px-6">
           <span className="flex min-w-0 items-center gap-2.5">
             <Logo />
@@ -239,6 +258,9 @@ function Shell() {
               </Suspense>
             }
           />
+          <Route path="/fqr" element={lazyPage(<FqrHome />, 'Ouverture des FQR')} />
+          <Route path="/fqr/p/:pid" element={lazyPage(<FqrProject />, 'Ouverture des FQR')} />
+          <Route path="/fqr/f/:id" element={lazyPage(<FqrSheet />, 'Ouverture de la FQR')} />
           <Route path="/cprd" element={lazyPage(<CprdHome />, 'Ouverture du CPRD')} />
           <Route path="/cprd/p/:pid" element={lazyPage(<CprdProject />, 'Ouverture du CPRD')} />
           <Route path="/cprd/s/:sid" element={lazyPage(<CprdSheetPage />, 'Ouverture du CPRD')} />

@@ -752,4 +752,74 @@ await as(B, `select public.cprd_save($1, '[]'::jsonb, (select version from publi
 assert.deepEqual((await db.query(`select contacts from public.cprd_sheets where id = $1`, [sheet5.id])).rows[0].contacts, ['ancien@carrelages.fr'], 'une feuille d’avant garde ses adresses')
 console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seule tenue')
 
+// ─── FQR : l'équipe du projet pose la question, les destinataires répondent dans leur bloc ───
+{
+  const tpl = { name: 'Base', title: 'FQR', logo: '', blocks: [{ id: 'q', type: 'text', label: 'Question' }, { id: 'moe', type: 'answer', label: 'Réponse MOE', party: 'MOE' }, { id: 'moa', type: 'answer', label: 'Réponse MOA', party: 'MOA' }] }
+  const f1 = (await as(B, `select public.fqr_create($1, $2::jsonb, 'EXE-FQR-0001-1') as id`, [cprdProject, JSON.stringify(tpl)])).rows[0].id
+  const f2 = (await as(B, `select public.fqr_create($1, $2::jsonb) as id`, [cprdProject, JSON.stringify(tpl)])).rows[0].id
+  assert.deepEqual((await db.query(`select number from public.fqr_items where project_id = $1 order by number`, [cprdProject])).rows.map((r) => r.number), [1, 2], 'n° suivant du projet')
+  await fails(C1, `select public.fqr_create('${cprdProject}', '{}'::jsonb)`, 'FQR créée hors de l’équipe du projet')
+  // Brouillon : invisible des destinataires
+  const v1 = (await as(B, `select public.fqr_save($1, $2::jsonb, 1) as v`, [f1, JSON.stringify({ values: { q: { text: 'Limite de propriété ?' } }, subject: 'Limite de propriété', due_date: '2026-12-26', recipients: [{ email: ' C1@Test.fr ', name: 'Jean', company: 'NOVE', party: 'moe' }, { email: 'c1@test.fr' }, { email: 'pas-un-mail' }, { email: 'c2@test.fr', name: 'Marie', party: 'MOA' }] })])).rows[0].v
+  assert.equal(v1, 2)
+  const r1 = (await db.query(`select recipients from public.fqr_items where id = $1`, [f1])).rows[0].recipients
+  assert.deepEqual(r1.map((r) => [r.email, r.party]), [['c1@test.fr', 'MOE'], ['c2@test.fr', 'MOA']], 'destinataires nettoyés')
+  assert.equal((await as(C1, `select public.fqr_list() as l`)).rows[0].l.length, 0, 'brouillon caché aux destinataires')
+  await fails(B, `select public.fqr_save('${f1}', '{"subject":"x"}'::jsonb, 1)`, 'enregistrement sur une version dépassée')
+  // Envoi : un e-mail par destinataire ; ensuite la question ne bouge plus
+  assert.equal((await as(B, `select public.fqr_send($1, 'Merci') as n`, [f1])).rows[0].n, 2)
+  assert.equal((await db.query(`select count(*)::int as n from public.fqr_mails where fqr_id = $1 and kind = 'sent'`, [f1])).rows[0].n, 2)
+  await as(B, `select public.fqr_save($1, $2::jsonb, 3)`, [f1, JSON.stringify({ values: { q: { text: 'Changée' } }, due_date: '2027-01-05' })])
+  const after = (await db.query(`select data, due_date::text as due from public.fqr_items where id = $1`, [f1])).rows[0]
+  assert.deepEqual([after.data.q.text, after.due], ['Limite de propriété ?', '2027-01-05'], 'question figée une fois envoyée, date de retour modifiable')
+  // Destinataire : voit sa FQR, répond dans son bloc, pas dans celui d'un autre
+  const seen = (await as(C1, `select public.fqr_list() as l`)).rows[0].l
+  assert.deepEqual([seen.length, seen[0].role, seen[0].my_parties], [1, 'recipient', ['MOE']])
+  await fails(C1, `select public.fqr_answer('${f1}', 'moa', '{"text":"pas mon bloc"}'::jsonb)`, 'réponse dans le bloc d’un autre rôle')
+  await fails(C1, `select public.fqr_save('${f1}', '{"due_date":"2027-02-01"}'::jsonb, 4)`, 'destinataire qui modifie la FQR')
+  await as(C1, `select public.fqr_answer($1, 'moe', $2::jsonb)`, [f1, JSON.stringify({ text: 'Reprendre les têtes de pieux', images: [`${cprdProject}/${f1}/a.png`, 'autre/x.png'], check: true })])
+  const a1 = (await db.query(`select status, data -> 'moe' as moe from public.fqr_items where id = $1`, [f1])).rows[0]
+  assert.deepEqual([a1.status, a1.moe.text, a1.moe.images, a1.moe.check, a1.moe.by_email], ['sent', 'Reprendre les têtes de pieux', [`${cprdProject}/${f1}/a.png`], undefined, 'c1@test.fr'], 'réponse partielle, images de la FQR seulement, case ignorée sans question oui / non')
+  assert.equal((await db.query(`select count(*)::int as n from public.fqr_mails where fqr_id = $1 and kind = 'answered'`, [f1])).rows[0].n, 1, 'auteur prévenu de la réponse')
+  await as(C2, `select public.fqr_answer($1, 'moa', '{"text":"OK pour la solution"}'::jsonb)`, [f1])
+  assert.equal((await db.query(`select status from public.fqr_items where id = $1`, [f1])).rows[0].status, 'answered', 'répondue quand chaque rôle a répondu')
+  // FQR 2 : avis du client non sollicité (case « non ») → la réponse du maître d'ouvrage n'est plus attendue ; réponse reportée par l'équipe
+  const tpl2 = { ...tpl, blocks: [tpl.blocks[0], { ...tpl.blocks[1], ask: 'Avis du client à solliciter' }, tpl.blocks[2]] }
+  await as(B, `select public.fqr_save($1, $2::jsonb, 1)`, [f2, JSON.stringify({ template: tpl2, recipients: [{ email: 'c1@test.fr', party: 'MOE' }, { email: 'c2@test.fr', party: 'MOA' }] })])
+  await as(B, `select public.fqr_send($1)`, [f2])
+  await as(B, `select public.fqr_answer($1, 'moe', $2::jsonb)`, [f2, JSON.stringify({ text: 'Réponse reçue par mail', check: false, by_name: 'Jean Durand (NOVE)', received: '2026-12-20', files: [{ path: `${cprdProject}/${f2}/plan.pdf`, name: 'Plan.pdf', size: 1200 }, { path: 'autre/x.pdf', name: 'x' }] })])
+  const a2 = (await db.query(`select status, data -> 'moe' as moe from public.fqr_items where id = $1`, [f2])).rows[0]
+  assert.deepEqual([a2.status, a2.moe.by, a2.moe.at.slice(0, 10), a2.moe.entered_by, a2.moe.check, a2.moe.files.map((x) => x.name)], ['answered', 'Jean Durand (NOVE)', '2026-12-20', 'Émir K (Léon Grosse)', false, ['Plan.pdf']], 'réponse reportée, avis non sollicité : répondue')
+  assert.equal((await db.query(`select count(*)::int as n from public.fqr_mails where fqr_id = $1 and kind = 'answered'`, [f2])).rows[0].n, 0, 'pas d’avis de réponse pour une saisie de l’équipe')
+  await as(B, `select public.fqr_answer($1, 'moe', '{"text":"Finalement oui","check":true}'::jsonb)`, [f2])
+  assert.equal((await db.query(`select status from public.fqr_items where id = $1`, [f2])).rows[0].status, 'sent', 'avis sollicité : réponse du maître d’ouvrage attendue')
+  assert.equal((await db.query(`select count(*)::int as n from public.fqr_mails where fqr_id = $1 and kind = 'reminder' and to_email = 'c2@test.fr' and data ->> 'opinion' = 'true'`, [f2])).rows[0].n, 1, 'maître d’ouvrage prévenu que son avis est sollicité')
+  // Fichiers : l'équipe et les destinataires de la FQR ; pas un tiers
+  const fd = (await as(B, `select public.fqr_create($1, $2::jsonb) as id`, [cprdProject, JSON.stringify(tpl)])).rows[0].id
+  await as(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', $1)`, [`${cprdProject}/${f1}/b.png`])
+  await fails(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', '${cprdProject}/${fd}/c.png')`, 'image déposée dans une FQR non reçue')
+  await fails(NV, `insert into storage.objects (bucket_id, name) values ('fqr-files', '${cprdProject}/${f1}/d.png')`, 'image déposée par un tiers')
+  await as(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', $1)`, [`tpl/${C1}/logo.png`])
+  await fails(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', 'tpl/${B}/logo.png')`, 'logo déposé chez un autre compte')
+  // Nouvel indice : question reprise sans les réponses, l'ancien remplacé ; clôture
+  const f3 = (await as(B, `select public.fqr_new_indice($1) as id`, [f1])).rows[0].id
+  const n3 = (await db.query(`select indice, number, status, data from public.fqr_items where id = $1`, [f3])).rows[0]
+  assert.deepEqual([n3.indice, n3.number, n3.status, Object.keys(n3.data)], ['2', 1, 'draft', ['q']], 'indice 2 en brouillon, sans réponses')
+  assert.equal((await db.query(`select replaced_by from public.fqr_items where id = $1`, [f1])).rows[0].replaced_by, f3)
+  await fails(C1, `select public.fqr_answer('${f1}', 'moe', '{"text":"x"}'::jsonb)`, 'réponse sur un ancien indice')
+  await as(B, `select public.fqr_delete($1)`, [f3])
+  await fails(C1, `select public.fqr_close('${f1}', true)`, 'destinataire qui clôture')
+  assert.equal((await as(B, `select public.fqr_close($1, true) as n`, [f1])).rows[0].n, 2, 'fiche finale envoyée aux destinataires')
+  await fails(C2, `select public.fqr_answer('${f1}', 'moa', '{"text":"x"}'::jsonb)`, 'réponse sur une FQR clôturée')
+  await fails(C1, `select public.fqr_set_status('${f1}', 'open')`, 'destinataire qui rouvre')
+  // Modèles : chacun les siens ; codification : administrateur
+  await as(B, `insert into public.fqr_templates (name, blocks) values ('Mon modèle', '[]'::jsonb)`)
+  assert.equal((await as(C1, `select count(*)::int as n from public.fqr_templates`)).rows[0].n, 0, 'modèles d’un autre compte invisibles')
+  await as(B, `select public.fqr_codes_set($1, '{"segments":[],"sep":"-","digits":4}'::jsonb)`, [cprdProject])
+  await fails(C1, `select public.fqr_codes_set('${cprdProject}', '{}'::jsonb)`, 'codification changée hors administrateur')
+  assert.deepEqual((await db.query(`select public.fqr_preview($1) as p`, [f1])).rows[0].p, { project_name: (await db.query(`select name from public.projects where id = $1`, [cprdProject])).rows[0].name, number: 1 })
+  assert.equal((await db.query(`select public.fqr_preview($1) as p`, [fd])).rows[0].p, null, 'brouillon : rien avant connexion')
+  console.log('✓ FQR : création, envoi, réponses par rôle, images, indices, clôture, modèles')
+}
+
 console.log('\nTous les tests de sécurité passent.')

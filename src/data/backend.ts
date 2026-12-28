@@ -1,3 +1,4 @@
+import type { FqrCodes, FqrFile, FqrItem, FqrTemplate, FqrValue } from '../lib/fqr'
 import type { CprdCode, CprdCodes, CprdFile, CprdMailLog, CprdMember, CprdNote, CprdParty, CprdPerson, CprdProjectInfo, CprdRow, CprdSheet, CprdStatus } from '../lib/cprd'
 import type { InboxAddress, InboxAnswers, InboxItemRow, InvitationRow, AccessStatus, CommentRow, NotificationRow, SsoRequestInput, SsoRequestRow, SsoStatus, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, LotStatus, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import type { Role, TechNote } from '../lib/types'
@@ -85,6 +86,16 @@ export interface AdminAudience {
 
 /** Résultat de l'import d'un DPGF par l'IA */
 export type DpgfImportResult = { rows: string[][]; truncated: boolean; doc_total?: number | null; left: number }
+
+/** Projet où l'on gère des FQR */
+export interface FqrProjectInfo {
+  id: string
+  name: string
+  codes: FqrCodes
+  admin: boolean
+  /** Société du projet (entreprise générale) : trigramme proposé pour l'émetteur */
+  company?: string
+}
 
 export interface Backend {
   readonly kind: 'supabase' | 'mock'
@@ -255,6 +266,37 @@ export interface Backend {
   cprdFileUrl(path: string): Promise<string>
   /** PDF d'un indice (copie de consultation) : rangé avec les pièces du CPRD */
   uploadCprdFile(sheetId: string, file: File): Promise<CprdFile>
+  // FQR (fiche question réponse)
+  /** Projets où l'utilisateur gère des FQR (équipe du projet), avec leur codification */
+  fqrProjects(): Promise<FqrProjectInfo[]>
+  /** FQR accessibles : d'un projet, une seule, ou toutes (équipe : tout ; destinataire : ses FQR envoyées) */
+  listFqr(projectId?: string, itemId?: string): Promise<FqrItem[]>
+  /** Nouvelle FQR (brouillon) sur un modèle ; le logo du modèle est copié avec la fiche */
+  createFqr(projectId: string, template: FqrTemplate, ref: string): Promise<string>
+  /** Enregistre (tout en brouillon ; ensuite date de retour, destinataires, copies, code) ; renvoie la nouvelle version */
+  saveFqr(id: string, patch: Partial<Pick<FqrItem, 'template' | 'values' | 'subject' | 'indice' | 'recipients' | 'copies' | 'due_date' | 'ref'>>, version: number): Promise<number>
+  /** Envoie aux destinataires (ou relance ceux qui n'ont pas répondu) ; renvoie le nombre d'e-mails */
+  sendFqr(id: string, message: string): Promise<number>
+  /** Réponse dans un bloc ; l'équipe qui reporte une réponse reçue donne by_name (qui a répondu) et received (date) */
+  answerFqr(id: string, block: string, value: FqrValue & { received?: string }): Promise<void>
+  setFqrStatus(id: string, status: 'closed' | 'open'): Promise<void>
+  /** Clôturer ; notify : la fiche finale part aux destinataires et aux copies. Renvoie le nombre d'e-mails */
+  closeFqr(id: string, notify: boolean): Promise<number>
+  newFqrIndice(id: string): Promise<string>
+  deleteFqr(id: string): Promise<void>
+  setFqrCodes(projectId: string, codes: FqrCodes): Promise<void>
+  listFqrTemplates(): Promise<FqrTemplate[]>
+  saveFqrTemplate(t: FqrTemplate): Promise<FqrTemplate>
+  deleteFqrTemplate(id: string): Promise<void>
+  /** Image d'une FQR (question ou réponse) : renvoie son chemin */
+  uploadFqrImage(projectId: string, fqrId: string, file: Blob): Promise<string>
+  /** Pièce jointe (PDF, plan, image) d'une FQR, 15 Mo au plus */
+  uploadFqrFile(projectId: string, fqrId: string, file: File): Promise<FqrFile>
+  /** Logo d'un modèle */
+  uploadFqrLogo(file: Blob): Promise<string>
+  fqrFileUrl(path: string): Promise<string>
+  /** Avant connexion (lien de l'e-mail) : projet et n° */
+  fqrPreview(id: string): Promise<{ project_name: string; number: number } | null>
   // Évaluation interne
   upsertReview(row: ReviewRow): Promise<void>
   addComment(row: Omit<CommentRow, 'id' | 'created_at' | 'author_id'>): Promise<CommentRow>
@@ -280,6 +322,17 @@ export function errorMessage(e: unknown): string {
   if (/ai_busy/.test(raw)) return 'Le service d’IA est très sollicité : réessayez dans une minute.'
   if (/ai_forbidden|ai_auth/.test(raw)) return 'Action réservée à l’acheteur du projet.'
   if (/ai_failed|ai_request/.test(raw)) return 'L’import par IA a échoué. Réessayez, ou collez le DPGF depuis Excel.'
+  if (/fqr_conflict/.test(raw)) return 'Cette FQR vient d’être modifiée par quelqu’un d’autre : rechargez-la pour reprendre la dernière version.'
+  if (/fqr_forbidden/.test(raw)) return 'Vous n’avez pas accès à cette action sur cette FQR.'
+  if (/fqr_no_recipient/.test(raw)) return 'Ajoutez au moins un destinataire avant d’envoyer la FQR.'
+  if (/fqr_recent/.test(raw)) return 'Relance déjà envoyée il y a moins d’une heure.'
+  if (/fqr_closed/.test(raw)) return 'Cette FQR est clôturée : rouvrez-la pour y répondre.'
+  if (/fqr_old/.test(raw)) return 'Cet indice a été remplacé : ouvrez le dernier indice de la FQR.'
+  if (/fqr_templates/.test(raw)) return '30 modèles au plus par compte.'
+  if (/fqr_missing/.test(raw)) return 'Cette FQR n’existe plus.'
+  if (/fqr_file_size/.test(raw)) return 'Fichier trop lourd : 15 Mo au plus.'
+  if (/fqr_status/.test(raw)) return 'Cette action n’est plus possible sur cette FQR : rechargez la page.'
+  if (/fqr_too_big|fqr_template/.test(raw)) return 'Cette FQR est trop lourde pour être enregistrée.'
   if (/cprd_conflict/.test(raw)) return 'Ce CPRD vient d’être modifié par quelqu’un d’autre : rechargez-le pour reprendre la dernière version.'
   if (/cprd_link/.test(raw)) return 'Ce lien d’invitation n’est plus valable : demandez-en un nouveau à l’entreprise générale.'
   if (/cprd_forbidden/.test(raw)) return 'Vous n’avez pas accès à cette action sur ce CPRD.'
