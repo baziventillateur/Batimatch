@@ -4,7 +4,8 @@
 // Sur téléphone, les actions passent dans une barre en bas de l'écran, l'action attendue à droite.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Check, CheckCheck, FileDown, History, ImagePlus, Lock, LockOpen, Mail, MessageSquare, MoreHorizontal, PenLine, RotateCcw, Send, Trash2, Users } from 'lucide-react'
+import { ArrowLeft, Check, CheckCheck, Eye, History, ImagePlus, Lock, LockOpen, Mail, MessageSquare, MoreHorizontal, PenLine, Send, Trash2, Users } from 'lucide-react'
+import { readCachedDoc, storeCachedDoc } from '../../lib/docCache'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
 import { todayIso, fmtFr } from '../../lib/cprd'
@@ -44,10 +45,23 @@ import { AnnexContext, FileList, FqrStatePill, FqrViewer, ImageGallery, imageIte
 type Patch = Partial<Pick<FqrItem, 'values' | 'subject' | 'recipients' | 'copies' | 'due_date' | 'ref' | 'template'>>
 /** Nouvelle valeur d'un bloc, ou calcul à partir de la dernière (les envois d'images finissent après la frappe) */
 type ValueUpdate = FqrValue | ((old: FqrValue) => FqrValue)
-type DialogKind = 'recipients' | 'send' | 'remind' | 'indice' | 'delete' | 'close' | null
+type DialogKind = 'recipients' | 'send' | 'remind' | 'indice' | 'delete' | 'close' | 'modify' | 'finish' | null
 
+/** PDF déjà construits (clé : fiche + version) : la visionneuse se rouvre tout de suite */
+const pdfMemo = new Map<string, Blob>()
+
+/** Compte sans nom (adresse e-mail) : « emir.khatmi@… » se lit « Emir Khatmi » */
+const nameFromMail = (name: string) =>
+  name.includes('@')
+    ? name
+        .split('@')[0]
+        .split(/[._-]+/)
+        .filter(Boolean)
+        .map((w) => w[0].toUpperCase() + w.slice(1))
+        .join(' ')
+    : name
 const initials = (name: string) =>
-  name
+  nameFromMail(name)
     .replace(/\(.*\)/, '')
     .split(/\s+/)
     .filter(Boolean)
@@ -67,6 +81,7 @@ export default function FqrSheet() {
   const [notice, setNotice] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [dialog, setDialog] = useState<DialogKind>(null)
+  const [pdfView, setPdfView] = useState<string | null>(null)
   const fRef = useRef<FqrItem | null>(null)
   fRef.current = f
 
@@ -198,10 +213,14 @@ export default function FqrSheet() {
   const old = !!f.replaced_by
   const draft = f.status === 'draft' && !old
   const canWrite = manager && draft
+  // Envoyée : figée, sauf si l'équipe l'a rouverte pour modification (cases modifiées datées)
+  const reopened = manager && !old && !!f.reopened
+  const canEdit = canWrite || reopened
   const canFollow = manager && !old && f.status !== 'closed'
   const setValue = (block: string, u: ValueUpdate) => {
     const cur = fRef.current ?? f
-    const v = typeof u === 'function' ? u(cur.values[block] ?? {}) : u
+    let v = typeof u === 'function' ? u(cur.values[block] ?? {}) : u
+    if (cur.reopened) v = { ...v, edited: today }
     const values = { ...cur.values, [block]: v }
     fRef.current = { ...cur, values }
     edit({ values, subject: fqrSubject({ template: cur.template, values }) })
@@ -222,7 +241,10 @@ export default function FqrSheet() {
   const answerers = f.recipients.filter((r) => r.party !== COPY_PARTY)
   const noAnswerer = parties.filter((p) => !f.recipients.some((r) => r.party === p))
   const codeGaps = canWrite ? missingSegments(codes, f.values) : []
-  const authorName = f.created_by_name || [profile?.firstName, profile?.lastName].filter(Boolean).join(' ')
+  const accountName = nameFromMail(f.created_by_name || [profile?.firstName, profile?.lastName].filter(Boolean).join(' '))
+  // Nom écrit dans le bloc « Date / nom / visa » (pré-rempli avec celui du compte)
+  const signBlock = f.template.blocks.find((b) => b.type === 'sign')
+  const authorName = (signBlock && f.values[signBlock.id]?.text?.trim()) || accountName
   // Indice suivant en brouillon : il remplacera celui-ci à son envoi
   const pendingNext = siblings.find((x) => x.status === 'draft' && !x.replaced_by && x.id !== f.id)
   const annexes = fqrAnnexes(f)
@@ -231,32 +253,53 @@ export default function FqrSheet() {
   // ─── PDF de la fiche (téléchargé, ou joint aux e-mails) ───
   const pdfOf = async (over?: Partial<FqrItem>): Promise<Blob> => {
     await flush()
+    const cur = fRef.current ?? f
+    // Gardé en mémoire et dans le cache de l'appareil tant que la fiche ne change pas
+    const key = over ? '' : `fqr-pdf/${cur.id}/${cur.version}/${cur.updated_at}/${cur.status}/${authorName}`
+    if (key) {
+      const hit = pdfMemo.get(key) ?? (await readCachedDoc(key).catch(() => null))
+      if (hit) return hit
+    }
     const { buildFqrPdf } = await import('../../lib/fqrPdf')
-    return buildFqrPdf({
-      f: { ...(fRef.current ?? f), ...over },
+    const blob = await buildFqrPdf({
+      f: { ...cur, ...over },
       codes,
       authorName,
       url: (p) => (/^(data:|blob:|https?:)/.test(p) ? Promise.resolve(p) : api.fqrFileUrl(p).catch(() => null)),
     })
+    if (key) {
+      for (const k of pdfMemo.keys()) if (k.startsWith(`fqr-pdf/${cur.id}/`)) pdfMemo.delete(k)
+      pdfMemo.set(key, blob)
+      void storeCachedDoc(key, blob).catch(() => {})
+    }
+    return blob
   }
-  const downloadPdf = async () => {
+  /** Ouvre le PDF de la fiche dans la visionneuse (zoom, téléchargement) */
+  const viewPdf = async () => {
     setPdfBusy(true)
     try {
-      const blob = await pdfOf()
-      const { fqrPdfName } = await import('../../lib/fqrPdf')
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = fqrPdfName(f)
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      window.setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+      setPdfView(URL.createObjectURL(await pdfOf()))
     } catch {
       window.print()
     } finally {
       setPdfBusy(false)
     }
   }
+  /** Fin de la modification : la fiche est refigée et son PDF (joint aux e-mails) est refait */
+  const corrected = Object.values(f.values)
+    .map((x) => x?.edited ?? '')
+    .sort()
+    .pop()
+  const hasEdits = !!corrected
+  const finishEdit = (notify: boolean) =>
+    act(
+      async () => {
+        // Le PDF corrigé est déposé avant l'e-mail qui le joint
+        if (hasEdits) await attachPdf({ reopened: false })
+        await api.reopenFqr(f.id, false, notify && hasEdits)
+      },
+      notify && hasEdits ? '🔒 Fiche refigée · 📨 destinataires prévenus de la correction.' : '🔒 Fiche de nouveau figée.',
+    )
   /** Joint le PDF aux prochains e-mails (sans bloquer l'envoi s'il échoue) */
   const attachPdf = async (over?: Partial<FqrItem>) => {
     try {
@@ -279,7 +322,13 @@ export default function FqrSheet() {
 
   // ─── Action attendue (à droite ; en bas de l'écran sur téléphone) ───
   let main: ReactNode = null
-  if (canWrite)
+  if (reopened)
+    main = (
+      <Button size="sm" variant="primary" icon={<Lock size={14} />} onClick={() => (hasEdits && f.recipients.length ? setDialog('finish') : void finishEdit(false))}>
+        Terminer
+      </Button>
+    )
+  else if (canWrite)
     main = (
       <Button size="sm" variant="primary" icon={<Send size={14} />} onClick={() => setDialog(answerers.length ? 'send' : 'recipients')}>
         Envoyer
@@ -337,24 +386,18 @@ export default function FqrSheet() {
               {f.recipients.length > 0 && <b className="num">{f.recipients.length}</b>}
             </Button>
           )}
-          <Button
-            size="sm"
-            icon={<FileDown size={14} />}
-            onClick={() => void downloadPdf()}
-            disabled={pdfBusy}
-            aria-label="PDF"
-            title="Télécharger la fiche en PDF (nom du fichier : le code de la FQR)"
-          >
+          <Button size="sm" icon={pdfBusy ? <Spinner /> : <Eye size={14} />} onClick={() => void viewPdf()} disabled={pdfBusy} aria-label="PDF" title="Voir la fiche en PDF (zoom, téléchargement)">
             <span className="hidden sm:inline">PDF</span>
           </Button>
-          {manager && !old && f.status !== 'draft' && !narrow && (
+          {manager && !old && (f.status === 'sent' || f.status === 'answered') && !reopened && (
             <Button
               size="sm"
-              icon={<RotateCcw size={14} />}
-              onClick={() => (pendingNext ? nav(`/fqr/f/${pendingNext.id}`) : setDialog('indice'))}
-              title="Modifier la FQR : un nouvel indice reprend la question en brouillon ; celui-ci est masqué quand le nouveau part"
+              icon={<PenLine size={14} />}
+              onClick={() => setDialog('modify')}
+              aria-label="Modifier"
+              title="La fiche envoyée est figée : la rouvrir pour la corriger, ou passer à l’indice suivant"
             >
-              {pendingNext ? `Indice ${pendingNext.indice} (brouillon)` : `Nouvel indice (${nextFqrIndice(f.indice)})`}
+              <span className="hidden sm:inline">Modifier</span>
             </Button>
           )}
           {menuItems && (
@@ -409,6 +452,16 @@ export default function FqrSheet() {
           {notice}
         </p>
       )}
+      {reopened && (
+        <p className="no-print flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[0.8438rem] text-warn">
+          <span className="min-w-0 flex-1">
+            ✏️ <b>Fiche rouverte pour modification</b> · chaque case modifiée porte la mention « modifié le… ». Les réponses reçues ne changent pas.
+          </span>
+        </p>
+      )}
+      {manager && !old && !reopened && (f.status === 'sent' || f.status === 'answered') && (
+        <p className="no-print -mt-1 text-[0.75rem] text-ink-3">🔒 Fiche envoyée : figée{corrected ? ` · corrigée le ${fmtFr(corrected)}` : ''}.</p>
+      )}
       {!old && pendingNext && manager && (
         <p className="no-print rounded-md border border-dashed border-plan/50 bg-plan-soft/50 px-3 py-2 text-[0.8438rem] text-ink-2">
           📝 L’indice {pendingNext.indice} est en brouillon : il remplacera celui-ci quand vous l’enverrez. D’ici là, les destinataires peuvent encore répondre ici.{' '}
@@ -457,9 +510,10 @@ export default function FqrSheet() {
                   <Block
                     f={f}
                     b={g}
-                    editable={canWrite}
+                    editable={canEdit}
                     followEditable={canFollow}
                     authorName={authorName}
+                    accountName={accountName}
                     onValue={(v) => setValue(g.id, v)}
                     onDue={(d) => edit({ due_date: d })}
                     onCopies={(c) => edit({ copies: c })}
@@ -477,6 +531,39 @@ export default function FqrSheet() {
 
       {manager && !!f.mails?.length && <MailHistory mails={f.mails} />}
 
+      {pdfView && (
+        <FqrViewer
+          items={[{ path: pdfView, name: `${(f.ref || `FQR ${String(f.number).padStart(2, '0')}`).replace(/[\\/:*?"<>|]+/g, '-')}.pdf`, kind: 'pdf' }]}
+          start={0}
+          onClose={() => {
+            URL.revokeObjectURL(pdfView)
+            setPdfView(null)
+          }}
+        />
+      )}
+      <Dialog open={dialog === 'modify'} onClose={() => setDialog(null)} title="Modifier une fiche envoyée">
+        <div className="grid gap-2 text-[0.875rem]">
+          <p className="text-ink-2">La fiche envoyée est figée. Deux façons de la modifier :</p>
+          <button
+            type="button"
+            className="rounded-md border border-line p-3 text-left hover:border-plan hover:bg-plan-soft/40"
+            onClick={() => (setDialog(null), void act(() => api.reopenFqr(f.id, true)))}
+          >
+            <b>✏️ Rouvrir l’indice {f.indice}</b>
+            <span className="block text-[0.8125rem] text-ink-2">Petite correction, même indice. Chaque case modifiée affiche « modifié le… ». Les réponses reçues sont gardées.</span>
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-line p-3 text-left hover:border-plan hover:bg-plan-soft/40"
+            onClick={() => (pendingNext ? (setDialog(null), nav(`/fqr/f/${pendingNext.id}`)) : setDialog('indice'))}
+          >
+            <b>↻ {pendingNext ? `Ouvrir l’indice ${pendingNext.indice} (brouillon)` : `Passer à l’indice ${nextFqrIndice(f.indice)}`}</b>
+            <span className="block text-[0.8125rem] text-ink-2">
+              La question change vraiment : nouvelle version en brouillon, sans les réponses. L’indice {f.indice} reste consultable dans l’historique.
+            </span>
+          </button>
+        </div>
+      </Dialog>
       {dialog === 'recipients' && <RecipientsDialog f={f} people={codes.people ?? []} onClose={() => setDialog(null)} onSave={(recipients) => (edit({ recipients }), setDialog(null))} />}
       <Dialog open={dialog === 'send' || dialog === 'remind'} onClose={() => setDialog(null)} title={dialog === 'remind' ? 'Relancer les destinataires' : 'Envoyer la FQR'}>
         <SendBody
@@ -504,6 +591,7 @@ export default function FqrSheet() {
           }}
         />
       </Dialog>
+      {dialog === 'finish' && <FinishDialog f={f} onClose={() => setDialog(null)} onConfirm={(notify) => (setDialog(null), void finishEdit(notify))} />}
       {dialog === 'close' && (
         <CloseDialog
           f={f}
@@ -612,7 +700,7 @@ function MyBanner({ f, mine, myBlocks, myDone, onAnswer }: { f: FqrItem; mine: s
 
 function MailHistory({ mails }: { mails: NonNullable<FqrItem['mails']> }) {
   const [all, setAll] = useState(false)
-  const KIND: Record<string, string> = { sent: 'Envoi', reminder: 'Relance', answered: 'Réponse reçue', closed: 'Fiche finale' }
+  const KIND: Record<string, string> = { sent: 'Envoi', reminder: 'Relance', answered: 'Réponse reçue', closed: 'Fiche finale', modified: 'Fiche corrigée' }
   return (
     <details className="no-print rounded-md border border-line-2 bg-sheet px-3 py-2 text-[0.8125rem]">
       <summary className="cursor-pointer font-semibold text-ink-2">📨 E-mails envoyés ({mails.length})</summary>
@@ -636,6 +724,38 @@ function MailHistory({ mails }: { mails: NonNullable<FqrItem['mails']> }) {
 }
 
 /** Clôture : réponses figées ; la fiche finale peut partir aux destinataires et aux copies */
+/** Fin d'une correction : refiger, et prévenir les destinataires que la fiche a changé sous le même indice */
+function FinishDialog({ f, onClose, onConfirm }: { f: FqrItem; onClose: () => void; onConfirm: (notify: boolean) => void }) {
+  const [notify, setNotify] = useState(true)
+  const fields = f.template.blocks.filter((b) => f.values[b.id]?.edited).map((b) => b.label)
+  return (
+    <Dialog open onClose={onClose} title="Terminer la modification ?">
+      <div className="grid gap-3 text-[0.875rem] text-ink-2">
+        <p>
+          La fiche est refigée à l’indice {f.indice}.{' '}
+          {fields.length > 0 && (
+            <>
+              Cases modifiées : <b>{fields.join(', ')}</b>.
+            </>
+          )}
+        </p>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-plan)]" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+          <span>📨 Prévenir les destinataires et leur envoyer la fiche corrigée ({new Set(f.recipients.map((r) => r.email)).size})</span>
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Continuer à modifier
+          </Button>
+          <Button variant="primary" icon={<Lock size={14} />} onClick={() => onConfirm(notify)}>
+            Terminer
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 function CloseDialog({ f, waiting, onClose, onConfirm }: { f: FqrItem; waiting: string[]; onClose: () => void; onConfirm: (notify: boolean) => void }) {
   const [notify, setNotify] = useState(f.recipients.length > 0)
   return (
@@ -737,7 +857,10 @@ function AutoText({ value, onChange, placeholder, editable, rows = 2, id }: { va
   )
 }
 
-function Row({ label, children, htmlFor, tools, scope }: { label: string; children: ReactNode; htmlFor?: string; tools?: ReactNode; scope?: boolean }) {
+/** Mention d'une case modifiée après l'envoi */
+const EditedNote = ({ on }: { on?: string }) => (on ? <span className="fqr-edited block text-[0.6875rem] font-normal text-warn italic">modifié le {fmtFr(on)}</span> : null)
+
+function Row({ label, children, htmlFor, tools, scope, edited }: { label: string; children: ReactNode; htmlFor?: string; tools?: ReactNode; scope?: boolean; edited?: string }) {
   return (
     <div data-paste-scope={scope ? '' : undefined} className="fqr-row group grid gap-1 border-t border-line-2 px-3 py-2.5 sm:grid-cols-[11rem_1fr] sm:gap-3 sm:px-4">
       <div className="flex items-start justify-between gap-2 sm:flex-col sm:justify-start sm:gap-0.5">
@@ -745,6 +868,7 @@ function Row({ label, children, htmlFor, tools, scope }: { label: string; childr
           {label} :
         </label>
         {tools}
+        <EditedNote on={edited} />
       </div>
       <div className="min-w-0">{children}</div>
     </div>
@@ -844,7 +968,7 @@ function FieldBlock({ f, b, editable, onValue }: { f: FqrItem; b: FqrBlock; edit
   const id = `fqr-${b.id}`
   const ex = useExtras({ v, editable, label: b.label, annexable: true, onChange: (fn) => onValue(fn), upload: (file) => api.uploadFqrImage(f.project_id, f.id, file) })
   return (
-    <Row label={b.label} htmlFor={id} tools={ex.tools} scope>
+    <Row label={b.label} htmlFor={id} tools={ex.tools} scope edited={v.edited}>
       <div className="grid gap-1.5">
         {b.type === 'field' ? (
           editable ? (
@@ -862,7 +986,7 @@ function FieldBlock({ f, b, editable, onValue }: { f: FqrItem; b: FqrBlock; edit
 }
 
 /** Pied « Date · Nom · Visa » (comme la fiche papier) */
-function SignLine({ date, name, visa, small }: { date: string; name: string; visa: string; small?: boolean }) {
+function SignLine({ date, name, visa, small, edited }: { date: string; name: string; visa: ReactNode; small?: boolean; edited?: string }) {
   return (
     <p className={cx('fqr-sign grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-0.5 border-t border-line-2 px-3 py-1.5', small ? 'text-[0.75rem] text-ink-2' : 'text-[0.8438rem] sm:px-4')}>
       <span>
@@ -874,6 +998,11 @@ function SignLine({ date, name, visa, small }: { date: string; name: string; vis
       <span>
         <b>Visa :</b> {visa}
       </span>
+      {edited && (
+        <span className="col-span-3">
+          <EditedNote on={edited} />
+        </span>
+      )}
     </p>
   )
 }
@@ -884,6 +1013,7 @@ function Block({
   editable,
   followEditable,
   authorName,
+  accountName,
   onValue,
   onDue,
   onCopies,
@@ -896,6 +1026,7 @@ function Block({
   editable: boolean
   followEditable: boolean
   authorName: string
+  accountName: string
   onValue: (u: ValueUpdate) => void
   onDue: (d: string | null) => void
   onCopies: (c: string) => void
@@ -932,7 +1063,10 @@ function Block({
   if (b.type === 'images')
     return editable || v.images?.length ? (
       <div data-paste-scope="" className="border-t border-line-2 px-3 py-2.5 sm:px-4">
-        <p className="mb-1.5 text-[0.8125rem] font-semibold text-ink-2">{b.label}</p>
+        <p className="mb-1.5 text-[0.8125rem] font-semibold text-ink-2">
+          {b.label}
+          <EditedNote on={v.edited} />
+        </p>
         <ImageGallery
           primary={editable}
           paths={v.images ?? []}
@@ -947,7 +1081,7 @@ function Block({
     ) : null
   if (b.type === 'files')
     return (
-      <Row label={b.label}>
+      <Row label={b.label} edited={v.edited}>
         {editable || v.files?.length ? (
           <FileList files={v.files ?? []} editable={editable} onChange={(files) => onValue((old) => ({ ...old, files }))} upload={(file) => api.uploadFqrFile(f.project_id, f.id, file)} />
         ) : (
@@ -970,8 +1104,42 @@ function Block({
       </Row>
     )
   if (b.type === 'sign') {
-    const day = f.sent_at ? fmtFr(f.sent_at.slice(0, 10)) : ''
-    return <SignLine date={day || '…'} name={authorName || '—'} visa={day ? `✓ ${initials(authorName)}` : ''} />
+    // Date : celle qu'on écrit, sinon la date d'envoi ; nom : pré-rempli avec le compte ; visa : les initiales
+    const date = v.at || f.sent_at?.slice(0, 10) || ''
+    const visa = authorName ? <span className="fqr-visa">{initials(authorName)}</span> : ''
+    if (!editable) return <SignLine date={date ? fmtFr(date) : '…'} name={authorName || '—'} visa={visa} edited={v.edited} />
+    return (
+      <div className="fqr-sign flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line-2 px-3 py-1.5 text-[0.8438rem] sm:px-4">
+        <label className="flex items-center gap-1.5">
+          <b>Date :</b>
+          <input
+            type="date"
+            lang="fr"
+            className="fqr-input w-36 py-0.5 print:hidden"
+            value={v.at ?? ''}
+            title="Vide : la date d’envoi"
+            onChange={(e) => onValue((old) => ({ ...old, at: e.target.value || undefined }))}
+          />
+          <span className="hidden print:inline">{date ? fmtFr(date) : '…'}</span>
+          {!v.at && <span className="no-print text-[0.75rem] text-ink-3">date d’envoi</span>}
+        </label>
+        <label className="flex min-w-[13rem] flex-1 items-center gap-1.5">
+          <b>Nom :</b>
+          <input
+            className="fqr-input min-w-0 flex-1 py-0.5 print:hidden"
+            value={v.text ?? accountName}
+            maxLength={80}
+            placeholder="Prénom Nom"
+            onChange={(e) => onValue((old) => ({ ...old, text: e.target.value }))}
+          />
+          <span className="hidden print:inline">{authorName}</span>
+        </label>
+        <span title="Vos initiales, apposées comme visa">
+          <b>Visa :</b> {visa}
+          <EditedNote on={v.edited} />
+        </span>
+      </div>
+    )
   }
   if (b.type === 'copies') {
     const cc = f.recipients.filter((r) => r.party === COPY_PARTY)
@@ -1259,7 +1427,7 @@ function AnswerBlock({
           </>
         )}
       </div>
-      <SignLine small date={v?.at ? fmtFr(v.at.slice(0, 10)) : ''} name={v?.by ?? ''} visa={answered && v?.by ? `✓ ${initials(v.by)}` : ''} />
+      <SignLine small date={v?.at ? fmtFr(v.at.slice(0, 10)) : ''} name={v?.by ?? ''} visa={answered && v?.by ? <span className="fqr-visa">{initials(v.by)}</span> : ''} />
       {f.due_date && open && !answered && !skippedBy && f.due_date < today && (
         <p className="no-print border-t border-line-2 px-3 py-1 text-[0.75rem] font-semibold text-bad">Retour attendu le {fmtFr(f.due_date)}</p>
       )}
@@ -1395,10 +1563,12 @@ function SendBody({
   const missing = new Set(pendingParties(f))
   const to = remind ? f.recipients.filter((r) => missing.has(r.party)) : f.recipients
   const question = f.template.blocks.find((b) => b.type === 'text' && /question/i.test(b.label))
+  const empty = f.template.blocks.filter((b) => (b.type === 'field' || b.type === 'text') && b.id !== question?.id && !f.values[b.id]?.text?.trim()).map((b) => b.label)
   const checks = remind
     ? []
     : [
         ...(question && !f.values[question.id]?.text?.trim() ? [`${question.label} vide`] : []),
+        ...(empty.length ? [`Cases vides : ${empty.join(', ')}`] : []),
         ...(!due ? ['Pas de date de retour : le suivi des retards ne pourra pas jouer'] : []),
         ...noAnswerer.map((p) => `Personne pour ${partyLabel(p)}`),
         ...(codeGaps.length ? [`Code GED incomplet : ${codeGaps.join(', ')}`] : []),

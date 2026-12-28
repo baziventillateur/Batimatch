@@ -806,6 +806,20 @@ console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seu
   await fails(NV, `insert into storage.objects (bucket_id, name) values ('fqr-files', '${cprdProject}/${f1}/d.png')`, 'image déposée par un tiers')
   await as(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', $1)`, [`tpl/${C1}/logo.png`])
   await fails(C1, `insert into storage.objects (bucket_id, name) values ('fqr-files', 'tpl/${B}/logo.png')`, 'logo déposé chez un autre compte')
+  // Rouvrir pour modification : l'équipe corrige la question (case datée), les réponses reçues ne bougent pas ; puis on refige
+  await fails(C1, `select public.fqr_reopen('${f1}', true)`, 'destinataire qui rouvre pour modification')
+  const ro = (await as(B, `select public.fqr_reopen($1, true) as v`, [f1])).rows[0].v
+  assert.equal((await as(B, `select public.fqr_list(null, $1) as l`, [f1])).rows[0].l[0].reopened, true)
+  await as(B, `select public.fqr_save($1, $2::jsonb, $3)`, [f1, JSON.stringify({ values: { q: { text: 'Limite corrigée ?' }, moe: { text: 'réponse trafiquée' }, n: { text: '' } } }), ro])
+  const re = (await db.query(`select data from public.fqr_items where id = $1`, [f1])).rows[0].data
+  assert.deepEqual([re.q.text, /^\d{4}-\d{2}-\d{2}$/.test(re.q.edited), re.moe.text, re.moa.text, re.n.edited === undefined || typeof re.n.edited === 'string'], ['Limite corrigée ?', true, 'Reprendre les têtes de pieux', 'OK pour la solution', true], 'case modifiée datée, réponses intactes')
+  await db.query(`update public.fqr_items set data = jsonb_set(data, '{q,edited}', '"2026-01-01"') where id = $1`, [f1])
+  await as(B, `select public.fqr_save($1, $2::jsonb, $3)`, [f1, JSON.stringify({ values: { q: { text: 'Limite corrigée ?', edited: '2030-01-01' } } }), ro + 1])
+  assert.equal((await db.query(`select data -> 'q' ->> 'edited' as e from public.fqr_items where id = $1`, [f1])).rows[0].e, '2026-01-01', 'case inchangée : date de modification gardée')
+  await as(B, `select public.fqr_reopen($1, false, true)`, [f1])
+  assert.deepEqual((await db.query(`select count(*)::int as n, min(data -> 'fields' ->> 0) as l from public.fqr_mails where fqr_id = $1 and data ->> 'modified' = 'true'`, [f1])).rows[0], { n: 2, l: 'Question' }, 'destinataires prévenus de la correction')
+  await as(B, `select public.fqr_save($1, $2::jsonb, $3)`, [f1, JSON.stringify({ values: { q: { text: 'Encore changée' } } }), ro + 3])
+  assert.equal((await db.query(`select data -> 'q' ->> 'text' as t from public.fqr_items where id = $1`, [f1])).rows[0].t, 'Limite corrigée ?', 'refigée après la modification')
   // Nouvel indice : question reprise sans les réponses ; l'indice envoyé reste actif jusqu'à l'envoi du suivant
   const f3 = (await as(B, `select public.fqr_new_indice($1) as id`, [f1])).rows[0].id
   const n3 = (await db.query(`select indice, number, status, data from public.fqr_items where id = $1`, [f3])).rows[0]

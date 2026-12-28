@@ -4,7 +4,7 @@ import type { SignUpInput, Backend, OfferLite, TrashItems } from './backend'
 import type { FileRow } from '../lib/files'
 import type { InboxItemRow, InvitationRow, NotificationRow, SsoRequestRow, CommentRow, LotAccessRow, LotCatalogItem, LotPrivateRow, LotRow, MemberRow, OfferRow, ProfileRow, ProjectRow, QuestionRow, ReviewRow } from './rows'
 import { uid } from '../lib/id'
-import { companyTrigram, expectedAnswers, isAnswered, nextFqrIndice, pendingParties, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate } from '../lib/fqr'
+import { companyTrigram, expectedAnswers, isAnswered, nextFqrIndice, pendingParties, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate, type FqrValue } from '../lib/fqr'
 import { DEFAULT_PARTIES, addDays, findLotCode, isLotNumber, lotCodeLike, lotKey, normalizeCodes, normalizePeople, normalizeRows, todayIso, type CprdPerson, type CprdFile, type CprdMailKind, type CprdMailLog, type CprdMember, type CprdNote, type CprdParty, type CprdRow, type CprdSheet, type CprdStatus } from '../lib/cprd'
 import { EXAMPLE_ACCOUNTS, buildExampleTemplate, materializeExample } from '../lib/example'
 
@@ -1317,6 +1317,7 @@ export function createMockBackend(): Backend {
         const by = db.profiles.find((x) => x.id === f.created_by)
         out.push({
           ...clone(f),
+          reopened: !!f.reopened && (f.status === 'sent' || f.status === 'answered'),
           project_name: p.name,
           role: manager ? 'manager' : 'recipient',
           my_parties: mine,
@@ -1349,6 +1350,22 @@ export function createMockBackend(): Backend {
         if (patch.values) f.values = clone(patch.values)
         if (patch.subject != null) f.subject = patch.subject.trim().slice(0, 200)
         if (patch.indice) f.indice = patch.indice.trim().toUpperCase().slice(0, 8) || f.indice
+      } else if ((f.status === 'sent' || f.status === 'answered') && f.reopened) {
+        // Rouverte pour modification : cases changées datées, réponses reçues intactes
+        if (patch.values) {
+          const answers = new Set(f.template.blocks.filter((b) => b.type === 'answer').map((b) => b.id))
+          const bare = (v: FqrValue | undefined) => JSON.stringify({ ...(v ?? {}), edited: undefined })
+          const out: Record<string, FqrValue> = {}
+          for (const k of new Set([...Object.keys(f.values), ...Object.keys(patch.values)])) {
+            if (answers.has(k)) {
+              if (f.values[k]) out[k] = f.values[k]
+            } else if (!(k in patch.values)) continue
+            else if (bare(patch.values[k]) !== bare(f.values[k])) out[k] = { ...clone(patch.values[k]), edited: now().slice(0, 10) }
+            else if (f.values[k]) out[k] = f.values[k]
+          }
+          f.values = out
+        }
+        if (patch.subject != null) f.subject = patch.subject.trim().slice(0, 200)
       }
       if (patch.recipients) f.recipients = normalizeRecipients(patch.recipients)
       if (patch.copies != null) f.copies = patch.copies.slice(0, 1000)
@@ -1446,6 +1463,18 @@ export function createMockBackend(): Backend {
       save()
       return delay(to.length)
     },
+    async reopenFqr(id, open, notify) {
+      const f = fqrOf(id)
+      if (!cprdRoleOf(f.project_id)) deny()
+      if (f.replaced_by) throw new Error('fqr_old')
+      if (f.status !== 'sent' && f.status !== 'answered') throw new Error('fqr_status')
+      if (!open && notify && f.reopened) db.fqrMails = [...(db.fqrMails ?? []), ...[...new Set(f.recipients.map((r) => r.email))].map((to) => ({ id: uid(), fqr_id: id, kind: 'modified', to, status: 'sent', at: now() }))]
+      f.reopened = open
+      f.version++
+      f.updated_at = now()
+      save()
+      return delay(f.version)
+    },
     async newFqrIndice(id) {
       const f = fqrOf(id)
       if (!cprdRoleOf(f.project_id)) deny()
@@ -1455,7 +1484,8 @@ export function createMockBackend(): Backend {
       if (pending) return delay(pending.id)
       const answers = new Set(f.template.blocks.filter((b) => b.type === 'answer').map((b) => b.id))
       const n: FqrStored = {
-        ...clone(f), id: uid(), indice: nextFqrIndice(f.indice), status: 'draft', values: Object.fromEntries(Object.entries(f.values).filter(([k]) => !answers.has(k))),
+        ...clone(f), id: uid(), indice: nextFqrIndice(f.indice), status: 'draft', reopened: false,
+        values: Object.fromEntries(Object.entries(f.values).filter(([k]) => !answers.has(k)).map(([k, v]) => [k, { ...v, edited: undefined, ...(f.template.blocks.some((b) => b.id === k && b.type === 'sign') ? { at: undefined } : {}) }])),
         due_date: null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1, ref: '',
       }
       db.fqr = [...(db.fqr ?? []), n]

@@ -242,11 +242,16 @@ export async function buildFqrPdf({ f, codes, authorName, url }: FqrPdfInput): P
       const imgs = b.type === 'field' || b.type === 'text' ? (v.images ?? []) : []
       const imgH = await thumbs(imgs, VAL_X, 0, VAL_W, 4, false)
       const com = v.comment?.trim() ? lines(v.comment, VAL_W, 8.5) : []
-      const h = Math.max(lab.length * lh(8.5), val.length * lh(9.5)) + (imgH ? imgH + 2 : 0) + (com.length ? com.length * lh(8.5) + 1.5 : 0) + 4.5
+      const h = Math.max(lab.length * lh(8.5) + (v.edited ? 3 : 0), val.length * lh(9.5)) + (imgH ? imgH + 2 : 0) + (com.length ? com.length * lh(8.5) + 1.5 : 0) + 4.5
       ensure(Math.min(h, 60))
       const top = y
       font(8.5, 'bold', INK2)
       doc.text(lab, M + 3, y + 4.2)
+      if (v.edited) {
+        // Case modifiée après l'envoi (fiche rouverte)
+        font(7, 'italic', INK2)
+        doc.text(latin(`modifié le ${day(v.edited)}`), M + 3, y + 4.2 + lab.length * lh(8.5))
+      }
       font(9.5, b.type === 'due' ? 'bold' : 'normal')
       // Texte long : coupé sur plusieurs pages si besoin
       let ty = y + 4.2
@@ -277,22 +282,34 @@ export async function buildFqrPdf({ f, codes, authorName, url }: FqrPdfInput): P
     } else if (b.type === 'images') {
       const imgs = v.images ?? []
       if (!imgs.length) continue
-      const h = (await thumbs(imgs, M + 3, 0, CW - 6, 4, false)) + 9
+      // Peu d'images : plus grandes (une seule = la moitié de la largeur)
+      const per = imgs.length === 1 ? 2 : imgs.length <= 3 ? 3 : 4
+      const h = (await thumbs(imgs, M + 3, 0, CW - 6, per, false)) + 9
       ensure(Math.min(h, 80))
       const top = y
       font(8.5, 'bold', INK2)
       doc.text(latin(b.label), M + 3, y + 4.2)
-      await thumbs(imgs, M + 3, y + 6.5, CW - 6, 4, true)
+      await thumbs(imgs, M + 3, y + 6.5, CW - 6, per, true)
       y += h
       doc.rect(M, top, CW, y - top)
     } else if (b.type === 'sign') {
       ensure(7)
       doc.rect(M, y, CW, 6.5)
       font(8.5, 'bold')
-      const d = day(f.sent_at)
+      const d = v.at ? day(v.at) : day(f.sent_at)
       doc.text(latin(`Date : ${d || '...'}`), M + 3, y + 4.3)
       doc.text(latin(`Nom : ${authorName || '-'}`), M + 40, y + 4.3)
-      doc.text(latin(`Visa : ${d ? initials(authorName) : ''}`), M + CW - 3, y + 4.3, { align: 'right' })
+      // Visa : les initiales, en italique bleu, comme un paraphe
+      const vis = authorName ? initials(authorName) : ''
+      font(11, 'bolditalic', [42, 92, 143])
+      doc.text(latin(vis), M + CW - 3, y + 4.6, { align: 'right' })
+      const vw = doc.getTextWidth(latin(vis))
+      font(8.5, 'bold')
+      doc.text('Visa :', M + CW - 5 - vw, y + 4.3, { align: 'right' })
+      if (v.edited) {
+        font(6.5, 'italic', INK3)
+        doc.text(latin(`modifié le ${day(v.edited)}`), M + CW / 2 + 20, y + 4.3)
+      }
       y += 6.5
     }
   }
@@ -449,13 +466,18 @@ export async function buildFqrPdf({ f, codes, authorName, url }: FqrPdfInput): P
   }
 
   // ─── Pied de page ───
+  // Fiche corrigée après l'envoi (même indice) : date de la dernière correction au pied de page
+  const corrected = Object.values(f.values)
+    .map((x) => x?.edited ?? '')
+    .sort()
+    .pop()
   const pages = doc.getNumberOfPages()
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     const pw = doc.internal.pageSize.getWidth()
     const ph = doc.internal.pageSize.getHeight()
     font(7, 'normal', INK3)
-    doc.text(latin(`FQR ${no} - ind. ${f.indice}${code ? ` - ${code}` : ''}`), M, ph - 7)
+    doc.text(latin(`FQR ${no} - ind. ${f.indice}${code ? ` - ${code}` : ''}${corrected ? ` - corrigée le ${day(corrected)}` : ''}`), M, ph - 7)
     doc.text(`${i}/${pages}`, pw - M, ph - 7, { align: 'right' })
   }
   return doc.output('blob')

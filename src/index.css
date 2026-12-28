@@ -1869,3 +1869,6 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 
 /* Éditeur PDF repris de PaceApp : au-dessus de la visionneuse (z 80) et des fenêtres */
 .layer-dialog { z-index: 110; }
+
+/* Visa d'une FQR : les initiales, comme un paraphe */
+.fqr-visa { font-family: 'Segoe Script', 'Bradley Hand', 'Snell Roundhand', cursive; font-style: italic; font-weight: 700; font-size: 1.15em; color: var(--color-plan); letter-spacing: 0.04em; }

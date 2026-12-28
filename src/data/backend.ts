@@ -284,6 +284,8 @@ export interface Backend {
   /** Réponse dans un bloc ; l'équipe qui reporte une réponse reçue donne by_name (qui a répondu) et received (date) */
   answerFqr(id: string, block: string, value: FqrValue & { received?: string }): Promise<void>
   setFqrStatus(id: string, status: 'closed' | 'open'): Promise<void>
+  /** Rouvre une FQR envoyée pour la modifier (cases modifiées datées), ou la refige ; renvoie la version */
+  reopenFqr(id: string, open: boolean, notify?: boolean): Promise<number>
   /** Clôturer ; notify : la fiche finale part aux destinataires et aux copies. Renvoie le nombre d'e-mails */
   closeFqr(id: string, notify: boolean): Promise<number>
   newFqrIndice(id: string): Promise<string>

@@ -3885,6 +3885,8 @@ create table if not exists public.fqr_items (
   version integer not null default 1,
   unique (project_id, number, indice)
 );
+-- Rouverte pour modification après l'envoi (sinon la fiche envoyée est figée)
+alter table public.fqr_items add column if not exists reopened_at timestamptz;
 create index if not exists fqr_items_project on public.fqr_items (project_id, number);
 alter table public.fqr_items enable row level security;
 
@@ -4042,11 +4044,12 @@ as $$
       'subject', f.subject, 'status', f.status, 'template', f.template, 'values', f.data, 'recipients', f.recipients,
       'copies', f.copies, 'due_date', f.due_date, 'sent_at', f.sent_at, 'answered_at', f.answered_at, 'closed_at', f.closed_at,
       'replaced_by', f.replaced_by, 'created_at', f.created_at, 'updated_at', f.updated_at, 'version', f.version,
+      'reopened', f.reopened_at is not null and f.status in ('sent', 'answered'),
       'created_by_name', coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), pr.email, ''),
       'created_by_company', coalesce(pr.company_name, ''),
       'role', case when m.manager then 'manager' else 'recipient' end,
       'my_parties', to_jsonb(public.fqr_my_parties(f.id)),
-      'mails', case when m.manager and p_item is not null then (select coalesce(jsonb_agg(jsonb_build_object('at', coalesce(ml.emailed_at, ml.created_at), 'kind', ml.kind, 'to', ml.to_email, 'status', ml.status) order by ml.created_at desc), '[]'::jsonb)
+      'mails', case when m.manager and p_item is not null then (select coalesce(jsonb_agg(jsonb_build_object('at', coalesce(ml.emailed_at, ml.created_at), 'kind', case when ml.data ->> 'modified' = 'true' then 'modified' else ml.kind end, 'to', ml.to_email, 'status', ml.status) order by ml.created_at desc), '[]'::jsonb)
                  from (select * from public.fqr_mails ml where ml.fqr_id = f.id order by ml.created_at desc limit 30) ml) end
     ) as x
     from public.fqr_items f
@@ -4137,6 +4140,43 @@ revoke all on function public.fqr_create(uuid, jsonb, text) from public, anon;
 grant execute on function public.fqr_create(uuid, jsonb, text) to authenticated;
 
 -- Enregistrer : tout en brouillon ; une fois envoyée, seuls la date de retour, les destinataires, les copies et le code
+-- FQR envoyée = figée. « Rouvrir pour modification » : l'équipe peut corriger la question sans changer d'indice ;
+-- chaque case modifiée garde la date (« modifié le … »). Les réponses reçues ne sont jamais touchées.
+
+create or replace function public.fqr_reopen(p_id uuid, p_open boolean, p_notify boolean default false)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_fields jsonb;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.replaced_by is not null then raise exception 'fqr_old'; end if;
+  if v.status not in ('sent', 'answered') then raise exception 'fqr_status'; end if;
+  update public.fqr_items set reopened_at = case when p_open then coalesce(reopened_at, now()) end, version = version + 1, updated_at = now() where id = p_id;
+  -- Fin de la modification : les destinataires reçoivent la fiche corrigée (cases modifiées citées)
+  if not p_open and p_notify and v.reopened_at is not null
+     and not exists (select 1 from public.projects where id = v.project_id and coalesce(is_example, false)) then
+    select coalesce(jsonb_agg(b ->> 'label'), '[]'::jsonb) into v_fields
+    from jsonb_array_elements(case when jsonb_typeof(v.template -> 'blocks') = 'array' then v.template -> 'blocks' else '[]'::jsonb end) b
+    where coalesce(v.data -> (b ->> 'id') ->> 'edited', '') <> '';
+    insert into public.fqr_mails (fqr_id, project_id, kind, to_email, data)
+    select distinct p_id, v.project_id, 'reminder', lower(r ->> 'email'), jsonb_build_object('modified', true, 'fields', v_fields)
+    from jsonb_array_elements(v.recipients) r where coalesce(r ->> 'email', '') <> '';
+  end if;
+  return v.version + 1;
+end;
+$$;
+drop function if exists public.fqr_reopen(uuid, boolean);
+revoke all on function public.fqr_reopen(uuid, boolean, boolean) from public, anon;
+grant execute on function public.fqr_reopen(uuid, boolean, boolean) to authenticated;
+
 create or replace function public.fqr_save(p_id uuid, p_patch jsonb, p_version integer)
 returns integer
 language plpgsql
@@ -4145,6 +4185,11 @@ set search_path = public
 as $$
 declare
   v public.fqr_items;
+  v_new jsonb;
+  v_out jsonb;
+  v_answers text[];
+  k text;
+  v_today text := to_char(now() at time zone 'Europe/Paris', 'YYYY-MM-DD');
 begin
   if auth.uid() is null then raise exception 'fqr_auth'; end if;
   select * into v from public.fqr_items where id = p_id for update;
@@ -4164,6 +4209,31 @@ begin
     end if;
     if p_patch ? 'subject' then v.subject := left(trim(coalesce(p_patch ->> 'subject', '')), 200); end if;
     if p_patch ? 'indice' then v.indice := coalesce(nullif(left(upper(trim(coalesce(p_patch ->> 'indice', ''))), 8), ''), v.indice); end if;
+  elsif v.status in ('sent', 'answered') and v.reopened_at is not null then
+    -- Rouverte pour modification : les cases changées sont datées, les réponses reçues restent telles quelles
+    if p_patch ? 'values' then
+      v_new := p_patch -> 'values';
+      if jsonb_typeof(v_new) <> 'object' then raise exception 'fqr_values'; end if;
+      select coalesce(array_agg(b ->> 'id'), '{}') into v_answers
+      from jsonb_array_elements(case when jsonb_typeof(v.template -> 'blocks') = 'array' then v.template -> 'blocks' else '[]'::jsonb end) b
+      where b ->> 'type' = 'answer';
+      v_out := '{}'::jsonb;
+      for k in select jsonb_object_keys(v.data || v_new) loop
+        if k = any(v_answers) then
+          if v.data ? k then v_out := v_out || jsonb_build_object(k, v.data -> k); end if;
+        elsif not (v_new ? k) then
+          continue;
+        elsif jsonb_typeof(v_new -> k) <> 'object' then
+          continue;
+        elsif jsonb_strip_nulls((v_new -> k) - 'edited') is distinct from jsonb_strip_nulls(coalesce(v.data -> k, '{}'::jsonb) - 'edited') then
+          v_out := v_out || jsonb_build_object(k, ((v_new -> k) - 'edited') || jsonb_build_object('edited', v_today));
+        elsif v.data ? k then
+          v_out := v_out || jsonb_build_object(k, v.data -> k);
+        end if;
+      end loop;
+      v.data := v_out;
+    end if;
+    if p_patch ? 'subject' then v.subject := left(trim(coalesce(p_patch ->> 'subject', '')), 200); end if;
   end if;
   if p_patch ? 'recipients' then v.recipients := public.fqr_clean_recipients(p_patch -> 'recipients'); end if;
   if p_patch ? 'copies' then v.copies := left(coalesce(p_patch ->> 'copies', ''), 1000); end if;
@@ -4475,7 +4545,11 @@ begin
                 else left(v.indice || '2', 8) end;
   insert into public.fqr_items (project_id, number, indice, subject, template, data, recipients, copies)
   values (v.project_id, v.number, v_ind, v.subject, v.template,
-          coalesce((select jsonb_object_agg(k, val) from jsonb_each(v.data) e(k, val)
+          -- sans les réponses, sans les mentions « modifié le » ni la date du visa (celle du nouvel envoi)
+          coalesce((select jsonb_object_agg(k, case when jsonb_typeof(val) <> 'object' then val
+                                                    when exists (select 1 from jsonb_array_elements(coalesce(v.template -> 'blocks', '[]'::jsonb)) b where b ->> 'id' = e.k and b ->> 'type' = 'sign') then val - 'edited' - 'at'
+                                                    else val - 'edited' end)
+                    from jsonb_each(v.data) e(k, val)
                     where not exists (select 1 from jsonb_array_elements(coalesce(v.template -> 'blocks', '[]'::jsonb)) b where b ->> 'id' = e.k and b ->> 'type' = 'answer')), '{}'::jsonb),
           v.recipients, v.copies)
   returning id into v_id;

@@ -307,6 +307,8 @@ export interface FqrValue {
   entered_by?: string
   /** Équipe qui reporte une réponse : nom de celui qui a répondu, date de réception */
   by_name?: string
+  /** Case modifiée après l'envoi (fiche rouverte) : date de la modification */
+  edited?: string
 }
 
 export interface FqrItem {
@@ -327,6 +329,8 @@ export interface FqrItem {
   answered_at: string | null
   closed_at: string | null
   replaced_by: string | null
+  /** Envoyée puis rouverte pour modification (sinon une fiche envoyée est figée) */
+  reopened?: boolean
   created_by_name?: string
   /** Société de l'auteur (en-tête et émetteur de la fiche) */
   created_by_company?: string

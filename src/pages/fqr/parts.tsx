@@ -40,10 +40,13 @@ export function FqrStatePill({ f, today }: { f: FqrItem; today: string }) {
   const late = state === 'late' ? fqrLateDays(f, today) : 0
   const extra = state === 'partial' || (state === 'waiting' && needed > 1) ? `· ${done}/${needed}` : late ? `+${late} j` : ''
   return (
-    <span className={cx(PILL, FQR_STATE[state].tone)}>
-      {FQR_STATE[state].label}
-      {extra && <span className="font-medium opacity-80">{extra}</span>}
-    </span>
+    <>
+      <span className={cx(PILL, FQR_STATE[state].tone)}>
+        {FQR_STATE[state].label}
+        {extra && <span className="font-medium opacity-80">{extra}</span>}
+      </span>
+      {f.reopened && <span className={cx(PILL, 'bg-warn-soft text-warn')}>✏️ En correction</span>}
+    </>
   )
 }
 
@@ -551,7 +554,9 @@ export function FileList({
   // Annotation d'une pièce qu'on peut modifier : la version annotée s'ajoute juste après l'originale
   // (« nom annoté.pdf ») ; en lecture seule, elle va dans les pièces de la réponse du destinataire.
   const annotatedFile = (item: ViewItem, blob: Blob) =>
-    item.kind === 'image' ? new File([blob], annotatedName(item.name), { type: 'image/jpeg' }) : new File([blob], `${item.name.replace(/\.pdf$/i, '').replace(/ annoté$/, '')} annoté.pdf`, { type: 'application/pdf' })
+    item.kind === 'image'
+      ? new File([blob], annotatedName(item.name), { type: 'image/jpeg' })
+      : new File([blob], `${item.name.replace(/\.pdf$/i, '').replace(/ annoté$/, '')} annoté.pdf`, { type: 'application/pdf' })
   const onEdited = canEdit
     ? async (item: ViewItem, blob: Blob) => {
         const x = await upload!(annotatedFile(item, blob))

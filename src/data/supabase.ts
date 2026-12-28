@@ -617,6 +617,11 @@ export function createSupabaseBackend(): Backend {
       const { error } = await sb.rpc('fqr_set_status', { p_id: id, p_status: status })
       if (error) throw error
     },
+    async reopenFqr(id, open, notify) {
+      const { data, error } = await sb.rpc('fqr_reopen', { p_id: id, p_open: open, p_notify: !!notify })
+      if (error) throw error
+      return data as number
+    },
     async closeFqr(id, notify) {
       const { data, error } = await sb.rpc('fqr_close', { p_id: id, p_notify: notify })
       if (error) throw error

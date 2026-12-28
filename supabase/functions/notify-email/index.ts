@@ -533,17 +533,23 @@ async function sendFqrMail(sb: any, key: string, id: string) {
     const roles = [...new Set(rs.map((r) => r.party ?? ''))].filter((x) => blocks.some((b) => b.type === 'answer' && b.party === x))
     const copy = !roles.length && rs.some((r) => r.party === 'COPIE')
     const opinion = m.kind === 'reminder' && m.data?.opinion === true
-    const remind = m.kind === 'reminder' && !opinion
+    const modified = m.kind === 'reminder' && m.data?.modified === true
+    const fields = modified && Array.isArray(m.data?.fields) ? (m.data.fields as unknown[]).map(String).filter(Boolean).slice(0, 12) : []
+    const remind = m.kind === 'reminder' && !opinion && !modified
     const late = remind && f.due_date && f.due_date < parisToday()
     const question = blocks.filter((b) => b.type === 'text' && /question/i.test(b.label)).map((b) => String(f.data?.[b.id]?.text ?? '')).find((t) => t.trim()) ?? ''
     const fromParty = partyNames[String(m.data?.from_party ?? '')] ?? 'la maîtrise d’œuvre'
     mail = {
-      subject: opinion
+      subject: modified
+        ? `Modifiée – FQR ${no} : ${subject}`
+        : opinion
         ? `Avis sollicité – FQR ${no} : ${subject}`
         : `${remind ? 'Relance – ' : ''}${copy ? 'Pour information – ' : ''}FQR ${no} : ${subject}${f.due_date && !copy ? ` – réponse attendue le ${day(f.due_date)}` : ''}`,
       preheader: copy ? `${who} vous met en copie d’une FQR sur ${pr.name}.` : `${who} vous pose une question sur ${pr.name}.`,
-      title: opinion ? 'Votre avis est sollicité' : copy ? 'FQR pour information' : remind ? (late ? 'Réponse attendue (en retard)' : 'Petit rappel') : 'Une question vous est posée',
-      subtitle: opinion
+      title: modified ? 'FQR modifiée' : opinion ? 'Votre avis est sollicité' : copy ? 'FQR pour information' : remind ? (late ? 'Réponse attendue (en retard)' : 'Petit rappel') : 'Une question vous est posée',
+      subtitle: modified
+        ? `${who} a corrigé la FQR ${no} (même indice)${fields.length ? ` : ${fields.join(', ')}` : ''}. La fiche jointe remplace la précédente.`
+        : opinion
         ? `${fromParty.charAt(0).toUpperCase()}${fromParty.slice(1)} sollicite votre avis sur la FQR ${no}.`
         : copy
           ? `${who} vous met en copie de la FQR ${no}. Aucune réponse n’est attendue de vous.`
