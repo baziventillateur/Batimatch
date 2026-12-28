@@ -1,5 +1,5 @@
 // Petits éléments communs aux pages FQR : état, images (dépôt, aperçu), liste réordonnable
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers'
@@ -76,8 +76,27 @@ export function useFileUrl(path: string | undefined) {
   return url
 }
 
-export function FqrImage({ path, alt, onRemove, className }: { path: string; alt: string; onRemove?: () => void; className?: string }) {
+/** N° d'annexe d'une image (fourni par la fiche), pour l'afficher sur sa vignette */
+export const AnnexContext = createContext<(path: string) => number | undefined>(() => undefined)
+
+export function FqrImage({
+  path,
+  alt,
+  onRemove,
+  className,
+  annex,
+  onAnnex,
+}: {
+  path: string
+  alt: string
+  onRemove?: () => void
+  className?: string
+  /** Cochée pour l'annexe en grand format */
+  annex?: boolean
+  onAnnex?: () => void
+}) {
   const url = useFileUrl(path)
+  const no = useContext(AnnexContext)(path)
   return (
     <span className={cx('fqr-img group relative block overflow-hidden rounded-md border border-line-2 bg-paper', className)}>
       {url ? (
@@ -98,6 +117,22 @@ export function FqrImage({ path, alt, onRemove, className }: { path: string; alt
         >
           <X size={13} />
         </button>
+      )}
+      {onAnnex ? (
+        <button
+          type="button"
+          aria-pressed={!!annex}
+          title="Reprendre cette image en grand format, en annexe de la fiche"
+          className={cx(
+            'no-print absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.6875rem] font-semibold shadow',
+            annex ? 'bg-plan text-white' : 'bg-sheet/90 text-ink-2 hover:text-plan',
+          )}
+          onClick={onAnnex}
+        >
+          {annex ? '☑' : '☐'} Annexe{annex && no ? ` ${no}` : ''}
+        </button>
+      ) : (
+        annex && no && <span className="absolute bottom-1 left-1 rounded-full bg-sheet/90 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-ink shadow">Annexe {no}</span>
       )}
     </span>
   )
@@ -120,24 +155,107 @@ export async function shrinkImage(file: File): Promise<Blob> {
   }
 }
 
-/** Galerie d'images d'un bloc : ajout par bouton, glisser-déposer ou coller (Ctrl+V), 12 au plus */
+// ─── Coller une capture (Ctrl+V) ────────────────────────────────────────────────
+// Un seul écouteur pour la page : l'image collée va au bloc où l'on vient de cliquer ou d'écrire
+// (zone marquée data-paste-scope) ; sinon au bloc « principal » (les illustrations de la question,
+// ou le bloc de réponse du destinataire). Un texte collé dans un champ reste un texte.
+type PasteTarget = { root: () => HTMLElement | null; add: (files: File[]) => void; primary?: boolean }
+const pasteTargets = new Set<PasteTarget>()
+let lastTouched: Element | null = null
+let pasteReady = false
+const scopeOf = (t: PasteTarget) => {
+  const r = t.root()
+  return (r?.closest('[data-paste-scope]') as HTMLElement | null) ?? r
+}
+function installPaste() {
+  if (pasteReady || typeof document === 'undefined') return
+  pasteReady = true
+  const touch = (e: Event) => (lastTouched = e.target as Element)
+  document.addEventListener('pointerdown', touch, true)
+  document.addEventListener('focusin', touch, true)
+  document.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+    if (!files.length || !pasteTargets.size) return
+    const active = document.activeElement && document.activeElement !== document.body ? document.activeElement : null
+    // Texte copié (Excel, Word…) collé dans un champ : on le laisse faire
+    if (active?.matches('input, textarea, [contenteditable="true"]') && e.clipboardData?.getData('text/plain')?.trim()) return
+    const el = active ?? lastTouched
+    let best: { t: PasteTarget; scope: HTMLElement } | null = null
+    for (const t of pasteTargets) {
+      const scope = scopeOf(t)
+      if (scope && el && scope.contains(el) && (!best || best.scope.contains(scope))) best = { t, scope }
+    }
+    if (!best) {
+      if (el?.closest('dialog[open], [role="dialog"]')) return
+      const main = [...pasteTargets].find((t) => t.primary)
+      if (!main) return
+      best = { t: main, scope: scopeOf(main)! }
+    }
+    e.preventDefault()
+    best.t.add(files)
+    best.scope?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  })
+}
+/** Petit message de confirmation en bas de l'écran (au-dessus de la barre d'actions sur téléphone) */
+function flash(text: string) {
+  const el = document.createElement('div')
+  el.setAttribute('role', 'status')
+  el.className = 'no-print fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-3 py-1.5 text-[0.8125rem] font-medium text-sheet shadow-lg sm:bottom-6'
+  el.textContent = text
+  document.body.appendChild(el)
+  window.setTimeout(() => el.remove(), 2200)
+}
+/** Inscrit une zone qui accepte les captures collées */
+export function usePasteTarget(root: { current: HTMLElement | null }, add: ((files: File[]) => void) | null, primary = false) {
+  const addRef = useRef(add)
+  addRef.current = add
+  const on = !!add
+  useEffect(() => {
+    if (!on) return
+    installPaste()
+    const t: PasteTarget = { root: () => root.current, add: (files) => addRef.current?.(files), primary }
+    pasteTargets.add(t)
+    return () => void pasteTargets.delete(t)
+  }, [on, primary, root])
+}
+/** Sur ordinateur (souris) : on peut coller une capture */
+const PASTE_HINT = 'hidden [@media(pointer:fine)]:inline'
+
+/** Galerie d'images d'un bloc : ajout par bouton, glisser-déposer ou capture collée (Ctrl+V), 12 au plus */
 export function ImageGallery({
   paths,
   onChange,
   upload,
   editable,
   label,
+  primary,
+  compact,
+  collapsed,
+  onPasted,
+  annex,
+  onAnnex,
 }: {
   paths: string[]
   onChange?: (paths: string[]) => void
   upload?: (file: Blob) => Promise<string>
   editable: boolean
   label: string
+  /** Reçoit les captures collées quand aucun autre bloc n'a la main */
+  primary?: boolean
+  /** Vignettes plus petites (illustrations d'un champ) */
+  compact?: boolean
+  /** Rien d'affiché tant qu'il n'y a pas d'image (le collage reste possible) */
+  collapsed?: boolean
+  onPasted?: () => void
+  /** Images cochées « annexe » (grand format en fin de fiche) ; sans onAnnex, pas de case */
+  annex?: string[]
+  onAnnex?: (paths: string[]) => void
 }) {
   const [busy, setBusy] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const latest = useRef(paths)
   latest.current = paths
   const add = async (files: File[]) => {
@@ -157,10 +275,24 @@ export function ImageGallery({
       }
     }
   }
+  const hidden = collapsed && !paths.length && !busy && !error
+  // Une zone fermée (illustrations d'un champ pas encore ouvertes) ne prend pas les captures collées
+  usePasteTarget(
+    root,
+    editable && upload && onChange && !hidden
+      ? (files) => {
+          onPasted?.()
+          flash(`🖼️ Capture ajoutée · ${label}`)
+          void add(files)
+        }
+      : null,
+    primary,
+  )
   if (!editable && !paths.length) return null
   return (
     <div
-      className={cx('grid gap-1.5', over && 'rounded-md ring-2 ring-plan/40')}
+      ref={root}
+      className={cx('grid gap-1.5', hidden && 'hidden', over && 'rounded-md ring-2 ring-plan/40')}
       onDragOver={editable ? (e) => (e.preventDefault(), setOver(true)) : undefined}
       onDragLeave={editable ? () => setOver(false) : undefined}
       onDrop={
@@ -172,12 +304,19 @@ export function ImageGallery({
             }
           : undefined
       }
-      onPaste={editable ? (e) => void add([...e.clipboardData.files]) : undefined}
     >
       {(paths.length > 0 || busy > 0) && (
-        <div className="fqr-gallery grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+        <div className={cx('fqr-gallery grid gap-1.5', compact ? 'grid-cols-3 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3')}>
           {paths.map((p, i) => (
-            <FqrImage key={p} path={p} alt={`${label} ${i + 1}`} className="aspect-[4/3]" onRemove={editable && onChange ? () => onChange(paths.filter((x) => x !== p)) : undefined} />
+            <FqrImage
+              key={p}
+              path={p}
+              alt={`${label} ${i + 1}`}
+              className="aspect-[4/3]"
+              onRemove={editable && onChange ? () => onChange(paths.filter((x) => x !== p)) : undefined}
+              annex={!!annex?.includes(p)}
+              onAnnex={editable && onAnnex ? () => onAnnex(annex?.includes(p) ? annex.filter((x) => x !== p) : [...(annex ?? []), p]) : undefined}
+            />
           ))}
           {Array.from({ length: busy }, (_, i) => (
             <span key={`b${i}`} className="grid aspect-[4/3] place-items-center rounded-md border border-dashed border-line bg-paper">
@@ -192,7 +331,8 @@ export function ImageGallery({
           className="no-print inline-flex items-center gap-1.5 justify-self-start rounded-md border border-dashed border-line px-2.5 py-1.5 text-[0.8125rem] text-ink-2 hover:border-plan hover:text-plan"
           onClick={() => input.current?.click()}
         >
-          <ImagePlus size={14} /> Ajouter des images <span className="text-ink-3">· ou collez / glissez-les ici</span>
+          <ImagePlus size={14} /> {compact ? 'Image' : 'Ajouter des images'}
+          <span className={cx('text-ink-3', PASTE_HINT)}>· Ctrl+V</span>
         </button>
       )}
       <input
@@ -281,7 +421,7 @@ export function FileList({ files, onChange, upload, editable }: { files: FqrFile
           className="no-print inline-flex items-center gap-1.5 justify-self-start rounded-md border border-dashed border-line px-2.5 py-1.5 text-[0.8125rem] text-ink-2 hover:border-plan hover:text-plan"
           onClick={() => input.current?.click()}
         >
-          <Paperclip size={14} /> Joindre <span className="text-ink-3">(PDF, plans, images)</span>
+          <Paperclip size={14} /> Joindre <span className="text-ink-3">(PDF, plans)</span>
         </button>
       )}
       <input

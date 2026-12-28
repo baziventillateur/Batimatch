@@ -1845,4 +1845,12 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
   .fqr-img { break-inside: avoid; }
   .fqr-cartouche { break-inside: avoid; }
   main { padding: 0 !important; max-width: none !important; }
+  /* La fiche tient dans la largeur de la page : le cadre reste fermé à droite */
+  html, body, #root { width: auto !important; min-width: 0 !important; overflow: visible !important; }
+  .fqr-sheet { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+  .fqr-page { width: 100% !important; max-width: 100% !important; box-sizing: border-box; overflow: visible !important; }
+  .fqr-page textarea { display: none !important; }
+  .fqr-annexes { break-before: page; }
+  .fqr-annex { break-inside: avoid; }
+  .fqr-annex img { max-height: 120mm !important; }
 }

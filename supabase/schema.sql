@@ -4103,7 +4103,7 @@ set search_path = public
 as $$
 begin
   if public.cprd_role(p_project) is distinct from 'admin' then raise exception 'fqr_forbidden'; end if;
-  if jsonb_typeof(p_codes) <> 'object' or pg_column_size(p_codes) > 10000 then raise exception 'fqr_codes'; end if;
+  if jsonb_typeof(p_codes) <> 'object' or pg_column_size(p_codes) > 30000 then raise exception 'fqr_codes'; end if;
   insert into public.fqr_settings (project_id, codes, updated_at) values (p_project, p_codes, now())
   on conflict (project_id) do update set codes = excluded.codes, updated_at = now();
 end;
@@ -4211,8 +4211,8 @@ begin
 end;
 $$;
 
--- Envoyer aux destinataires (brouillon → envoyée), ou relancer ceux qui n'ont pas répondu
-create or replace function public.fqr_send(p_id uuid, p_message text default '')
+-- Envoyer aux destinataires (brouillon → envoyée, à la date d'envoi choisie, aujourd'hui par défaut), ou relancer ceux qui n'ont pas répondu
+create or replace function public.fqr_send_dated(p_id uuid, p_message text default '', p_sent date default null)
 returns integer
 language plpgsql
 security definer
@@ -4237,7 +4237,14 @@ begin
     raise exception 'fqr_recent';
   end if;
   if v.status = 'draft' then
-    update public.fqr_items set status = 'sent', sent_at = now(), version = version + 1, updated_at = now() where id = p_id;
+    update public.fqr_items
+    set status = 'sent', version = version + 1, updated_at = now(),
+        sent_at = case when p_sent is not null and p_sent <= current_date and p_sent >= current_date - 365
+                       then (p_sent::timestamp + interval '12 hours') at time zone 'Europe/Paris' else now() end
+    where id = p_id;
+    -- Nouvel indice envoyé : les indices précédents de la FQR sont remplacés (masqués du registre, plus de réponse)
+    update public.fqr_items set replaced_by = p_id, updated_at = now()
+    where project_id = v.project_id and number = v.number and id <> p_id and replaced_by is null and created_at < v.created_at;
   end if;
   select coalesce(is_example, false) into v_example from public.projects where id = v.project_id;
   if v_example then return 0; end if;
@@ -4253,8 +4260,38 @@ begin
   return n;
 end;
 $$;
+revoke all on function public.fqr_send_dated(uuid, text, date) from public, anon;
+grant execute on function public.fqr_send_dated(uuid, text, date) to authenticated;
+
+create or replace function public.fqr_send(p_id uuid, p_message text default '')
+returns integer
+language sql
+security definer
+set search_path = public
+as $$ select public.fqr_send_dated(p_id, p_message, null) $$;
 revoke all on function public.fqr_send(uuid, text) from public, anon;
 grant execute on function public.fqr_send(uuid, text) to authenticated;
+
+-- PDF de la fiche (déposé par l'équipe dans le dossier de la FQR) : joint aux e-mails d'envoi, de relance et de clôture
+alter table public.fqr_items add column if not exists pdf text;
+create or replace function public.fqr_set_pdf(p_id uuid, p_path text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+begin
+  select * into v from public.fqr_items where id = p_id;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if p_path is not null and (p_path not like v.project_id::text || '/' || p_id::text || '/%' or char_length(p_path) > 300) then raise exception 'fqr_pdf'; end if;
+  update public.fqr_items set pdf = p_path where id = p_id;
+end;
+$$;
+revoke all on function public.fqr_set_pdf(uuid, text) from public, anon;
+grant execute on function public.fqr_set_pdf(uuid, text) to authenticated;
 
 -- Répondre dans un bloc « réponse » : un destinataire de ce rôle (ou l'équipe, pour reporter une réponse reçue autrement :
 -- elle indique alors qui a répondu et quand). Texte, images, pièces jointes, case oui / non.
@@ -4293,14 +4330,19 @@ begin
   v_mine := v_party = any(public.fqr_my_parties(p_id));
   if not v_manager and not v_mine then raise exception 'fqr_forbidden'; end if;
   if jsonb_typeof(p_value) <> 'object' or pg_column_size(p_value) > 200000 then raise exception 'fqr_too_big'; end if;
-  -- Images et pièces jointes : seulement celles déposées dans le dossier de cette FQR
+  -- Images et pièces jointes : seulement celles déposées dans le dossier de cette FQR (ou d'un indice précédent :
+  -- une réponse pré-remplie reprise d'un ancien indice garde ses images)
   select coalesce(jsonb_agg(i), '[]'::jsonb) into v_images
   from (select i from jsonb_array_elements_text(case when jsonb_typeof(p_value -> 'images') = 'array' then p_value -> 'images' else '[]'::jsonb end) i
-        where i like v.project_id::text || '/' || p_id::text || '/%' and char_length(i) <= 300 limit 12) x;
+        where char_length(i) <= 300 and split_part(i, '/', 1) = v.project_id::text
+          and public.try_uuid(split_part(i, '/', 2)) in (select x.id from public.fqr_items x where x.project_id = v.project_id and x.number = v.number)
+        limit 12) x;
   select coalesce(jsonb_agg(jsonb_build_object('path', x ->> 'path', 'name', left(coalesce(x ->> 'name', 'Pièce jointe'), 200),
                                                'size', case when coalesce(x ->> 'size', '') ~ '^\d{1,10}$' then (x ->> 'size')::bigint else 0 end)), '[]'::jsonb) into v_files
   from (select x from jsonb_array_elements(case when jsonb_typeof(p_value -> 'files') = 'array' then p_value -> 'files' else '[]'::jsonb end) x
-        where jsonb_typeof(x) = 'object' and coalesce(x ->> 'path', '') like v.project_id::text || '/' || p_id::text || '/%' and char_length(x ->> 'path') <= 300 limit 12) y;
+        where jsonb_typeof(x) = 'object' and char_length(coalesce(x ->> 'path', '')) <= 300 and split_part(x ->> 'path', '/', 1) = v.project_id::text
+          and public.try_uuid(split_part(x ->> 'path', '/', 2)) in (select y.id from public.fqr_items y where y.project_id = v.project_id and y.number = v.number)
+        limit 12) y;
   select coalesce(nullif(trim(concat_ws(' ', pr.first_name, pr.last_name)), ''), pr.email, public.fqr_me()) || coalesce(' (' || nullif(pr.company_name, '') || ')', '')
     into v_name from public.profiles pr where pr.id = auth.uid();
   v_name := coalesce(v_name, public.fqr_me());
@@ -4316,6 +4358,7 @@ begin
     'text', left(coalesce(p_value ->> 'text', ''), 20000),
     'images', v_images,
     'files', case when jsonb_array_length(v_files) > 0 then v_files end,
+    'annex', (select jsonb_agg(a) from jsonb_array_elements_text(case when jsonb_typeof(p_value -> 'annex') = 'array' then p_value -> 'annex' else '[]'::jsonb end) a where v_images ? a),
     'check', case when v_ask and jsonb_typeof(p_value -> 'check') = 'boolean' then p_value -> 'check' end,
     'by', v_by,
     'by_email', case when v_entered is null then public.fqr_me() end,
@@ -4422,6 +4465,11 @@ begin
   if not found then raise exception 'fqr_missing'; end if;
   if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
   if v.replaced_by is not null or v.status = 'draft' then raise exception 'fqr_status'; end if;
+  -- Un indice suivant déjà en brouillon : on le reprend (l'indice envoyé reste actif jusqu'à l'envoi du suivant)
+  select id into v_id from public.fqr_items
+  where project_id = v.project_id and number = v.number and status = 'draft' and replaced_by is null and id <> p_id
+  order by created_at desc limit 1;
+  if v_id is not null then return v_id; end if;
   v_ind := case when v.indice ~ '^\d+$' then (v.indice::int + 1)::text
                 when v.indice ~ '^[A-Ya-y]$' then chr(ascii(upper(v.indice)) + 1)
                 else left(v.indice || '2', 8) end;
@@ -4431,7 +4479,6 @@ begin
                     where not exists (select 1 from jsonb_array_elements(coalesce(v.template -> 'blocks', '[]'::jsonb)) b where b ->> 'id' = e.k and b ->> 'type' = 'answer')), '{}'::jsonb),
           v.recipients, v.copies)
   returning id into v_id;
-  update public.fqr_items set replaced_by = v_id, updated_at = now() where id = p_id;
   return v_id;
 end;
 $$;

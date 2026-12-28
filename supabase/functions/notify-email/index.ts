@@ -480,7 +480,7 @@ async function sendFqrMail(sb: any, key: string, id: string) {
   const done = (patch: Record<string, unknown>, count = true) => sb.from('fqr_mails').update({ attempts: m.attempts + (count ? 1 : 0), ...patch }).eq('id', id)
   const skip = async (why: string) => (await done({ status: 'skipped', error: why }), { sent: false, skipped: why })
   if (!EMAIL_RE.test(m.to_email ?? '')) return skip('adresse')
-  const { data: f } = await sb.from('fqr_items').select('id, project_id, number, indice, ref, subject, due_date, recipients, template, data, created_by, status, replaced_by').eq('id', m.fqr_id).maybeSingle()
+  const { data: f } = await sb.from('fqr_items').select('id, project_id, number, indice, ref, subject, due_date, recipients, template, data, created_by, status, replaced_by, pdf').eq('id', m.fqr_id).maybeSingle()
   if (!f || f.replaced_by) return skip('fqr')
   const { data: pr } = await sb.from('projects').select('name, is_example, deleted_at').eq('id', f.project_id).maybeSingle()
   if (!pr || pr.is_example || pr.deleted_at) return skip('projet')
@@ -522,7 +522,7 @@ async function sendFqrMail(sb: any, key: string, id: string) {
       preheader: `La FQR ${no} de ${pr.name} est clôturée.`,
       title: 'FQR clôturée',
       subtitle: `${who} a clôturé la FQR ${no}. Voici la fiche finale.`,
-      bodyHtml: facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject]]) + answers + p('Les réponses ne sont plus modifiables.'),
+      bodyHtml: facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject]]) + answers + p(`Les réponses ne sont plus modifiables.${f.pdf ? ' La fiche finale est jointe en PDF.' : ''}`),
       cta: { label: 'Voir la fiche finale', url },
       reason: `Vous recevez cet e-mail parce que vous êtes destinataire ou en copie de cette FQR sur Batimatch.`,
       text: `${who} a clôturé la FQR ${no} (${subject}).\nProjet : ${pr.name}\n\n${url}`,
@@ -552,12 +552,24 @@ async function sendFqrMail(sb: any, key: string, id: string) {
         facts([['Projet', pr.name], ['FQR', `${no}${f.ref ? ` · ${f.ref}` : ''}`], ['Objet', subject], ...(f.due_date ? ([['Retour demandé le', day(f.due_date)]] as [string, string][]) : [])]) +
         (question ? quote('Question posée', question.slice(0, 500)) : '') +
         (m.message ? quote(authorName, m.message, '#75838F') : '') +
+        (f.pdf ? p('📄 La fiche est jointe en PDF.') : '') +
         p(roles.length ? 'Ouvrez la fiche et répondez directement dans votre bloc : texte, images ou plans, et la case à cocher s’il y en a une.' : 'Ouvrez la fiche pour la consulter.') +
         p('Connectez-vous avec cette adresse e-mail (un code vous est envoyé si vous n’avez pas de mot de passe).'),
       cta: { label: roles.length ? 'Ouvrir la FQR et répondre' : 'Ouvrir la FQR', url },
       reason: `Vous recevez cet e-mail parce que ${company || authorName} vous a adressé une FQR sur Batimatch.`,
       text: `${who} vous adresse la FQR ${no} : ${subject}\nProjet : ${pr.name}${f.due_date ? `\nRetour demandé le ${day(f.due_date)}` : ''}\n${question ? `\nQuestion : ${question.slice(0, 500)}\n` : ''}${m.message ? `\n${m.message}\n` : ''}\n${url}`,
       replyTo: author?.email && EMAIL_RE.test(author.email) ? author.email : undefined,
+    }
+  }
+  // La fiche en PDF jointe (envoi, relance, clôture), si l'équipe l'a déposée et qu'elle reste légère
+  let attachments: { filename: string; content: string }[] | undefined
+  if (m.kind !== 'answered' && typeof f.pdf === 'string' && f.pdf.startsWith(`${f.project_id}/${f.id}/`)) {
+    const { data: blob } = await sb.storage.from('fqr-files').download(f.pdf)
+    if (blob && blob.size <= 10 * 1024 * 1024) {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      attachments = [{ filename: `${(f.ref || `FQR ${no}`).replace(/[\\/:*?"<>|]+/g, '-')}.pdf`, content: btoa(bin) }]
     }
   }
   const res = await fetch('https://api.resend.com/emails', {
@@ -570,6 +582,7 @@ async function sendFqrMail(sb: any, key: string, id: string) {
       subject: mail.subject,
       html: layout(mail),
       text: mail.text,
+      ...(attachments ? { attachments } : {}),
     }),
   })
   if (res.ok) {

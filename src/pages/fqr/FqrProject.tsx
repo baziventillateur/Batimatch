@@ -2,36 +2,23 @@
 // et les réglages (codification GED, modèles de fiche).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronRight, FileQuestion, FileSpreadsheet, Info, Plus, Settings2, X } from 'lucide-react'
+import { ChevronRight, FileQuestion, Plus, Settings2, Users } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import type { FqrProjectInfo } from '../../data/backend'
 import { todayIso, fmtFr } from '../../lib/cprd'
-import {
-  BASE_TEMPLATE,
-  DEFAULT_FQR_CODES,
-  defaultDueDate,
-  fqrKpis,
-  fqrRef,
-  fqrState,
-  matchesFqrFilter,
-  partyLabel,
-  partyStates,
-  waitingByRecipient,
-  type FqrFilter,
-  type FqrItem,
-  type FqrTemplate,
-} from '../../lib/fqr'
+import { BASE_TEMPLATE, DEFAULT_FQR_CODES, fqrRef, fqrState, matchesFqrFilter, partyLabel, partyStates, type FqrFilter, type FqrItem, type FqrTemplate } from '../../lib/fqr'
 import { useProjectContext } from '../../lib/projectContext'
 import { Button, EmptyState, ErrorBox, Loading, Menu, MenuItem, cx } from '../../components/ui'
-import { StateMark } from '../cprd/parts'
 import { FqrMark, FqrStatePill } from './parts'
 import FqrSettings from './FqrSettings'
+import FqrTeam from './FqrTeam'
+import FqrDashboard, { FILTER_LABEL } from './FqrDashboard'
 
 export default function FqrProject() {
   const { pid = '' } = useParams()
   const nav = useNavigate()
   const [search, setSearch] = useSearchParams()
-  const tab = search.get('tab') === 'reglages' ? 'reglages' : 'registre'
+  const tab = search.get('tab') === 'reglages' ? 'reglages' : search.get('tab') === 'equipe' ? 'equipe' : 'registre'
   const today = todayIso()
   const [info, setInfo] = useState<FqrProjectInfo | null | undefined>(undefined)
   const [items, setItems] = useState<FqrItem[] | null>(null)
@@ -56,7 +43,6 @@ export default function FqrProject() {
     if (info) setCtx({ pid: info.id, name: info.name, consult: true, cprd: true })
   }, [info, setCtx])
 
-  const k = useMemo(() => fqrKpis(items ?? [], today), [items, today])
   const rows = useMemo(() => (items ?? []).filter((f) => (showOld || !f.replaced_by) && matchesFqrFilter(f, filter, today)), [items, showOld, filter, today])
   const olds = (items ?? []).filter((f) => f.replaced_by).length
 
@@ -65,9 +51,9 @@ export default function FqrProject() {
     setCreating(true)
     try {
       const next = Math.max(0, ...(items ?? []).map((f) => f.number)) + 1
-      const id = await api.createFqr(info.id, t, fqrRef(info.codes ?? DEFAULT_FQR_CODES, next, '1'))
-      // Retour demandé sous 8 jours (modifiable sur la fiche)
-      await api.saveFqr(id, { due_date: defaultDueDate(today) }, 1).catch(() => {})
+      const codes = info.codes ?? DEFAULT_FQR_CODES
+      // Premier indice et logo du projet ; la date de retour se calcule à l'envoi (date d'envoi + délai)
+      const id = await api.createFqr(info.id, t, fqrRef(codes, next, codes.indiceStart), { indice: codes.indiceStart, logo: codes.logo })
       nav(`/fqr/f/${id}`)
     } catch (e) {
       setError(errorMessage(e))
@@ -96,7 +82,7 @@ export default function FqrProject() {
         </div>
         <div className="flex items-center gap-1.5">
           <div className="seg-tabs flex rounded-full border border-line-2 bg-paper p-0.5 text-[0.8125rem]" role="tablist">
-            {(['registre', 'reglages'] as const).map((t) => (
+            {(['registre', 'equipe', 'reglages'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -108,6 +94,10 @@ export default function FqrProject() {
                 {t === 'registre' ? (
                   <>
                     <FileQuestion size={13} /> Registre
+                  </>
+                ) : t === 'equipe' ? (
+                  <>
+                    <Users size={13} /> Équipe
                   </>
                 ) : (
                   <>
@@ -150,11 +140,44 @@ export default function FqrProject() {
 
       {tab === 'reglages' ? (
         <FqrSettings info={info} templates={templates} onChange={load} />
+      ) : tab === 'equipe' ? (
+        <FqrTeam info={info} onChange={load} />
       ) : (
         <>
-          {items.length > 0 && <FqrChips k={k} active={filter} onPick={setFilter} />}
           {items.length > 0 && (
-            <WaitingLine items={items} today={today} avgDays={k.avgDays} onExport={() => void import('../../lib/fqrExport').then((m) => m.exportFqrRegister(info.name, items, today))} />
+            <FqrDashboard
+              items={items}
+              today={today}
+              filter={filter}
+              onFilter={(x) => {
+                setFilter(x)
+                // Le registre filtré est juste en dessous : on y descend (utile sur téléphone)
+                if (x) window.setTimeout(() => document.getElementById('fqr-register')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+              }}
+            />
+          )}
+          {items.length > 0 && (
+            <div id="fqr-register" className="flex scroll-mt-20 flex-wrap items-center gap-2">
+              <h2 className="text-[0.9375rem] font-bold">Registre</h2>
+              {filter && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-plan/50 bg-plan-soft px-2 py-0.5 text-[0.75rem] font-semibold text-plan"
+                  onClick={() => setFilter(null)}
+                  aria-label="Retirer le filtre"
+                >
+                  {FILTER_LABEL[filter]} ✕
+                </button>
+              )}
+              <button
+                type="button"
+                className="ml-auto inline-flex items-center gap-1 text-[0.75rem] text-ink-2 hover:text-plan"
+                onClick={() => void import('../../lib/fqrExport').then((m) => m.exportFqrRegister(info.name, items, today))}
+                title="Exporter le registre (à joindre au compte rendu de chantier)"
+              >
+                📥 Excel
+              </button>
+            </div>
           )}
           {!items.length ? (
             <div className="rounded-lg border border-dashed border-line bg-sheet px-5 py-8 text-center">
@@ -182,48 +205,6 @@ export default function FqrProject() {
             </button>
           )}
         </>
-      )}
-    </div>
-  )
-}
-
-/** Qui fait attendre (par destinataire, retards d'abord), délai moyen de réponse, export Excel */
-function WaitingLine({ items, today, avgDays, onExport }: { items: FqrItem[]; today: string; avgDays: number | null; onExport: () => void }) {
-  const who = useMemo(() => waitingByRecipient(items, today), [items, today])
-  const [open, setOpen] = useState(false)
-  const [all, setAll] = useState(false)
-  return (
-    <div className="grid gap-1.5 text-[0.8125rem]">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-2">
-        {who.length > 0 && (
-          <button type="button" className="font-semibold text-ink hover:text-plan" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            👥 Qui fait attendre ({who.length}) {open ? '▴' : '▾'}
-          </button>
-        )}
-        {avgDays != null && <span className="text-ink-3">⏱ réponse {avgDays < 1 ? 'en moins d’un jour' : `en ${String(avgDays).replace('.', ',')} j`} en moyenne</span>}
-        <button type="button" className="ml-auto inline-flex items-center gap-1 text-ink-2 hover:text-plan" onClick={onExport}>
-          <FileSpreadsheet size={14} /> Export Excel
-        </button>
-      </div>
-      {open && (
-        <ul className="grid gap-1 rounded-md border border-line-2 bg-sheet p-2">
-          {(all ? who : who.slice(0, 5)).map((w) => (
-            <li key={`${w.who}|${w.party}`} className="flex flex-wrap items-center gap-x-2">
-              <b>{w.who}</b>
-              <span className="text-[0.75rem] text-ink-3">{partyLabel(w.party)}</span>
-              <span className="ml-auto">
-                {w.waiting} en attente{w.late > 0 && <b className="text-bad"> dont {w.late} en retard</b>}
-              </span>
-            </li>
-          ))}
-          {who.length > 5 && !all && (
-            <li>
-              <button type="button" className="text-[0.8125rem] font-semibold text-plan hover:underline" onClick={() => setAll(true)}>
-                Tout voir ({who.length})
-              </button>
-            </li>
-          )}
-        </ul>
       )}
     </div>
   )
@@ -262,53 +243,6 @@ function CopyCode({ code }: { code: string }) {
     >
       {ok ? '✓' : '📋'}
     </button>
-  )
-}
-
-/** Puces d'état : légende et filtre du registre */
-export function FqrChips({ k, active, onPick }: { k: ReturnType<typeof fqrKpis>; active: FqrFilter | null; onPick: (f: FqrFilter | null) => void }) {
-  const [help, setHelp] = useState(false)
-  const chips: { key: FqrFilter; mark: 'late' | 'review' | 'ok' | 'todo'; label: string; n: number; alarm?: boolean }[] = [
-    { key: 'late', mark: 'late', label: 'En retard', n: k.late, alarm: true },
-    { key: 'waiting', mark: 'review', label: 'En attente', n: k.waiting },
-    { key: 'answered', mark: 'ok', label: 'Répondues', n: k.answered },
-    { key: 'closed', mark: 'ok', label: 'Clôturées', n: k.closed },
-    { key: 'draft', mark: 'todo', label: 'Brouillons', n: k.draft },
-  ]
-  return (
-    <div className="grid gap-1">
-      <div className="cprd-stchips flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
-        <button type="button" onClick={() => onPick(null)} aria-pressed={!active} className={cx('cprd-chip', !active && 'is-on')}>
-          Toutes <b className="num">{k.total}</b>
-        </button>
-        {chips.map((c) => {
-          const on = active === c.key
-          return (
-            <button
-              key={c.key}
-              type="button"
-              aria-pressed={on}
-              disabled={!c.n && !on}
-              onClick={() => onPick(on ? null : c.key)}
-              className={cx('cprd-chip', on && 'is-on', on && c.alarm && 'is-bad', !c.n && 'is-zero')}
-            >
-              <StateMark kind={c.mark} label={c.label} />
-              {c.label} <b className={cx('num', c.alarm && c.n ? 'text-bad' : '')}>{c.n}</b>
-              {on && <X size={11} aria-hidden />}
-            </button>
-          )
-        })}
-        <button type="button" className="grid size-6 place-items-center rounded-full text-ink-3 hover:text-ink" aria-expanded={help} aria-label="Légende" onClick={() => setHelp((h) => !h)}>
-          <Info size={14} />
-        </button>
-      </div>
-      {help && (
-        <p className="text-[0.75rem] text-ink-3">
-          En attente : envoyée, réponses attendues · En retard : date de retour dépassée sans toutes les réponses · Répondue : chaque rôle attendu a répondu · Clôturée : traitée, plus de réponse
-          possible.
-        </p>
-      )}
-    </div>
   )
 }
 

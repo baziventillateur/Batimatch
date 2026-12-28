@@ -20,7 +20,15 @@ export function TeamTab({
   meId,
   onChanged,
   onToast,
+  title = 'Équipe CPRD',
+  memberHint = 'Ses entreprises',
+  help = 'Les droits de l’équipe s’arrêtent au CPRD : ni DPGF, ni offres, ni budgets. Administrateur : tous les CPRD, l’équipe et les relances. Collaborateur : les entreprises dont il est responsable.',
 }: {
+  help?: string
+  /** Titre de la liste (« Équipe CPRD », « Équipe du projet ») */
+  title?: string
+  /** Ce que voit un collaborateur (« Ses entreprises » pour le CPRD) */
+  memberHint?: string
   projectId: string
   team: CprdMember[]
   sheets: CprdSheet[]
@@ -64,8 +72,8 @@ export function TeamTab({
     <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] md:items-start">
       <section className="panel p-0" aria-labelledby="team-h">
         <h2 id="team-h" className="flex items-center gap-1 border-b border-line-2 px-3 py-2 font-semibold">
-          👥 Équipe CPRD <span className="font-normal text-ink-3">({team.length})</span>
-          <InfoTip>Les droits de l’équipe s’arrêtent au CPRD : ni DPGF, ni offres, ni budgets. Administrateur : tous les CPRD, l’équipe et les relances. Collaborateur : les entreprises dont il est responsable.</InfoTip>
+          👥 {title} <span className="font-normal text-ink-3">({team.length})</span>
+          <InfoTip>{help}</InfoTip>
         </h2>
         <ul className="divide-y divide-line-2">
           {team.map((m) => {
@@ -160,7 +168,7 @@ export function TeamTab({
             </Field>
             <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Rôle">
               {([
-                ['member', '👤 Collaborateur', 'Ses entreprises'],
+                ['member', '👤 Collaborateur', memberHint],
                 ['admin', '👑 Admin', 'Tout le projet'],
               ] as const).map(([k, label, hint]) => (
                 <button key={k} type="button" role="radio" aria-checked={role === k} className={cx('rounded-[7px] border px-2 py-1.5 text-left', role === k ? 'border-plan bg-plan-soft' : 'border-line-2 hover:border-line')} onClick={() => setRole(k)}>

@@ -73,7 +73,7 @@ export const BASE_TEMPLATE: FqrTemplate = {
     { id: 'cout', type: 'field', label: 'Impact financier' },
     { id: 'visa', type: 'sign', label: 'Date / nom / visa' },
     { id: 'moe', type: 'answer', label: 'Réponse de la maîtrise d’œuvre', party: 'MOE', ask: 'Avis du représentant du client à solliciter' },
-    { id: 'moa', type: 'answer', label: 'Réponse du représentant du maître d’ouvrage', party: 'MOA' },
+    { id: 'moa', type: 'answer', label: 'Réponse du représentant du maître d’ouvrage', party: 'MOA', ask: 'Accord du représentant du client' },
     { id: 'copies', type: 'copies', label: 'Copies' },
   ],
 }
@@ -109,7 +109,7 @@ export function normalizeTemplate(raw: unknown): FqrTemplate {
     id: cleanText(o.id, 40) || 'base',
     name: cleanText(o.name, 60) || 'Modèle',
     title: cleanText(o.title, 80) || BASE_TEMPLATE.title,
-    logo: typeof o.logo === 'string' ? o.logo.slice(0, 300) : '',
+    logo: typeof o.logo === 'string' && (o.logo.length <= 300 || (o.logo.startsWith('data:image/') && o.logo.length <= 400_000)) ? o.logo : '',
     blocks: blocks.length ? blocks : BASE_TEMPLATE.blocks.map((b) => ({ ...b })),
     ...(o.updated_at ? { updated_at: o.updated_at } : {}),
   }
@@ -136,11 +136,20 @@ export interface FqrSegment {
   each?: boolean
   options?: string[]
 }
+/** Réglages des FQR d'un projet : codification GED, délai de réponse, indices, logo, intervenants */
 export interface FqrCodes {
   segments: FqrSegment[]
   sep: '-' | '_' | '.'
   /** Chiffres du n° (0001) */
   digits: number
+  /** Délai de réponse en jours calendaires : retour demandé = date d'envoi + délai */
+  delay: number
+  /** Premier indice : 1 (1, 2, 3…) ou A (A, B, C…) */
+  indiceStart: '1' | 'A'
+  /** Logo des fiches (stockage du projet), pour les modèles sans logo */
+  logo?: string
+  /** Intervenants du projet (répondent seulement), proposés à l'envoi */
+  people?: FqrRecipient[]
 }
 
 export const DEFAULT_FQR_CODES: FqrCodes = {
@@ -155,6 +164,8 @@ export const DEFAULT_FQR_CODES: FqrCodes = {
   ],
   sep: '-',
   digits: 4,
+  delay: 15,
+  indiceStart: '1',
 }
 
 const codeValue = (v: unknown) =>
@@ -189,10 +200,33 @@ export function normalizeFqrCodes(raw: unknown, emitter = ''): FqrCodes {
   if (!segments.some((s) => s.key === 'num')) segments.push({ key: 'num', label: 'N° de doc' })
   const sep = o.sep === '_' || o.sep === '.' ? o.sep : '-'
   const digits = Number.isInteger(o.digits) && Number(o.digits) >= 1 && Number(o.digits) <= 6 ? Number(o.digits) : 4
+  const delay = Number.isInteger(o.delay) && Number(o.delay) >= 1 && Number(o.delay) <= 120 ? Number(o.delay) : 15
+  const indiceStart = o.indiceStart === 'A' ? 'A' : '1'
+  const extra = {
+    delay,
+    indiceStart,
+    // Chemin du stockage (la démonstration garde l'image elle-même)
+    ...(typeof o.logo === 'string' && o.logo && (o.logo.length <= 300 || (o.logo.startsWith('data:image/') && o.logo.length <= 400_000)) ? { logo: o.logo } : {}),
+    ...(Array.isArray(o.people) && o.people.length ? { people: normalizeRecipients(o.people, 50) } : {}),
+  } as const
   return segments.length > 1 || o.segments
-    ? { segments, sep, digits }
-    : { ...DEFAULT_FQR_CODES, segments: DEFAULT_FQR_CODES.segments.map((s) => (s.key === 'emet' && emitter ? { ...s, value: codeValue(emitter) } : { ...s })) }
+    ? { segments, sep, digits, ...extra }
+    : { ...DEFAULT_FQR_CODES, ...extra, segments: DEFAULT_FQR_CODES.segments.map((s) => (s.key === 'emet' && emitter ? { ...s, value: codeValue(emitter) } : { ...s })) }
 }
+
+/** Annexes de la fiche : les images cochées « annexe », dans l'ordre des blocs, numérotées */
+export function fqrAnnexes(f: Pick<FqrItem, 'template' | 'values'>): { path: string; label: string; n: number }[] {
+  const out: { path: string; label: string; n: number }[] = []
+  for (const b of f.template.blocks) {
+    const v = f.values[b.id]
+    if (!v?.annex?.length || !v.images?.length) continue
+    for (const p of v.images) if (v.annex.includes(p)) out.push({ path: p, label: b.label, n: out.length + 1 })
+  }
+  return out
+}
+
+/** Réponse pré-remplie par l'équipe dans un bloc de réponse (le destinataire la retrouve dans son formulaire) */
+export const prefillKey = (blockId: string) => `pre-${blockId}`
 
 /** Valeur d'un morceau « saisi sur chaque FQR », rangée dans les valeurs de la fiche */
 export const segValueKey = (key: string) => `code-${key}`
@@ -261,6 +295,10 @@ export interface FqrValue {
   text?: string
   images?: string[]
   files?: FqrFile[]
+  /** Commentaire sur le champ (imprimé en italique sous la valeur) */
+  comment?: string
+  /** Images à reprendre en grand format en annexe de la fiche */
+  annex?: string[]
   check?: boolean | null
   by?: string
   by_email?: string
@@ -371,25 +409,38 @@ export interface FqrKpis {
   late: number
   answered: number
   closed: number
+  /** En attente : réponses attendues, retards compris (late en est le détail) */
+  /** Diffusées (envoyées, quel que soit leur état) */
+  sent: number
   /** Délai moyen de réponse (jours), null sans réponse */
   avgDays: number | null
+  /** Part des FQR répondues à temps (date de retour tenue), null sans réponse datée */
+  onTimePct: number | null
 }
 
 /** Indicateurs du registre (anciens indices exclus) */
 export function fqrKpis(items: FqrItem[], today: string): FqrKpis {
-  const k: FqrKpis = { total: 0, draft: 0, waiting: 0, late: 0, answered: 0, closed: 0, avgDays: null }
+  const k: FqrKpis = { total: 0, draft: 0, waiting: 0, late: 0, answered: 0, closed: 0, sent: 0, avgDays: null, onTimePct: null }
   const delays: number[] = []
+  let dated = 0
+  let onTime = 0
   for (const f of items) {
     const { state } = fqrState(f, today)
     if (state === 'old') continue
     k.total++
     if (state === 'draft') k.draft++
-    else if (state === 'late') k.late++
+    else if (state === 'late') (k.late++, k.waiting++)
     else if (state === 'waiting' || state === 'partial') k.waiting++
     else if (state === 'answered') k.answered++
     else if (state === 'closed') k.closed++
+    if (state !== 'draft') k.sent++
     if (f.sent_at && f.answered_at) delays.push((Date.parse(f.answered_at) - Date.parse(f.sent_at)) / 86_400_000)
+    if (f.answered_at && f.due_date) {
+      dated++
+      if (f.answered_at.slice(0, 10) <= f.due_date) onTime++
+    }
   }
+  if (dated) k.onTimePct = Math.round((onTime / dated) * 100)
   if (delays.length) k.avgDays = Math.round((delays.reduce((a, b) => a + b, 0) / delays.length) * 10) / 10
   return k
 }
@@ -406,12 +457,65 @@ export function myFqrState(f: FqrItem, today: string): 'todo' | 'late' | 'done' 
 /** Jours restants avant la date de retour (négatif : en retard) */
 export const fqrDaysLeft = (f: Pick<FqrItem, 'due_date'>, today: string) => (f.due_date ? Math.round((Date.parse(f.due_date) - Date.parse(today)) / 86_400_000) : null)
 
+/** Lundi de la semaine d'une date (AAAA-MM-JJ) */
+export function mondayOf(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  return d.toISOString().slice(0, 10)
+}
+const plusDays = (iso: string, n: number) => new Date(Date.parse(`${iso.slice(0, 10)}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+
+/** Semaine par semaine : FQR diffusées (tous indices), FQR répondues, et FQR en retard en fin de semaine (le retard s'aggrave-t-il ?) */
+export function fqrWeekly(items: FqrItem[], today: string, back = 8, ahead = 0) {
+  const m0 = mondayOf(today)
+  const out: { week: string; sent: number; answered: number; late: number; now: boolean }[] = []
+  for (let i = -back; i <= ahead; i++) {
+    const w = plusDays(m0, i * 7)
+    const end = plusDays(w, 6)
+    const at = end < today ? end : today
+    const inWeek = (d: string | null | undefined) => !!d && d.slice(0, 10) >= w && d.slice(0, 10) <= end
+    const late = items.filter(
+      (f) =>
+        !f.replaced_by &&
+        f.status !== 'draft' &&
+        !!f.sent_at &&
+        f.sent_at.slice(0, 10) <= at &&
+        !!f.due_date &&
+        f.due_date < at &&
+        (!f.answered_at || f.answered_at.slice(0, 10) > at) &&
+        (f.status !== 'closed' || (!!f.closed_at && f.closed_at.slice(0, 10) > at)),
+    ).length
+    out.push({ week: w, sent: items.filter((f) => inWeek(f.sent_at)).length, answered: items.filter((f) => inWeek(f.answered_at)).length, late, now: i === 0 })
+  }
+  return out
+}
+
+/** Impact planning signalé sur la fiche (champ « Impact planning » rempli d'autre chose que « non » ou « à définir ») */
+export function hasPlanningImpact(f: Pick<FqrItem, 'template' | 'values'>): boolean {
+  const b = f.template.blocks.find((x) => x.type === 'field' && /planning|d[ée]lai/i.test(x.label))
+  const t = (b && f.values[b.id]?.text?.trim()) || ''
+  return !!t && !/^(non|aucun|aucune|n[ée]ant|sans|sans objet|-|0|à d[ée]finir|a d[ée]finir|nc|\/)\.?$/i.test(t)
+}
+
+/** À relancer : les FQR en retard (les plus en retard d'abord), puis les échéances des 7 prochains jours */
+export function fqrToChase(items: FqrItem[], today: string, days = 7) {
+  const open = items.filter((f) => !f.replaced_by && f.status === 'sent' && f.due_date)
+  const late = open.filter((f) => f.due_date! < today).sort((a, b) => a.due_date!.localeCompare(b.due_date!))
+  const soon = open.filter((f) => f.due_date! >= today && f.due_date! <= plusDays(today, days)).sort((a, b) => a.due_date!.localeCompare(b.due_date!))
+  return [...late, ...soon]
+}
+
+/** Échéances des 7 prochains jours (réponses encore attendues) */
+export const fqrDueSoon = (items: FqrItem[], today: string, days = 7) =>
+  items.filter((f) => !f.replaced_by && f.status === 'sent' && f.due_date && f.due_date >= today && f.due_date <= plusDays(today, days)).sort((a, b) => a.due_date!.localeCompare(b.due_date!))
+
 /** Filtre du registre */
-export type FqrFilter = 'waiting' | 'late' | 'answered' | 'closed' | 'draft'
+export type FqrFilter = 'sent' | 'waiting' | 'late' | 'answered' | 'closed' | 'draft'
 export function matchesFqrFilter(f: FqrItem, filter: FqrFilter | null, today: string): boolean {
   if (!filter) return true
   const { state } = fqrState(f, today)
-  if (filter === 'waiting') return state === 'waiting' || state === 'partial'
+  if (filter === 'sent') return state !== 'draft' && state !== 'old'
+  if (filter === 'waiting') return state === 'waiting' || state === 'partial' || state === 'late'
   return state === filter
 }
 
@@ -424,7 +528,7 @@ export function nextFqrIndice(indice: string): string {
 }
 
 /** Destinataires nettoyés : adresses valides, sans doublon, 20 au plus */
-export function normalizeRecipients(raw: unknown): FqrRecipient[] {
+export function normalizeRecipients(raw: unknown, max = 20): FqrRecipient[] {
   const out: FqrRecipient[] = []
   for (const r of Array.isArray(raw) ? raw : []) {
     if (!r || typeof r !== 'object') continue
@@ -434,7 +538,7 @@ export function normalizeRecipients(raw: unknown): FqrRecipient[] {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || out.some((x) => x.email === email)) continue
     const company = cleanText((r as FqrRecipient).company, 60)
     out.push({ email, name: cleanText((r as FqrRecipient).name, 80), ...(company ? { company } : {}), party: cleanText((r as FqrRecipient).party, 12).toUpperCase() || 'MOE' })
-    if (out.length >= 20) break
+    if (out.length >= max) break
   }
   return out
 }
@@ -460,23 +564,41 @@ export function partyStates(f: FqrItem, today: string): { party: string; who: st
 
 /** Qui fait attendre : par destinataire (société), les réponses en attente et celles en retard */
 export function waitingByRecipient(items: FqrItem[], today: string) {
-  const m = new Map<string, { who: string; party: string; waiting: number; late: number }>()
+  type Row = { who: string; party: string; waiting: number; late: number; worst: number; avg: number | null; _d: number[] }
+  const m = new Map<string, Row>()
+  const row = (who: string, party: string) => {
+    const k = `${who}|${party}`
+    if (!m.has(k)) m.set(k, { who, party, waiting: 0, late: 0, worst: 0, avg: null, _d: [] })
+    return m.get(k)!
+  }
   for (const f of items) {
-    if (f.replaced_by || f.status === 'closed' || f.status === 'draft') continue
+    if (f.status === 'draft') continue
+    // Délai de réponse de chaque destinataire (réponses données, tous indices)
+    for (const b of f.template.blocks) {
+      const v = f.values[b.id]
+      if (b.type !== 'answer' || !f.sent_at || !v?.at || !isAnswered(v)) continue
+      const who = recipientsText(f.recipients.filter((r) => r.party === b.party)) || partyLabel(b.party)
+      row(who, b.party ?? '')._d.push(Math.max(0, (Date.parse(v.at) - Date.parse(f.sent_at)) / 86_400_000))
+    }
+    if (f.replaced_by || f.status === 'closed') continue
     for (const p of partyStates(f, today)) {
       if (p.state !== 'waiting' && p.state !== 'late') continue
-      const k = `${p.who}|${p.party}`
-      const cur = m.get(k) ?? { who: p.who, party: p.party, waiting: 0, late: 0 }
+      const cur = row(p.who, p.party)
       cur.waiting++
-      if (p.state === 'late') cur.late++
-      m.set(k, cur)
+      if (p.state === 'late') {
+        cur.late++
+        cur.worst = Math.max(cur.worst, fqrLateDays(f, today))
+      }
     }
   }
-  return [...m.values()].sort((a, b) => b.late - a.late || b.waiting - a.waiting)
+  return [...m.values()]
+    .filter((r) => r.waiting > 0)
+    .map(({ _d, ...r }) => ({ ...r, avg: _d.length ? Math.round((_d.reduce((a, b) => a + b, 0) / _d.length) * 10) / 10 : null }))
+    .sort((a, b) => b.late - a.late || b.worst - a.worst || b.waiting - a.waiting)
 }
 
 /** Date de retour par défaut d'une nouvelle FQR : 8 jours */
-export const defaultDueDate = (today: string, days = 8) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
+export const defaultDueDate = (today: string, days = 15) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
 
 /** Nouvelle FQR vierge sur un modèle (le n° est donné par la base) */
 export function blankFqr(template: FqrTemplate): Pick<FqrItem, 'template' | 'values' | 'recipients' | 'copies' | 'subject' | 'indice' | 'due_date'> {

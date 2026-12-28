@@ -1327,13 +1327,13 @@ export function createMockBackend(): Backend {
       }
       return delay(out.sort((a, b) => (a.project_name ?? '').localeCompare(b.project_name ?? '') || b.number - a.number || b.indice.localeCompare(a.indice)))
     },
-    async createFqr(projectId, template, ref) {
+    async createFqr(projectId, template, ref, init) {
       if (!cprdRoleOf(projectId)) deny()
       const list = db.fqr ?? []
       const number = Math.max(0, ...list.filter((f) => f.project_id === projectId).map((f) => f.number)) + 1
       const f: FqrStored = {
-        id: uid(), project_id: projectId, number, indice: '1', ref: ref.slice(0, 120), subject: '', status: 'draft', template: normalizeTemplate(template), values: {}, recipients: [], copies: '',
-        due_date: null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1,
+        id: uid(), project_id: projectId, number, indice: init?.indice || '1', ref: ref.slice(0, 120), subject: '', status: 'draft', template: { ...normalizeTemplate(template), logo: template.logo || init?.logo || '' }, values: {}, recipients: [], copies: '',
+        due_date: init?.due_date ?? null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1,
       }
       db.fqr = [...list, f]
       save()
@@ -1359,7 +1359,7 @@ export function createMockBackend(): Backend {
       save()
       return delay(f.version)
     },
-    async sendFqr(id) {
+    async sendFqr(id, _message, sentOn) {
       const f = fqrOf(id)
       if (!cprdRoleOf(f.project_id)) deny()
       if (f.replaced_by) throw new Error('fqr_old')
@@ -1369,8 +1369,9 @@ export function createMockBackend(): Backend {
       if (kind === 'reminder' && (db.fqrMails ?? []).some((m) => m.fqr_id === id && m.kind === 'reminder' && Date.now() - Date.parse(m.at) < 3_600_000)) throw new Error('fqr_recent')
       if (f.status === 'draft') {
         f.status = 'sent'
-        f.sent_at = now()
+        f.sent_at = sentOn && sentOn <= now().slice(0, 10) ? `${sentOn}T11:00:00.000Z` : now()
         f.version++
+        for (const x of db.fqr ?? []) if (x.project_id === f.project_id && x.number === f.number && x.id !== f.id && !x.replaced_by && x.created_at < f.created_at) x.replaced_by = f.id
       }
       const waiting = new Set(pendingParties(f))
       const to = f.recipients.filter((r) => kind === 'sent' || waiting.has(r.party))
@@ -1401,6 +1402,7 @@ export function createMockBackend(): Backend {
           text: (value.text ?? '').slice(0, 20000),
           images: (value.images ?? []).slice(0, 12),
           ...(files.length ? { files } : {}),
+          ...((value.annex ?? []).some((x) => (value.images ?? []).includes(x)) ? { annex: (value.annex ?? []).filter((x) => (value.images ?? []).includes(x)) } : {}),
           ...(b.ask && typeof value.check === 'boolean' ? { check: value.check } : {}),
           by: onBehalf ? value.by_name?.trim().slice(0, 120) || name : name,
           ...(onBehalf ? { entered_by: name } : { by_email: mail }),
@@ -1448,12 +1450,14 @@ export function createMockBackend(): Backend {
       const f = fqrOf(id)
       if (!cprdRoleOf(f.project_id)) deny()
       if (f.replaced_by || f.status === 'draft') throw new Error('fqr_status')
+      // Un indice suivant déjà en brouillon : on le reprend ; l'indice envoyé reste actif jusqu'à l'envoi du suivant
+      const pending = (db.fqr ?? []).find((x) => x.project_id === f.project_id && x.number === f.number && x.status === 'draft' && !x.replaced_by && x.id !== f.id)
+      if (pending) return delay(pending.id)
       const answers = new Set(f.template.blocks.filter((b) => b.type === 'answer').map((b) => b.id))
       const n: FqrStored = {
         ...clone(f), id: uid(), indice: nextFqrIndice(f.indice), status: 'draft', values: Object.fromEntries(Object.entries(f.values).filter(([k]) => !answers.has(k))),
         due_date: null, sent_at: null, answered_at: null, closed_at: null, replaced_by: null, created_by: me(), created_at: now(), updated_at: now(), version: 1, ref: '',
       }
-      f.replaced_by = n.id
       db.fqr = [...(db.fqr ?? []), n]
       save()
       return delay(n.id)
@@ -1507,6 +1511,23 @@ export function createMockBackend(): Backend {
         r.readAsDataURL(file)
       })
       return delay({ path, name: file.name.slice(0, 200), size: file.size })
+    },
+    async uploadFqrProjectLogo(_projectId, file) {
+      return new Promise<string>((res) => {
+        const r = new FileReader()
+        r.onload = () => res(String(r.result))
+        r.readAsDataURL(file)
+      })
+    },
+    async copyFqrLogo(_projectId, _fqrId, src) {
+      return delay(src)
+    },
+    async setFqrPdf(_projectId, fqrId) {
+      const f = fqrOf(fqrId)
+      if (!cprdRoleOf(f.project_id)) deny()
+      ;(f as FqrStored & { pdf?: string }).pdf = 'demo.pdf'
+      save()
+      await delay(null)
     },
     async uploadFqrLogo(file) {
       return new Promise<string>((res) => {

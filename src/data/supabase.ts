@@ -564,25 +564,48 @@ export function createSupabaseBackend(): Backend {
       if (error) throw error
       return ((data ?? []) as FqrItem[]).map((f) => ({ ...f, template: normalizeTemplate(f.template), values: f.values ?? {}, recipients: normalizeRecipients(f.recipients), my_parties: f.my_parties ?? [] }))
     },
-    async createFqr(projectId, template, ref) {
+    async createFqr(projectId, template, ref, init) {
       const { data, error } = await sb.rpc('fqr_create', { p_project: projectId, p_template: { ...template, logo: '' }, p_ref: ref })
       if (error) throw error
       const id = data as string
-      // Le logo du modèle suit la fiche (lisible par ses destinataires)
-      if (template.logo.startsWith('tpl/')) {
-        const to = `${projectId}/${id}/logo-${crypto.randomUUID().slice(0, 8)}.${template.logo.split('.').pop() || 'png'}`
-        const { error: e } = await sb.storage.from('fqr-files').copy(template.logo, to)
-        if (!e) await sb.rpc('fqr_save', { p_id: id, p_patch: { template: { ...template, logo: to } }, p_version: 1 })
-      }
+      // Le logo (du modèle, sinon du projet) suit la fiche, dans son dossier : lisible par ses destinataires
+      const src = template.logo || init?.logo || ''
+      let logo = ''
+      if (src) logo = await this.copyFqrLogo(projectId, id, src).catch(() => '')
+      const patch: Record<string, unknown> = {}
+      if (logo) patch.template = { ...template, logo }
+      if (init?.due_date !== undefined) patch.due_date = init.due_date
+      if (init?.indice) patch.indice = init.indice
+      if (Object.keys(patch).length) await sb.rpc('fqr_save', { p_id: id, p_patch: patch, p_version: 1 })
       return id
+    },
+    async copyFqrLogo(projectId, fqrId, src) {
+      const to = `${projectId}/${fqrId}/logo-${crypto.randomUUID().slice(0, 8)}.${(src.split('.').pop() || 'png').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'png'}`
+      const { error } = await sb.storage.from('fqr-files').copy(src, to)
+      if (error) throw error
+      return to
+    },
+    async uploadFqrProjectLogo(projectId, file) {
+      const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
+      const path = `${projectId}/${crypto.randomUUID()}/logo.${ext}`
+      const { error } = await sb.storage.from('fqr-files').upload(path, file, { contentType: file.type || 'image/png' })
+      if (error) throw error
+      return path
+    },
+    async setFqrPdf(projectId, fqrId, pdf) {
+      const path = `${projectId}/${fqrId}/fiche-${Date.now()}.pdf`
+      const { error } = await sb.storage.from('fqr-files').upload(path, pdf, { contentType: 'application/pdf' })
+      if (error) throw error
+      const { error: e } = await sb.rpc('fqr_set_pdf', { p_id: fqrId, p_path: path })
+      if (e) throw e
     },
     async saveFqr(id, patch, version) {
       const { data, error } = await sb.rpc('fqr_save', { p_id: id, p_patch: patch, p_version: version })
       if (error) throw error
       return data as number
     },
-    async sendFqr(id, message) {
-      const { data, error } = await sb.rpc('fqr_send', { p_id: id, p_message: message })
+    async sendFqr(id, message, sentOn) {
+      const { data, error } = await sb.rpc('fqr_send_dated', { p_id: id, p_message: message, p_sent: sentOn ?? null })
       if (error) throw error
       return data as number
     },

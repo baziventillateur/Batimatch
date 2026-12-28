@@ -19,6 +19,9 @@ import {
   answerSkipped,
   companyTrigram,
   defaultDueDate,
+  fqrWeekly,
+  fqrToChase,
+  hasPlanningImpact,
   missingSegments,
   partyStates,
   waitingByRecipient,
@@ -79,6 +82,14 @@ describe('FQR', () => {
       ],
       sep: '_',
       digits: 3,
+      delay: 15,
+      indiceStart: '1',
+    })
+    expect(normalizeFqrCodes({ delay: 21, indiceStart: 'A', logo: 'p/x/logo.png', people: [{ email: 'A@b.fr', name: 'A', party: 'moe' }] })).toMatchObject({
+      delay: 21,
+      indiceStart: 'A',
+      logo: 'p/x/logo.png',
+      people: [{ email: 'a@b.fr', party: 'MOE' }],
     })
   })
 
@@ -123,8 +134,12 @@ describe('FQR', () => {
     const two = item({ recipients: [...item().recipients, { email: 'moa@x.fr', name: 'Moa', company: 'DTA', party: 'MOA' }, { email: 'cc@x.fr', name: 'Cc', party: 'COPIE' }] })
     expect(recipientsText(two.recipients)).toBe('NOVE / DTA')
     expect(partyStates({ ...two, values: { moe: { text: 'ok' } } }, '2026-12-28').map((p) => `${p.who}:${p.state}`)).toEqual(['NOVE:done', 'DTA:late'])
-    expect(waitingByRecipient([{ ...two, values: { moe: { text: 'ok' } } }], '2026-12-28')).toEqual([{ who: 'DTA', party: 'MOA', waiting: 1, late: 1 }])
-    expect(defaultDueDate('2026-12-28')).toBe('2027-01-05')
+    expect(waitingByRecipient([{ ...two, values: { moe: { text: 'ok' } } }], '2026-12-28')).toMatchObject([{ who: 'DTA', party: 'MOA', waiting: 1, late: 1, worst: 2, avg: null }])
+    expect([
+      hasPlanningImpact({ ...two, template: { ...two.template, blocks: [{ id: 'p', type: 'field', label: 'Impact planning' }] }, values: { p: { text: '2 semaines' } } }),
+      hasPlanningImpact({ ...two, template: { ...two.template, blocks: [{ id: 'p', type: 'field', label: 'Impact planning' }] }, values: { p: { text: 'à définir' } } }),
+    ]).toEqual([true, false])
+    expect(defaultDueDate('2026-12-28')).toBe('2027-01-12')
   })
 
   it('indicateurs et filtres du registre', () => {
@@ -137,9 +152,14 @@ describe('FQR', () => {
       item({ id: 'e', status: 'closed' }),
       item({ id: 'f', replaced_by: 'b' }),
     ]
-    expect(fqrKpis(items, today)).toEqual({ total: 5, draft: 1, waiting: 1, late: 1, answered: 1, closed: 1, avgDays: 4 })
+    expect(fqrKpis(items, today)).toEqual({ total: 5, draft: 1, waiting: 2, late: 1, answered: 1, closed: 1, sent: 4, avgDays: 4, onTimePct: 100 })
+    const weeks = fqrWeekly(items, today, 2)
+    expect(weeks.length).toBe(3)
+    expect(weeks[2]).toMatchObject({ week: '2026-12-28', now: true })
+    expect(weeks[2].late).toBe(1)
+    expect(fqrToChase(items, today).map((f) => f.id)).toEqual(['b'])
     expect(items.filter((f) => matchesFqrFilter(f, 'late', today)).map((f) => f.id)).toEqual(['b'])
-    expect(items.filter((f) => matchesFqrFilter(f, 'waiting', today)).map((f) => f.id)).toEqual(['c'])
+    expect(items.filter((f) => matchesFqrFilter(f, 'waiting', today)).map((f) => f.id)).toEqual(['b', 'c'])
   })
 
   it('destinataires, objet, indice suivant', () => {

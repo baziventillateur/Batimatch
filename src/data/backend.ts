@@ -272,11 +272,15 @@ export interface Backend {
   /** FQR accessibles : d'un projet, une seule, ou toutes (équipe : tout ; destinataire : ses FQR envoyées) */
   listFqr(projectId?: string, itemId?: string): Promise<FqrItem[]>
   /** Nouvelle FQR (brouillon) sur un modèle ; le logo du modèle est copié avec la fiche */
-  createFqr(projectId: string, template: FqrTemplate, ref: string): Promise<string>
+  /** Nouvelle FQR ; init : date de retour, premier indice, logo du projet (pour un modèle sans logo) */
+  createFqr(projectId: string, template: FqrTemplate, ref: string, init?: { due_date?: string | null; indice?: string; logo?: string }): Promise<string>
   /** Enregistre (tout en brouillon ; ensuite date de retour, destinataires, copies, code) ; renvoie la nouvelle version */
   saveFqr(id: string, patch: Partial<Pick<FqrItem, 'template' | 'values' | 'subject' | 'indice' | 'recipients' | 'copies' | 'due_date' | 'ref'>>, version: number): Promise<number>
   /** Envoie aux destinataires (ou relance ceux qui n'ont pas répondu) ; renvoie le nombre d'e-mails */
-  sendFqr(id: string, message: string): Promise<number>
+  /** Envoi (brouillon : à la date d'envoi choisie, AAAA-MM-JJ) ou relance */
+  sendFqr(id: string, message: string, sentOn?: string | null): Promise<number>
+  /** PDF de la fiche, joint aux e-mails d'envoi, de relance et de clôture */
+  setFqrPdf(projectId: string, fqrId: string, pdf: Blob): Promise<void>
   /** Réponse dans un bloc ; l'équipe qui reporte une réponse reçue donne by_name (qui a répondu) et received (date) */
   answerFqr(id: string, block: string, value: FqrValue & { received?: string }): Promise<void>
   setFqrStatus(id: string, status: 'closed' | 'open'): Promise<void>
@@ -294,6 +298,10 @@ export interface Backend {
   uploadFqrFile(projectId: string, fqrId: string, file: File): Promise<FqrFile>
   /** Logo d'un modèle */
   uploadFqrLogo(file: Blob): Promise<string>
+  /** Logo des fiches d'un projet (lisible par l'équipe du projet) */
+  uploadFqrProjectLogo(projectId: string, file: Blob): Promise<string>
+  /** Copie d'un logo dans le dossier d'une FQR (lisible par ses destinataires) */
+  copyFqrLogo(projectId: string, fqrId: string, src: string): Promise<string>
   fqrFileUrl(path: string): Promise<string>
   /** Avant connexion (lien de l'e-mail) : projet et n° */
   fqrPreview(id: string): Promise<{ project_name: string; number: number } | null>

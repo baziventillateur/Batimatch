@@ -1,6 +1,6 @@
 // Réglages des FQR d'un projet : codification GED (morceaux du code, séparateur, chiffres du n°) et modèles de fiche
 // (blocs à ajouter, renommer, déplacer, retirer ; logo et titre). Le modèle de base sert de départ ; il ne se modifie pas.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Copy, ImagePlus, Plus, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import type { FqrProjectInfo } from '../../data/backend'
@@ -25,9 +25,122 @@ import { SortableList, shrinkImage, useFileUrl } from './parts'
 export default function FqrSettings({ info, templates, onChange }: { info: FqrProjectInfo; templates: FqrTemplate[]; onChange: () => void }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] lg:items-start">
-      <CodesCard info={info} onSaved={onChange} />
-      <TemplatesCard templates={templates} onChange={onChange} />
+      <div className="grid min-w-0 grid-cols-1 gap-4">
+        <GeneralCard info={info} onSaved={onChange} />
+        <CodesCard info={info} onSaved={onChange} />
+      </div>
+      <TemplatesCard templates={templates} projectLogo={info.codes.logo} onChange={onChange} />
     </div>
+  )
+}
+
+// ─── Délai de réponse, indices, logo des fiches ─────────────────────────────────
+function GeneralCard({ info, onSaved }: { info: FqrProjectInfo; onSaved: () => void }) {
+  const [delay, setDelay] = useState(String(info.codes.delay))
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => setDelay(String(info.codes.delay)), [info.codes.delay])
+  const logo = useFileUrl(info.codes.logo)
+  const save = async (patch: Partial<FqrCodes>) => {
+    setState('saving')
+    setError(null)
+    try {
+      await api.setFqrCodes(info.id, normalizeFqrCodes({ ...info.codes, ...patch }))
+      setState('saved')
+      onSaved()
+    } catch (e) {
+      setError(errorMessage(e))
+      setState('idle')
+    }
+  }
+  const commitDelay = () => {
+    const n = Math.round(Number(delay))
+    if (!Number.isFinite(n) || n < 1 || n > 120) return setDelay(String(info.codes.delay))
+    if (n !== info.codes.delay) void save({ delay: n })
+  }
+  const off = !info.admin
+  return (
+    <section className="grid min-w-0 grid-cols-1 gap-2.5 rounded-lg border border-line-2 bg-sheet p-3 sm:p-4">
+      <div className="flex items-center gap-1">
+        <h2 className="font-title text-[1.125rem] font-bold">⚙️ Réglages des FQR</h2>
+        <span className="ml-auto text-[0.75rem] text-ink-3" aria-live="polite">
+          {state === 'saving' ? <Spinner /> : state === 'saved' ? <span className="text-good">✓ Enregistré</span> : null}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.875rem]">
+        <label htmlFor="fqr-delay" className="font-medium">
+          ⏱ Délai de réponse
+        </label>
+        <input
+          id="fqr-delay"
+          type="number"
+          min={1}
+          max={120}
+          inputMode="numeric"
+          className="field w-16 py-1 text-center font-semibold"
+          value={delay}
+          disabled={off}
+          onChange={(e) => setDelay(e.target.value)}
+          onBlur={commitDelay}
+          onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+        />
+        <span className="text-ink-2">jours calendaires</span>
+        <InfoTip>À l’envoi, le retour demandé est calculé : date d’envoi + délai. Les deux dates restent modifiables à chaque envoi.</InfoTip>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-[0.875rem]">
+        <span className="font-medium">↻ Indices</span>
+        <span className="inline-flex overflow-hidden rounded-md border border-line" role="radiogroup" aria-label="Indices">
+          {(['1', 'A'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={info.codes.indiceStart === k}
+              disabled={off}
+              className={cx('h-8 px-3 text-[0.8125rem] font-semibold', info.codes.indiceStart === k ? 'bg-plan text-white' : 'bg-sheet text-ink-2 hover:bg-paper', k === 'A' && 'border-l border-line')}
+              onClick={() => info.codes.indiceStart !== k && void save({ indiceStart: k })}
+            >
+              {k === '1' ? '1, 2, 3…' : 'A, B, C…'}
+            </button>
+          ))}
+        </span>
+        <InfoTip>Indice des nouvelles FQR. « Nouvel indice » reprend une FQR en brouillon pour la modifier et la renvoyer ; l’ancien indice est masqué du registre.</InfoTip>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-[0.875rem]">
+        <span className="font-medium">🖼️ Logo des fiches</span>
+        {logo && <img src={logo} alt="Logo des fiches" className="h-8 max-w-32 rounded border border-line-2 bg-white object-contain p-0.5" />}
+        {!off && (
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-line px-2 py-1 text-[0.8125rem] text-ink-2 hover:border-plan hover:text-plan">
+            <ImagePlus size={14} /> {logo ? 'Changer' : 'Ajouter'}
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (!file) return
+                setState('saving')
+                void shrinkImage(file)
+                  .then((b) => api.uploadFqrProjectLogo(info.id, b))
+                  .then(
+                    (path) => save({ logo: path }),
+                    (err) => (setError(errorMessage(err)), setState('idle')),
+                  )
+              }}
+            />
+          </label>
+        )}
+        {!off && logo && (
+          <button type="button" className="text-[0.8125rem] text-ink-3 hover:text-bad" onClick={() => void save({ logo: undefined })}>
+            Retirer
+          </button>
+        )}
+        <InfoTip>Sur toutes les fiches dont le modèle n’a pas son propre logo (le modèle de base compris), et sur les brouillons déjà commencés.</InfoTip>
+      </div>
+      {off && <p className="text-[0.75rem] text-ink-3">Seul un administrateur du projet modifie ces réglages.</p>}
+      {error && <p className="text-[0.8125rem] text-bad">{error}</p>}
+    </section>
   )
 }
 
@@ -36,15 +149,20 @@ function CodesCard({ info, onSaved }: { info: FqrProjectInfo; onSaved: () => voi
   const [codes, setCodes] = useState<FqrCodes>(info.codes)
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => setCodes(info.codes), [info.codes])
-  const dirty = JSON.stringify(normalizeFqrCodes(codes)) !== JSON.stringify(info.codes)
+  // Enregistrement automatique (comme les autres réglages) ; seuls les morceaux du code, le séparateur et les chiffres sont à cette carte
+  const pick = (c: FqrCodes) => JSON.stringify({ segments: normalizeFqrCodes(c).segments, sep: c.sep, digits: c.digits })
+  const dirty = pick(codes) !== pick(info.codes)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!timer.current) setCodes(info.codes)
+  }, [info.codes])
   const set = (key: string, patch: Partial<FqrCodes['segments'][number]>) => setCodes({ ...codes, segments: codes.segments.map((s) => (s.key === key ? { ...s, ...patch } : s)) })
   const [optText, setOptText] = useState<Record<string, string>>({})
-  const save = async () => {
+  const save = async (c: FqrCodes) => {
     setState('saving')
     setError(null)
     try {
-      await api.setFqrCodes(info.id, normalizeFqrCodes(codes))
+      await api.setFqrCodes(info.id, normalizeFqrCodes({ ...info.codes, segments: c.segments, sep: c.sep, digits: c.digits }))
       setState('saved')
       onSaved()
     } catch (e) {
@@ -52,18 +170,32 @@ function CodesCard({ info, onSaved }: { info: FqrProjectInfo; onSaved: () => voi
       setState('idle')
     }
   }
+  useEffect(() => {
+    if (!info.admin || !dirty) return
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined
+      void save(codes)
+    }, 900)
+    return () => {
+      window.clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [codes]) // eslint-disable-line react-hooks/exhaustive-deps
   const addable = !codes.segments.some((s) => s.key === 'indice')
   return (
     <section className="grid min-w-0 grid-cols-1 gap-2.5 rounded-lg border border-line-2 bg-sheet p-3 sm:p-4">
       <div className="flex items-start gap-1">
         <h2 className="font-title text-[1.125rem] font-bold">🏷️ Codification GED</h2>
+        <span className="order-last ml-auto text-[0.75rem]" aria-live="polite">
+          {state === 'saving' ? <Spinner /> : state === 'saved' && !dirty ? <span className="text-good">✓ Enregistré</span> : null}
+        </span>
         <InfoTip>
           Le code de chaque FQR, repris dans son cartouche et comme nom du PDF. Un morceau laissé vide est sauté dans le code. « Par FQR » : la valeur (localisation, bâtiment…) se choisit sur chaque
           FQR, dans la liste donnée ici.
         </InfoTip>
       </div>
       <p className="rounded-md bg-paper px-2.5 py-1.5 text-[0.8125rem]">
-        Exemple : <b className="tracking-[0.02em]">{fqrRef(normalizeFqrCodes(codes), 1, '1')}</b>
+        Exemple : <b className="tracking-[0.02em]">{fqrRef(normalizeFqrCodes(codes), 1, info.codes.indiceStart)}</b>
       </p>
       <SortableList items={codes.segments} idOf={(s) => s.key} onMove={(segments) => setCodes({ ...codes, segments })}>
         {(s, handle) => (
@@ -73,7 +205,7 @@ function CodesCard({ info, onSaved }: { info: FqrProjectInfo; onSaved: () => voi
             {s.key === 'num' ? (
               <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-ink-3">n° de la FQR ({'0'.repeat(codes.digits - 1)}1)</span>
             ) : s.key === 'indice' ? (
-              <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-ink-3">indice de la FQR (1, 2…)</span>
+              <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-ink-3">indice de la FQR ({info.codes.indiceStart === 'A' ? 'A, B…' : '1, 2…'})</span>
             ) : s.each ? (
               <input
                 className="field min-w-0 flex-1 py-1 text-[0.8125rem] font-semibold uppercase placeholder:font-normal placeholder:normal-case"
@@ -170,22 +302,22 @@ function CodesCard({ info, onSaved }: { info: FqrProjectInfo; onSaved: () => voi
         </label>
       </div>
       {error && <p className="text-[0.8125rem] text-bad">{error}</p>}
-      {info.admin ? (
-        <div className="flex items-center justify-end gap-2">
-          {state === 'saved' && !dirty && <span className="text-[0.75rem] text-good">✓ Enregistré</span>}
-          <Button size="sm" variant="primary" disabled={!dirty || state === 'saving'} onClick={() => void save()}>
-            {state === 'saving' && <Spinner />} Enregistrer la codification
-          </Button>
-        </div>
-      ) : (
-        <p className="text-[0.75rem] text-ink-3">Seul un administrateur du projet modifie la codification.</p>
-      )}
+      {!info.admin && <p className="text-[0.75rem] text-ink-3">Seul un administrateur du projet modifie la codification.</p>}
     </section>
   )
 }
 
 // ─── Modèles de fiche ───────────────────────────────────────────────────────────
-function TemplatesCard({ templates, onChange }: { templates: FqrTemplate[]; onChange: () => void }) {
+/** Vignette du logo d'un modèle (le sien, sinon celui du projet) */
+function TemplateLogo({ path }: { path?: string }) {
+  const url = useFileUrl(path)
+  return url ? (
+    <img src={url} alt="" className="h-7 w-12 shrink-0 rounded border border-line-2 bg-white object-contain p-0.5" />
+  ) : (
+    <span className="grid h-7 w-12 shrink-0 place-items-center rounded border border-dashed border-line text-[0.625rem] text-ink-3">logo</span>
+  )
+}
+function TemplatesCard({ templates, projectLogo, onChange }: { templates: FqrTemplate[]; projectLogo?: string; onChange: () => void }) {
   const [editing, setEditing] = useState<FqrTemplate | null>(null)
   const [error, setError] = useState<string | null>(null)
   const duplicate = async (t: FqrTemplate) => {
@@ -208,6 +340,7 @@ function TemplatesCard({ templates, onChange }: { templates: FqrTemplate[]; onCh
       <ul className="grid grid-cols-1 gap-1.5">
         {[BASE_TEMPLATE, ...templates].map((t) => (
           <li key={t.id} className="flex min-w-0 items-center gap-2 rounded-md border border-line-2 px-2.5 py-2">
+            <TemplateLogo path={t.logo || projectLogo} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[0.875rem] font-semibold">{t.name}</span>
               <span className="block truncate text-[0.75rem] text-ink-3">
