@@ -4630,6 +4630,20 @@ create table if not exists public.mcp_settings (
   updated_at timestamptz not null default now()
 );
 alter table public.mcp_settings enable row level security;
+-- Comptes autorisés à utiliser le connecteur en plus de l'administrateur (accordé en base, compte par compte)
+alter table public.mcp_settings add column if not exists allowed boolean not null default false;
+
+create or replace function public.mcp_allowed()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.is_admin() or exists (select 1 from public.mcp_settings where user_id = auth.uid() and allowed)
+$$;
+revoke all on function public.mcp_allowed() from public, anon;
+grant execute on function public.mcp_allowed() to authenticated;
 
 create table if not exists public.mcp_usage_log (
   id bigint generated always as identity primary key,
@@ -4676,7 +4690,7 @@ security definer
 set search_path = public
 as $$
 begin
-  if not public.is_admin() then raise exception 'MCP_RESERVED'; end if;
+  if not public.mcp_allowed() then raise exception 'MCP_RESERVED'; end if;
   insert into public.mcp_settings (user_id, read_only) values (auth.uid(), coalesce(_on, true))
   on conflict (user_id) do update set read_only = excluded.read_only, updated_at = now();
 end;
@@ -4697,7 +4711,7 @@ declare
   v_whour integer;
 begin
   if auth.uid() is null then raise exception 'MCP_AUTH'; end if;
-  if not public.is_admin() then return -2; end if;
+  if not public.mcp_allowed() then return -2; end if;
   if exists (select 1 from public.mcp_settings where user_id = auth.uid() and blocked) then return -1; end if;
   select count(*) filter (where created_at > now() - interval '1 minute'),
          count(*) filter (where write and created_at > now() - interval '1 minute'),
@@ -4749,7 +4763,7 @@ security definer
 set search_path = public
 as $$
   select jsonb_build_object(
-    'allowed', public.is_admin(),
+    'allowed', public.mcp_allowed(),
     'read_only', public.mcp_read_only(),
     'last_used', (select max(created_at) from public.mcp_usage_log where user_id = auth.uid()),
     'drafts_today', (select count(*) from public.mcp_usage_log where user_id = auth.uid() and tool = 'create_fqr_draft' and status = 'ok' and created_at > now() - interval '24 hours'),

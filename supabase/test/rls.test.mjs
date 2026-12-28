@@ -855,6 +855,9 @@ console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seu
   await as(B, `select public.mcp_log('send_fqr', 'ok', 12, true, $1)`, [fm])
   assert.equal((await as(B, `select public.mcp_status() as s`)).rows[0].s.recent[0].tool, 'send_fqr')
   assert.equal((await as(C1, `select public.mcp_status() as s`)).rows[0].s.recent.length, 0, 'journal du connecteur : chacun le sien')
+  await db.query(`update public.mcp_settings set allowed = true where user_id = $1`, [B])
+  assert.equal((await as(B, `select public.mcp_rate_hit(false) as w`)).rows[0].w, 0, 'compte autorisé en base : connecteur ouvert')
+  assert.equal((await as(C1, `select public.mcp_rate_hit(false) as w`)).rows[0].w, -2, 'les autres comptes restent refusés')
   // Modèles : chacun les siens ; codification : administrateur
   await as(B, `insert into public.fqr_templates (name, blocks) values ('Mon modèle', '[]'::jsonb)`)
   assert.equal((await as(C1, `select count(*)::int as n from public.fqr_templates`)).rows[0].n, 0, 'modèles d’un autre compte invisibles')
