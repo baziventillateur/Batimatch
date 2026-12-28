@@ -53,7 +53,7 @@ import { FilterBar, FilterResult, NO_FILTER, ViewMenu, isFiltered, kindCounts, m
 import { IndiceDialog, type IndiceOp, type IndiceRequest } from './IndiceDialog'
 import { RowPanel } from './RowPanel'
 import { CodesEditor } from './CodesEditor'
-import { KpiStrip, StatusChip } from './parts'
+import { StateChips, StatusChip } from './parts'
 import { ago, copyText } from './CprdProject'
 import { SendDialog } from './SendDialog'
 
@@ -780,7 +780,7 @@ export default function CprdSheetPage() {
         {guide.action && <span className="flex flex-wrap gap-1.5">{guide.action}</span>}
       </div>
 
-      <KpiStrip k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter(NO_FILTER)} />
+      <StateChips k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter({ ...filter, state: null })} />
 
       <FilterBar
         rows={rows.filter((r) => !versions.next.has(r.id))}

@@ -1,7 +1,108 @@
 // Petits éléments communs aux pages du CPRD
-import type { ReactNode } from 'react'
-import { STATE_LABEL, STATUS_LABEL, type CprdKpis, type CprdStatus, type DocState } from '../../lib/cprd'
+import { useState, type ReactNode } from 'react'
+import { Info, X } from 'lucide-react'
+import { STATE_LABEL, STATUS_LABEL, beyondLimit, docState, type CprdKpis, type CprdParty, type CprdRow, type CprdStatus, type DocState } from '../../lib/cprd'
 import { cx } from '../../components/ui'
+
+// ─── Repère d'état d'un document : la forme dit où il en est, la couleur seulement s'il y a un problème ───
+// ○ pas encore diffusé · ◐ en visa · ✓ visé · ✕ refusé · ○ rouge en retard · ○ ambre prévu après la date limite · – ancien indice
+export type MarkKind = DocState | 'beyond' | 'old'
+
+export const MARK_LABEL: Record<MarkKind, string> = {
+  todo: 'À diffuser',
+  late: 'En retard',
+  beyond: 'Prévu après la date limite',
+  review: 'En visa',
+  refused: 'Refusé',
+  ok: 'Visé',
+  old: 'Ancien indice',
+}
+
+/** État affiché d'une ligne, le plus grave d'abord : ancien indice > refusé > en retard > hors délai > en visa > visé > à diffuser */
+export function markKind(row: CprdRow, parties: CprdParty[], today: string, visaWeeks: number, old: boolean): MarkKind {
+  if (old) return 'old'
+  const { state } = docState(row, parties, today)
+  if (state === 'todo' && beyondLimit(row, visaWeeks)) return 'beyond'
+  return state
+}
+
+/** Jours de retard d'un document non diffusé (date prévue dépassée) */
+export const lateDays = (row: CprdRow, today: string) => (row.planned && !row.sent && row.planned < today ? Math.round((Date.parse(today) - Date.parse(row.planned)) / 86_400_000) : 0)
+
+export function StateMark({ kind, label, className }: { kind: MarkKind; label?: string; className?: string }) {
+  const tone =
+    kind === 'late' || kind === 'refused' ? 'text-bad' : kind === 'beyond' ? 'text-warn' : kind === 'review' ? 'text-plan' : kind === 'ok' ? 'text-good' : 'text-ink-3'
+  return (
+    <svg viewBox="0 0 10 10" width="10" height="10" className={cx('cprd-mark shrink-0', tone, className)} role="img" aria-label={label ?? MARK_LABEL[kind]}>
+      <title>{label ?? MARK_LABEL[kind]}</title>
+      {kind === 'old' ? (
+        <path d="M2 5h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      ) : kind === 'ok' || kind === 'refused' ? (
+        <>
+          <circle cx="5" cy="5" r="5" fill="currentColor" />
+          <path d={kind === 'ok' ? 'M2.8 5.2l1.5 1.5 3-3.2' : 'M3.3 3.3l3.4 3.4M6.7 3.3l-3.4 3.4'} stroke="var(--color-sheet)" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : (
+        <>
+          <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth={kind === 'todo' ? 1.5 : kind === 'review' ? 1.4 : 2} />
+          {kind === 'review' && <path d="M5 1a4 4 0 0 0 0 8z" fill="currentColor" />}
+        </>
+      )}
+    </svg>
+  )
+}
+
+/** Puces d'état : la légende des repères, qui filtre aussi la grille */
+export function StateChips({ k, active, onPick, onAll }: { k: CprdKpis; active?: Pick | null; onPick: (s: Pick | null) => void; onAll: () => void }) {
+  const [help, setHelp] = useState(false)
+  const chips: { key: Pick; kind: MarkKind; label: string; n: number; alarm?: 'bad' | 'warn'; hint: string }[] = [
+    { key: 'late', kind: 'late', label: 'En retard', n: k.late, alarm: 'bad', hint: 'Date de diffusion prévue dépassée, document non diffusé' },
+    { key: 'refused', kind: 'refused', label: 'Refusés', n: k.refused, alarm: 'bad', hint: 'Au moins un visa REF : nouvel indice à diffuser' },
+    { key: 'beyond', kind: 'beyond', label: 'Hors délai', n: k.beyond, alarm: 'warn', hint: 'Diffusion prévue après la date limite du rétroplanning' },
+    { key: 'sent', kind: 'review', label: 'Diffusés', n: k.sent, hint: 'Documents diffusés dans la GED' },
+    { key: 'ok', kind: 'ok', label: 'Visés', n: k.ok, hint: 'Tous les visas sont donnés' },
+  ]
+  return (
+    <div className="grid gap-1">
+      <div className="cprd-stchips flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
+        <button type="button" onClick={onAll} aria-pressed={!active} className={cx('cprd-chip', !active && 'is-on')}>
+          Tous <b className="num">{k.total}</b>
+        </button>
+        {chips.map((c) => {
+          const on = active === c.key
+          return (
+            <button
+              key={c.key}
+              type="button"
+              title={c.hint}
+              aria-pressed={on}
+              disabled={!c.n && !on}
+              onClick={() => onPick(on ? null : c.key)}
+              className={cx('cprd-chip', on && 'is-on', on && c.alarm && `is-${c.alarm}`, !c.n && 'is-zero')}
+            >
+              <StateMark kind={c.kind} label={c.label} />
+              {c.label} <b className={cx('num', c.n && c.alarm === 'bad' ? 'text-bad' : c.n && c.alarm === 'warn' ? 'text-warn' : '')}>{c.n}</b>
+              {on && <X size={11} className="-mr-0.5" aria-hidden />}
+            </button>
+          )
+        })}
+        <button type="button" className="grid size-6 place-items-center rounded-full text-ink-3 hover:text-ink" aria-expanded={help} aria-label="Légende des repères" onClick={() => setHelp((h) => !h)}>
+          <Info size={14} />
+        </button>
+      </div>
+      {help && (
+        <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.75rem] text-ink-3">
+          {(['todo', 'review', 'ok', 'refused', 'late', 'beyond', 'old'] as const).map((m) => (
+            <span key={m} className="inline-flex items-center gap-1">
+              <StateMark kind={m} /> {MARK_LABEL[m].toLowerCase()}
+            </span>
+          ))}
+          <span>· barre rouge : à traiter · barre ambre : prévu trop tard</span>
+        </p>
+      )}
+    </div>
+  )
+}
 
 export function StatusChip({ status }: { status: CprdStatus }) {
   const tone = status === 'validated' ? 'bg-good-soft text-good' : status === 'proposed' ? 'bg-warn-soft text-warn' : 'bg-paper text-ink-2 border border-line-2'
@@ -16,10 +117,10 @@ export const STATE_TONE: Record<DocState, string> = {
   ok: 'bg-good-soft text-good',
 }
 
-export function StatePill({ state, extra }: { state: DocState; extra?: string }) {
+export function StatePill({ state, extra, label }: { state: DocState; extra?: string; label?: string }) {
   return (
     <span className={cx('inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[0.7188rem] font-semibold whitespace-nowrap', STATE_TONE[state])}>
-      {STATE_LABEL[state]}
+      {label ?? STATE_LABEL[state]}
       {extra && <span className="font-medium opacity-80">{extra}</span>}
     </span>
   )

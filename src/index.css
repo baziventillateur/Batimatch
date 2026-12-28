@@ -1571,6 +1571,7 @@ body {
   cursor: pointer;
 }
 .cprd-mini:hover { border-color: var(--color-good); color: var(--color-good); }
+.cprd-mini.is-icon { padding: 0 5px; }
 .cprd-open {
   display: flex;
   align-items: center;
@@ -1584,7 +1585,29 @@ body {
   cursor: pointer;
 }
 .cprd-open:hover, .cprd-open.has-notes { color: var(--color-plan); }
-.cprd-row-beyond .dsg-cell-gutter { box-shadow: inset 3px 0 0 var(--color-warn); }
+/* État des lignes : une barre à gauche seulement quand il faut agir (rouge : en retard ou refusé ; ambre : prévu après la date limite) */
+.cprd-grid .dsg-row:is(.st-late, .st-refused):not(.cprd-row-old) .dsg-cell-gutter { box-shadow: inset 3px 0 0 var(--color-bad); }
+.cprd-grid .dsg-row.is-beyond:not(.st-late):not(.cprd-row-old) .dsg-cell-gutter { box-shadow: inset 3px 0 0 var(--color-warn); }
+.cprd-grid .dsg-row:is(.st-late, .st-refused):not(.cprd-row-old) .cprd-freeze { box-shadow: inset 3px 0 0 var(--color-bad), 4px 0 6px -4px rgb(0 0 0 / 0.22); }
+.cprd-grid .dsg-row.is-beyond:not(.st-late):not(.cprd-row-old) .cprd-freeze { box-shadow: inset 3px 0 0 var(--color-warn), 4px 0 6px -4px rgb(0 0 0 / 0.22); }
+/* Dates : la date prévue dépassée en rouge ; une fois diffusé, la date de diffusion en gras et la date prévue en retrait */
+.cprd-grid .dsg-cell.cprd-d-late .dsg-input { color: var(--color-bad); font-weight: 600; }
+.cprd-grid .dsg-cell.cprd-d-past .dsg-input { color: var(--color-ink-3); }
+.cprd-grid .dsg-cell.cprd-d-sent .dsg-input { color: var(--color-ink); font-weight: 600; }
+.cprd-mark { flex: none; }
+.cprd-gutter-no .cprd-mark { margin-right: 3px; }
+.cprd-freeze-info { flex-shrink: 0; font-weight: 600; white-space: nowrap; }
+/* Puces d'état (légende et filtre) : même forme que les puces de filtre */
+.cprd-stchips .cprd-chip b { font-weight: 700; color: var(--color-ink); }
+.cprd-stchips .cprd-chip.is-on { color: var(--color-ink); }
+.cprd-stchips .cprd-chip.is-on.is-bad { border-color: color-mix(in srgb, var(--color-bad) 50%, transparent); background: var(--color-bad-soft); }
+.cprd-stchips .cprd-chip.is-on.is-warn { border-color: color-mix(in srgb, var(--color-warn) 50%, transparent); background: var(--color-warn-soft); }
+.cprd-stchips .cprd-chip.is-zero { opacity: 0.45; cursor: default; }
+@media (max-width: 639px) {
+  .cprd-stchips .cprd-chip { height: 24px; padding: 0 7px; }
+  .cprd-stchips .cprd-chip.is-zero { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) { .cprd-mark { transition: color 0.15s ease; } }
 .cprd-grid .dsg-context-menu {
   border: 1px solid var(--color-line);
   border-radius: 8px;

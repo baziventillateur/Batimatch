@@ -16,7 +16,7 @@ import {
   type DataSheetGridRef,
 } from 'react-datasheet-grid'
 import 'react-datasheet-grid/dist/style.css'
-import { ArrowUpRight, Check, ChevronRight, History, Link2, MessageSquareText, MoreHorizontal, RotateCcw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, History, Link2, MessageSquareText, MoreHorizontal, RotateCcw, Send } from 'lucide-react'
 import { uid } from '../../lib/id'
 import {
   DOC_KINDS,
@@ -55,7 +55,7 @@ import {
   fullRefParts,
 } from '../../lib/cprd'
 import { cx } from '../../components/ui'
-import { StatePill } from './parts'
+import { MARK_LABEL, StateMark, StatePill, lateDays, markKind } from './parts'
 
 export interface GridCtx {
   parties: CprdParty[]
@@ -581,8 +581,9 @@ const LinkCell = memo((props: CellProps<string, unknown>) => {
 
 // ─── Visas ───────────────────────────────────────────────────────────────────
 const VISA_TONE: Record<Exclude<VisaCode, ''>, string> = {
-  VSO: 'bg-good-soft text-good',
-  VAO: 'bg-good-soft text-good',
+  // Visas favorables neutres : la couleur reste pour les refus
+  VSO: 'bg-paper text-ink-2',
+  VAO: 'bg-paper text-ink-2',
   REF: 'bg-bad-soft text-bad',
   SO: 'bg-paper text-ink-3',
 }
@@ -649,47 +650,55 @@ const VisaCell = memo(({ rowData, setRowData, focus, stopEditing, columnData }: 
 // ─── Colonnes calculées ──────────────────────────────────────────────────────
 type StateData = Pick<GridCtx, 'parties' | 'today' | 'replaced' | 'onRediffuse' | 'readOnly'>
 
-const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, StateData>) => {
-  if (!isDoc(rowData)) return <span />
-  const by = columnData.replaced.get(rowData.id)
+/** État d'un document et son action (diffuser, nouvel indice) ; compact : boutons en icône (colonne collée à droite) */
+function StateBody({ rowData, setRowData, data, compact }: { rowData: CprdRow; setRowData: (r: CprdRow) => void; data: StateData; compact?: boolean }) {
+  const by = data.replaced.get(rowData.id)
   if (by != null) {
     return (
-      <span className="flex w-full items-center gap-1 px-1.5">
-        <span className="cprd-replaced-pill" title={`Ancien indice : le document est passé à l’indice ${by}`}>
-          Remplacé par {by}
-        </span>
+      <span className="cprd-replaced-pill" title={`Ancien indice : le document est passé à l’indice ${by}`}>
+        → {by}
       </span>
     )
   }
-  const { state, done, needed } = docState(rowData, columnData.parties, columnData.today)
+  const { state, done, needed } = docState(rowData, data.parties, data.today)
+  const late = state === 'late' ? lateDays(rowData, data.today) : 0
   // Lecture seule : l'état se lit, sans bouton
-  const action = columnData.readOnly
-    ? null
-    : !rowData.sent ? (
-      <button
-        type="button"
-        className="cprd-mini"
-        title="Le document est diffusé (dans la GED) : date du jour"
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={() => setRowData({ ...rowData, sent: columnData.today })}
-      >
-        <Check size={12} strokeWidth={3} /> Diffusé
-      </button>
-    ) : state === 'refused' ? (
-      <button
-        type="button"
-        className="cprd-mini"
-        title={`Créer l’indice ${nextIndice(rowData.indice)} sur une nouvelle ligne : l’indice ${rowData.indice || 'actuel'} reste visible, grisé`}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={() => columnData.onRediffuse(rowData.id)}
-      >
-        <RotateCcw size={12} strokeWidth={2.6} /> Indice {nextIndice(rowData.indice)}
-      </button>
-    ) : null
+  const action = data.readOnly ? null : !rowData.sent ? (
+    <button
+      type="button"
+      className={cx('cprd-mini', compact && 'is-icon')}
+      title="Marquer diffusé (dans la GED) : date du jour"
+      aria-label="Marquer diffusé aujourd’hui"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={() => setRowData({ ...rowData, sent: data.today })}
+    >
+      {compact ? <Send size={12} strokeWidth={2.4} /> : <><Check size={12} strokeWidth={3} /> Diffusé</>}
+    </button>
+  ) : state === 'refused' ? (
+    <button
+      type="button"
+      className={cx('cprd-mini', compact && 'is-icon')}
+      title={`Créer l’indice ${nextIndice(rowData.indice)} sur une nouvelle ligne : l’indice ${rowData.indice || 'actuel'} reste visible, grisé`}
+      aria-label={`Créer l’indice ${nextIndice(rowData.indice)}`}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={() => data.onRediffuse(rowData.id)}
+    >
+      <RotateCcw size={12} strokeWidth={2.6} /> {compact ? nextIndice(rowData.indice) : `Indice ${nextIndice(rowData.indice)}`}
+    </button>
+  ) : null
+  return (
+    <>
+      <StatePill state={state} label={compact && state === 'review' ? 'Visa' : undefined} extra={state === 'review' ? `${done}/${needed}` : late ? `+${late} j` : undefined} />
+      {action}
+    </>
+  )
+}
+
+const StateCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, StateData>) => {
+  if (!isDoc(rowData)) return <span />
   return (
     <span className="flex w-full items-center gap-1 px-1.5">
-      <StatePill state={state} extra={state === 'review' ? `${done}/${needed}` : undefined} />
-      {action}
+      <StateBody rowData={rowData} setRowData={setRowData} data={columnData} />
     </span>
   )
 })
@@ -698,18 +707,19 @@ const LimitCell = memo(({ rowData, columnData }: CellProps<CprdRow, { visaWeeks:
   const lim = limitDate(rowData, columnData.visaWeeks)
   const beyond = beyondLimit(rowData, columnData.visaWeeks)
   return (
-    <span className={cx('w-full px-2 text-right text-[0.8125rem] tabular-nums', beyond ? 'font-semibold text-warn' : 'text-ink-2')} title={beyond ? 'Diffusion prévue après la date limite : le document arrivera trop tard pour le chantier' : 'Besoin chantier, moins le circuit de visa et le délai de commande'}>
+    <span className={cx('w-full px-2 text-right text-[0.8125rem] tabular-nums', beyond ? 'font-semibold text-warn' : 'text-ink-3')} title={beyond ? 'Diffusion prévue après la date limite : le document arrivera trop tard pour le chantier' : 'Besoin chantier, moins le circuit de visa et le délai de commande'}>
       {lim ? fmtShort(lim) : ''}
       {beyond && ' ⚠'}
     </span>
   )
 })
 
-const OpenCell = memo(({ rowData, columnData }: CellProps<CprdRow, { notes: Record<string, number>; onOpen: (id: string) => void; headingMenu: (id: string) => RowAction[] }>) => {
+type OpenData = { notes: Record<string, number>; onOpen: (id: string) => void; headingMenu: (id: string) => RowAction[]; state?: StateData }
+const OpenCell = memo(({ rowData, setRowData, columnData }: CellProps<CprdRow, OpenData>) => {
   const n = columnData.notes[rowData.id] ?? 0
   // Ligne de titre : pas de fiche, un petit menu (redevenir un document, insérer un titre, supprimer)
   if (rowData.heading) return <HeadingMenu actions={() => columnData.headingMenu(rowData.id)} />
-  return (
+  const open = (
     <button
       type="button"
       className={cx('cprd-open', n > 0 && 'has-notes')}
@@ -721,6 +731,14 @@ const OpenCell = memo(({ rowData, columnData }: CellProps<CprdRow, { notes: Reco
       <MessageSquareText size={14} />
       {n > 0 && <span>{n}</span>}
     </button>
+  )
+  // Sur ordinateur, l'état du document reste collé à droite, toujours visible
+  if (!columnData.state) return open
+  return (
+    <span className="flex w-full items-center gap-1 pl-1.5">
+      {isDoc(rowData) && <StateBody rowData={rowData} setRowData={setRowData} data={columnData.state} compact />}
+      <span className="ml-auto">{open}</span>
+    </span>
   )
 })
 
@@ -803,16 +821,38 @@ const ModCell = memo(({ rowData }: CellProps<CprdRow, unknown>) => {
 })
 
 // ─── N° et titre figés : la gouttière porte une étiquette qui apparaît quand on défile ───
-const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number>; rowNo?: Map<string, number> }>) => {
+type GutterData = { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number>; rowNo?: Map<string, number>; parties: CprdParty[]; today: string; visaWeeks: number }
+const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, GutterData>) => {
   const { rowMenu } = useContext(GridActions)
   const href = safeHref(rowData.link)
   const old = columnData.replaced.has(rowData.id)
   const n = columnData.older.get(rowData.id) ?? 0
+  // Repère d'état (○ ◐ ✓ ✕) et, sur l'étiquette figée, le détail utile : retard, visas, refus, date limite
+  const doc = isDoc(rowData)
+  const kind = doc ? markKind(rowData, columnData.parties, columnData.today, columnData.visaWeeks, old) : null
+  const late = kind === 'late' ? lateDays(rowData, columnData.today) : 0
+  const st = doc && (kind === 'review' || kind === 'refused') ? docState(rowData, columnData.parties, columnData.today) : null
+  const refusedBy = kind === 'refused' ? columnData.parties.filter((p) => currentVisa(rowData, p.key) === 'REF').map((p) => p.key) : []
+  const lim = kind === 'beyond' ? limitDate(rowData, columnData.visaWeeks) : null
+  const info =
+    kind === 'late' ? (
+      <span className="cprd-freeze-info text-bad">+{late} j</span>
+    ) : kind === 'refused' ? (
+      <span className="cprd-freeze-info text-bad">REF {refusedBy.join(' ')}</span>
+    ) : kind === 'review' && st ? (
+      <span className="cprd-freeze-info text-ink-3">
+        Visa {st.done}/{st.needed}
+      </span>
+    ) : kind === 'beyond' && lim ? (
+      <span className="cprd-freeze-info text-warn">⚠ {fmtShort(lim)}</span>
+    ) : null
+  const markLabel = kind === 'late' ? `En retard de ${late} jour${late > 1 ? 's' : ''}` : kind ? MARK_LABEL[kind] : undefined
   return (
     <>
       <span data-row={rowIndex} className="contents">
         <PopMenu label={`Actions de la ligne ${columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}`} className="cprd-gutter-no" actions={() => rowMenu(rowIndex)}>
           {rowData.heading && <span aria-hidden>🔖</span>}
+          {kind && <StateMark kind={kind} label={markLabel} />}
           {columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}
         </PopMenu>
       </span>
@@ -846,6 +886,7 @@ const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, {
                         {n > 0 && <span className="cprd-freeze-n">+{n}</span>}
                       </span>
                     )}
+                    {info}
                   </span>
                   <span className="cprd-freeze-title">{rowData.title || <i>Sans titre</i>}</span>
                 </>
@@ -1044,6 +1085,8 @@ const DEFAULT_W: Record<string, [number, number]> = {
   mod: [104, 96],
 }
 const FREEZE_W = [184, 108]
+/** Gouttière : repère d'état et n° de ligne */
+const GUTTER_W = 40
 
 export function CprdGrid({
   rows,
@@ -1187,8 +1230,21 @@ export function CprdGrid({
         deleteValue: ({ rowData }) => ({ ...rowData, indice: '' }),
         isCellEmpty: ({ rowData }) => !rowData.indice,
       },
-      { ...keyColumn<CprdRow, 'planned'>('planned', dateCol), id: 'planned', title: head('planned', 'Prévu le', 'Date de diffusion prévue'), ...size('planned') },
-      { ...keyColumn<CprdRow, 'sent'>('sent', dateCol), id: 'sent', title: head('sent', 'Diffusé le', 'Date de diffusion réelle (dans la GED)'), ...size('sent') },
+      {
+        ...keyColumn<CprdRow, 'planned'>('planned', dateCol),
+        id: 'planned',
+        title: head('planned', 'Prévu le', 'Date de diffusion prévue'),
+        ...size('planned'),
+        // Dépassée sans diffusion : en rouge ; une fois diffusé, en retrait
+        cellClassName: ({ rowData }: { rowData: CprdRow | undefined }) => (!rowData || !isDoc(rowData) ? undefined : rowData.sent ? 'cprd-d-past' : rowData.planned && rowData.planned < ctx.today ? 'cprd-d-late' : undefined),
+      },
+      {
+        ...keyColumn<CprdRow, 'sent'>('sent', dateCol),
+        id: 'sent',
+        title: head('sent', 'Diffusé le', 'Date de diffusion réelle (dans la GED)'),
+        ...size('sent'),
+        cellClassName: ({ rowData }: { rowData: CprdRow | undefined }) => (rowData?.sent ? 'cprd-d-sent' : undefined),
+      },
       {
         id: 'state',
         title: head('state', 'État'),
@@ -1249,6 +1305,8 @@ export function CprdGrid({
         copyValue: ({ rowData }) => fmtStamp(rowData.mod, true),
       },
     )
+    // Sur ordinateur, l'état est collé à droite (toujours visible) ; sur téléphone, il garde sa colonne
+    if (!phone) cols.splice(cols.findIndex((c) => c.id === 'state'), 1)
     // Un ancien indice se lit mais ne se modifie plus (seules ses remarques, dans la fiche) ; N°, désignation et indice barrés
     const replaced = ctx.replaced
     const strike = new Set(['ref', 'title', 'indice'])
@@ -1273,7 +1331,7 @@ export function CprdGrid({
             : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes, ctx.readOnly])
+  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes, ctx.readOnly, phone])
 
   // ─── Lignes de titre : insérer, transformer, supprimer (toujours par onChange, donc annulables) ───
   const grid = useRef<DataSheetGridRef>(null)
@@ -1333,16 +1391,18 @@ export function CprdGrid({
     [rowMenu, addHeading, selIndex, rowNo, rows],
   )
 
-  const sticky = useMemo(
-    () => ({ component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen, headingMenu }, basis: 40, grow: 0, minWidth: 40 }),
-    [ctx.notes, ctx.onOpen, headingMenu],
-  )
+  // Colonne collée à droite : la fiche du document ; sur ordinateur, son état et son action aussi
+  const sticky = useMemo(() => {
+    const state: StateData | undefined = phone ? undefined : { parties: ctx.parties, today: ctx.today, replaced: ctx.replaced, onRediffuse: ctx.onRediffuse, readOnly: ctx.readOnly }
+    const w = phone ? 40 : 172
+    return { component: OpenCell as never, columnData: { notes: ctx.notes, onOpen: ctx.onOpen, headingMenu, state } satisfies OpenData, basis: w, grow: 0, minWidth: w }
+  }, [ctx.notes, ctx.onOpen, headingMenu, phone, ctx.parties, ctx.today, ctx.replaced, ctx.onRediffuse, ctx.readOnly])
   const gutter = useMemo(
     () => ({
       component: GutterCell as never,
-      columnData: { onOpen: ctx.onOpen, replaced: ctx.replaced, older: ctx.older, rowNo: ctx.rowNo },
-      basis: 30,
-      minWidth: 30,
+      columnData: { onOpen: ctx.onOpen, replaced: ctx.replaced, older: ctx.older, rowNo: ctx.rowNo, parties: ctx.parties, today: ctx.today, visaWeeks: ctx.visaWeeks } satisfies GutterData,
+      basis: GUTTER_W,
+      minWidth: GUTTER_W,
       title: (
         <>
           <div className="dsg-corner-indicator" />
@@ -1352,7 +1412,7 @@ export function CprdGrid({
         </>
       ),
     }),
-    [ctx.onOpen, ctx.replaced, ctx.older, ctx.rowNo],
+    [ctx.onOpen, ctx.replaced, ctx.older, ctx.rowNo, ctx.parties, ctx.today, ctx.visaWeeks],
   )
 
   // L'étiquette figée apparaît quand la fin du titre passe dessous : jamais le titre en double
@@ -1378,7 +1438,7 @@ export function CprdGrid({
         const outer = box.current?.querySelector<HTMLElement>('.dsg-container')
         const active = box.current?.querySelector<HTMLElement>('.dsg-active-cell')
         if (!outer || !active || outer.scrollLeft <= frozenAt.current) return
-        const left = active.offsetLeft - 30
+        const left = active.offsetLeft - GUTTER_W
         const covered = outer.scrollLeft + freezeW
         if (left < covered && left + active.offsetWidth > outer.scrollLeft) outer.scrollLeft = Math.max(0, left - freezeW)
       })
@@ -1393,8 +1453,14 @@ export function CprdGrid({
   const duplicateRow = useCallback(({ rowData }: { rowData: CprdRow }) => ({ ...rowData, id: uid(), sent: null, visas: {}, mod: null, mod_by: '' }), [])
   const rowClassName = useCallback(
     ({ rowData }: { rowData: CprdRow }) =>
-      rowData.heading ? 'cprd-row-heading' : ctx.replaced.has(rowData.id) ? 'cprd-row-old' : beyondLimit(rowData, ctx.visaWeeks) ? 'cprd-row-beyond' : undefined,
-    [ctx.visaWeeks, ctx.replaced],
+      rowData.heading
+        ? 'cprd-row-heading'
+        : ctx.replaced.has(rowData.id)
+          ? 'cprd-row-old'
+          : isDoc(rowData)
+            ? cx(`st-${docState(rowData, ctx.parties, ctx.today).state}`, beyondLimit(rowData, ctx.visaWeeks) && 'is-beyond')
+            : undefined,
+    [ctx.visaWeeks, ctx.replaced, ctx.parties, ctx.today],
   )
 
   // Glisser-déposer d'un PDF : la ligne survolée s'éclaire, avec ce qui va se passer
