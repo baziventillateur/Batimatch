@@ -246,7 +246,7 @@ export const fqrSegments = (codes: FqrCodes, number: number, indice: string, val
             : (s.value ?? ''),
   }))
 
-/** Code GED de la FQR (morceaux vides sautés) : EXE-EIF-EG-FQR-0001-1 */
+/** Code GED de la FQR (morceaux vides sautés) : EXE-LGR-EG-FQR-0001-1 */
 export const fqrRef = (codes: FqrCodes, number: number, indice: string, values?: SegValues) =>
   fqrSegments(codes, number, indice, values)
     .map((s) => s.text)

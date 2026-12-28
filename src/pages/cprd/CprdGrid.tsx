@@ -93,6 +93,8 @@ export interface GridCtx {
   readOnly?: boolean
   /** Sous un filtre : n° de chaque ligne dans le CPRD entier (la gouttière garde les n° d'origine) */
   rowNo?: Map<string, number>
+  /** Déplace une ligne juste avant ou juste après une autre (glisser le n° de ligne, ou menu Monter / Descendre) */
+  onMoveRow?: (id: string, anchorId: string, after: boolean) => void
 }
 
 // ─── Largeurs des colonnes : réglées à la poignée, gardées sur l'appareil ───────
@@ -752,8 +754,22 @@ function HeadingMenu({ actions }: { actions: () => RowAction[] }) {
 }
 
 /** Bouton qui ouvre un petit menu d'actions par-dessus la page */
-function PopMenu({ label, className, actions, children }: { label: string; className: string; actions: () => RowAction[]; children: ReactNode }) {
+function PopMenu({
+  label,
+  className,
+  actions,
+  children,
+  drag,
+}: {
+  label: string
+  className: string
+  actions: () => RowAction[]
+  children: ReactNode
+  /** Poignée de déplacement : n° de la ligne, nombre de lignes, déplacement */
+  drag?: { index: number; count: number; move: (from: number, to: number) => void } | null
+}) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const dragged = useRef(false)
   const box = useRef<HTMLDivElement>(null)
   const none = actions().length === 0
   useEffect(() => {
@@ -778,8 +794,13 @@ function PopMenu({ label, className, actions, children }: { label: string; class
         tabIndex={-1}
         aria-haspopup="menu"
         aria-expanded={!!at}
+        data-count={drag?.count}
+        style={drag ? { touchAction: 'none', cursor: 'grab' } : undefined}
         onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={drag ? (e) => ((dragged.current = false), startRowDrag(e, drag.index, drag.move, () => (dragged.current = true))) : undefined}
         onClick={(e) => {
+          // Fin d'un glisser : pas de menu
+          if (dragged.current) return void (dragged.current = false)
           const r = e.currentTarget.getBoundingClientRect()
           setAt(at ? null : { x: Math.max(8, r.right - 230), y: r.bottom + 4 })
         }}
@@ -823,7 +844,7 @@ const ModCell = memo(({ rowData }: CellProps<CprdRow, unknown>) => {
 // ─── N° et titre figés : la gouttière porte une étiquette qui apparaît quand on défile ───
 type GutterData = { onOpen: (id: string) => void; replaced: Map<string, string>; older: Map<string, number>; rowNo?: Map<string, number>; parties: CprdParty[]; today: string; visaWeeks: number }
 const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, GutterData>) => {
-  const { rowMenu } = useContext(GridActions)
+  const { rowMenu, moveRow, count } = useContext(GridActions)
   const href = safeHref(rowData.link)
   const old = columnData.replaced.has(rowData.id)
   const n = columnData.older.get(rowData.id) ?? 0
@@ -850,7 +871,12 @@ const GutterCell = memo(({ rowData, rowIndex, columnData }: CellProps<CprdRow, G
   return (
     <>
       <span data-row={rowIndex} className="contents">
-        <PopMenu label={`Actions de la ligne ${columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}`} className="cprd-gutter-no" actions={() => rowMenu(rowIndex)}>
+        <PopMenu
+          label={`Ligne ${columnData.rowNo?.get(rowData.id) ?? rowIndex + 1} : glisser pour déplacer, cliquer pour les actions`}
+          className="cprd-gutter-no"
+          actions={() => rowMenu(rowIndex)}
+          drag={moveRow && !old && !isBlank(rowData) ? { index: rowIndex, count, move: moveRow } : null}
+        >
           {rowData.heading && <span aria-hidden>🔖</span>}
           {kind && <StateMark kind={kind} label={markLabel} />}
           {columnData.rowNo?.get(rowData.id) ?? rowIndex + 1}
@@ -975,11 +1001,65 @@ export interface RowAction {
   danger?: boolean
 }
 /** Actions propres au CPRD (titres) glissées dans le menu du clic droit et à côté du bouton « Ajouter » */
-const GridActions = createContext<{ rowMenu: (rowIndex: number) => RowAction[]; addHeading: () => void; headingAt: number | null }>({
+const GridActions = createContext<{ rowMenu: (rowIndex: number) => RowAction[]; addHeading: () => void; headingAt: number | null; moveRow: ((from: number, to: number) => void) | null; count: number }>({
   rowMenu: () => [],
   addHeading: () => {},
   headingAt: null,
+  moveRow: null,
+  count: 0,
 })
+
+/**
+ * Glisser le n° d'une ligne pour la déplacer (souris ou doigt) : un trait bleu montre où elle sera posée.
+ * Les écouteurs sont sur la fenêtre : la grille ne dessine que les lignes visibles, la poignée peut disparaître en route.
+ */
+const ROW_H = 32
+function startRowDrag(e: React.PointerEvent<HTMLElement>, from: number, move: (from: number, to: number) => void, onDragged: () => void) {
+  if (e.button !== 0) return
+  const el = e.currentTarget
+  const row = el.closest('.dsg-row') as HTMLElement | null
+  const box = el.closest('.dsg-container') as HTMLElement | null
+  if (!row || !box) return
+  const y0 = e.clientY
+  const top0 = row.getBoundingClientRect().top
+  const scroll0 = box.scrollTop
+  const count = Number(el.dataset.count) || 1
+  let to = from
+  let line: HTMLDivElement | null = null
+  const place = (ev: PointerEvent) => {
+    const dy = ev.clientY - y0 + (box.scrollTop - scroll0)
+    if (!line && Math.abs(dy) < 6) return
+    if (!line) {
+      line = document.createElement('div')
+      line.className = 'cprd-drop-line'
+      document.body.appendChild(line)
+      row.classList.add('cprd-row-dragging')
+      document.body.classList.add('cprd-dragging')
+      onDragged()
+    }
+    ev.preventDefault()
+    to = Math.max(0, Math.min(count - 1, from + Math.round(dy / ROW_H)))
+    const r = box.getBoundingClientRect()
+    // Près d'un bord : la grille défile
+    if (ev.clientY > r.bottom - 36) box.scrollTop += 14
+    else if (ev.clientY < r.top + 70) box.scrollTop -= 14
+    const y = top0 - (box.scrollTop - scroll0) + (to - from + (to > from ? 1 : 0)) * ROW_H
+    line.style.cssText = `left:${r.left}px;width:${r.width}px;top:${Math.max(r.top, Math.min(r.bottom, y)) - 1}px;display:${to === from ? 'none' : 'block'}`
+  }
+  const end = (ev: PointerEvent) => {
+    window.removeEventListener('pointermove', place)
+    window.removeEventListener('pointerup', end)
+    window.removeEventListener('pointercancel', end)
+    if (!line) return
+    line.remove()
+    row.classList.remove('cprd-row-dragging')
+    document.body.classList.remove('cprd-dragging')
+    if (ev.type === 'pointerup' && to !== from) move(from, to)
+  }
+  window.addEventListener('pointermove', place, { passive: false })
+  window.addEventListener('pointerup', end)
+  window.addEventListener('pointercancel', end)
+}
 
 // Menu du clic droit : celui de la grille (copier, insérer, supprimer…), en français, précédé des actions des titres
 function ContextMenuFr({ clientX, clientY, items, cursorIndex, close }: ContextMenuComponentProps) {
@@ -1354,28 +1434,56 @@ export function CprdGrid({
     (r: CprdRow) => !isBlank(r) && canBeHeading(r, rowsNow.current) && !ctx.replaced.has(r.id) && !(ctx.older.get(r.id) ?? 0),
     [ctx.replaced, ctx.older],
   )
+  // Déplacer une ligne : parmi les lignes affichées (sous un filtre, elle se pose à côté de la ligne visée dans le CPRD entier)
+  const onMoveRow = ctx.onMoveRow
+  const moveRow = useMemo(
+    () =>
+      ctx.readOnly || !onMoveRow
+        ? null
+        : (from: number, to: number) => {
+            const cur = rowsNow.current
+            const r = cur[from]
+            const anchor = cur[Math.max(0, Math.min(to, cur.length - 1))]
+            if (r && anchor && r.id !== anchor.id) onMoveRow(r.id, anchor.id, to > from)
+          },
+    [ctx.readOnly, onMoveRow],
+  )
+  const moveMenu = useCallback(
+    (index: number): RowAction[] => {
+      if (!moveRow) return []
+      const cur = rowsNow.current
+      // Dernière ligne utile : on ne descend pas sous les lignes vides de fin de tableau
+      const last = cur.reduce((n, r, k) => (isBlank(r) && !r.heading ? n : k), -1)
+      return [
+        ...(index > 0 ? [{ label: '⬆️ Monter la ligne', run: () => moveRow(index, index - 1) }] : []),
+        ...(index < last ? [{ label: '⬇️ Descendre la ligne', run: () => moveRow(index, index + 1) }] : []),
+      ]
+    },
+    [moveRow],
+  )
   const headingMenu = useCallback(
     (id: string): RowAction[] => {
       const i = rowsNow.current.findIndex((r) => r.id === id)
       if (ctx.readOnly) return []
       return [
+        ...moveMenu(i),
         { label: '📄 Transformer en document', run: () => setRow(id, (r) => toDocument(r, ctx.trigram)) },
         { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(i) },
         { label: '🗑️ Supprimer le titre', run: () => onChange(rowsNow.current.filter((r) => r.id !== id)), danger: true },
       ]
     },
-    [setRow, insertHeading, onChange, ctx.trigram, ctx.readOnly],
+    [setRow, insertHeading, onChange, ctx.trigram, ctx.readOnly, moveMenu],
   )
   const rowMenu = useCallback(
     (index: number): RowAction[] => {
       const r = rowsNow.current[index]
       if (!r || ctx.readOnly) return []
-      const out: RowAction[] = [{ label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
+      const out: RowAction[] = [...(isBlank(r) && !r.heading ? [] : moveMenu(index)), { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
       if (r.heading) out.push({ label: '📄 Transformer en document', run: () => setRow(r.id, (x) => toDocument(x, ctx.trigram)) })
       else if (headingAllowed(r)) out.push({ label: '🔖 Transformer en titre', run: () => setRow(r.id, toHeading) })
       return out
     },
-    [insertHeading, setRow, headingAllowed, ctx.trigram, ctx.readOnly],
+    [insertHeading, setRow, headingAllowed, ctx.trigram, ctx.readOnly, moveMenu],
   )
   // « 🔖 Titre » : au-dessus de la dernière ligne choisie, sinon après le dernier document
   const selIndex = selRow ? rows.findIndex((r) => r.id === selRow) : -1
@@ -1387,8 +1495,8 @@ export function CprdGrid({
   // N° de ligne affiché : celui du CPRD entier, même sous un filtre
   const rowNo = useCallback((r: CprdRow | undefined, i: number) => (r && ctx.rowNo?.get(r.id)) || i + 1, [ctx.rowNo])
   const actions = useMemo(
-    () => ({ rowMenu, addHeading, headingAt: selIndex >= 0 ? rowNo(rows[selIndex], selIndex) : null }),
-    [rowMenu, addHeading, selIndex, rowNo, rows],
+    () => ({ rowMenu, addHeading, headingAt: selIndex >= 0 ? rowNo(rows[selIndex], selIndex) : null, moveRow, count: rows.length }),
+    [rowMenu, addHeading, selIndex, rowNo, rows, moveRow],
   )
 
   // Colonne collée à droite : la fiche du document ; sur ordinateur, son état et son action aussi

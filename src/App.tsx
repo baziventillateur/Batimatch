@@ -16,6 +16,7 @@ import { pendingCprd } from './lib/cprd'
 import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'
 import ProfilePage from './pages/ProfilePage'
+import OAuthConsent, { oauthRequestId } from './pages/OAuthConsent'
 import TrashPage from './pages/TrashPage'
 
 // La carte charge MapLibre (environ 250 ko) : seulement à l'ouverture
@@ -215,6 +216,9 @@ function Shell() {
     }
     return <AuthPage />
   }
+
+  // Un connecteur (Claude) demande l'accès à ce compte : écran d'accord, avant tout le reste
+  if (oauthRequestId()) return <OAuthConsent email={profile.email} />
 
   const isBuyer = mode === 'buyer'
   const cprd = isCprdPath(loc.pathname)

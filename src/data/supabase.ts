@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { AdminAudience, Backend, FqrProjectInfo, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
+import type { AdminAudience, Backend, McpStatus, FqrProjectInfo, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { companyTrigram, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate } from '../lib/fqr'
 import { r2Invoker, uploadToR2 } from '../lib/r2'
@@ -110,6 +110,29 @@ export function createSupabaseBackend(): Backend {
 
     async getProfile(id) {
       return check(await sb.from('profiles').select('*').eq('id', id).maybeSingle()) as ProfileRow | null
+    },
+    async mcpStatus(limit) {
+      const { data, error } = await sb.rpc('mcp_status', { _limit: limit ?? 5 })
+      if (error) throw error
+      return data as McpStatus
+    },
+    async setMcpReadOnly(on) {
+      const { error } = await sb.rpc('mcp_set_read_only', { _on: on })
+      if (error) throw error
+    },
+    async oauthRequest(id) {
+      const { data, error } = await sb.auth.oauth.getAuthorizationDetails(id)
+      if (error || !data) throw new Error('Demande de connexion invalide ou expirée. Relancez-la depuis Claude.')
+      const d = data as { redirect_url?: string; redirect_to?: string; client?: { name?: string; client_name?: string } }
+      const redirect = d.redirect_url ?? d.redirect_to
+      return { client: d.client?.name || d.client?.client_name || '', ...(redirect && !d.client ? { redirect } : {}) }
+    },
+    async oauthDecide(id, approve) {
+      const { data, error } = approve ? await sb.auth.oauth.approveAuthorization(id) : await sb.auth.oauth.denyAuthorization(id)
+      const d = data as { redirect_url?: string; redirect_to?: string } | null
+      const to = d?.redirect_url ?? d?.redirect_to
+      if (error || !to) throw new Error('La connexion a échoué. Relancez-la depuis Claude.')
+      return to
     },
     async updateProfile(id, patch) {
       // upsert : crée le profil s'il manque (compte créé avant l'installation du schéma)

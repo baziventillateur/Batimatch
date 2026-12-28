@@ -354,6 +354,32 @@ export default function CprdSheetPage() {
   const replaced = useMemo(() => new Map([...versions.next].map(([a, b]) => [a, versions.byId.get(b)?.indice ?? ''])), [replacedKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const olderKey = rows.filter((r) => r.prev && versions.byId.has(r.prev) && !versions.next.has(r.id)).map((r) => `${r.id}:${chainOf(versions, r.id).length - 1}`).join('|')
   const older = useMemo(() => new Map(olderKey ? olderKey.split('|').map((x) => [x.split(':')[0], Number(x.split(':')[1])] as [string, number]) : []), [olderKey])
+  // Ligne déplacée (glissée par son n°, ou « Monter / Descendre ») : posée avant ou après la ligne visée, dans le CPRD
+  // entier (les lignes masquées par un filtre restent à leur place) ; ses anciens indices la suivent.
+  const onMoveRow = useCallback(
+    (id: string, anchorId: string, after: boolean) => {
+      const all = live.current.rows
+      const byId = new Map(all.map((r) => [r.id, r]))
+      const block = new Set<string>([id])
+      for (let p = byId.get(id)?.prev; p && byId.has(p) && !block.has(p); p = byId.get(p)?.prev) block.add(p)
+      if (block.has(anchorId)) return
+      // Posée après un document : après ses anciens indices aussi
+      let at = anchorId
+      if (after) {
+        const olds = new Set<string>()
+        for (let p = byId.get(anchorId)?.prev; p && byId.has(p) && !olds.has(p); p = byId.get(p)?.prev) olds.add(p)
+        for (const r of all) if (olds.has(r.id)) at = r.id
+        if (all.findIndex((r) => r.id === at) < all.findIndex((r) => r.id === anchorId)) at = anchorId
+      }
+      const moved = all.filter((r) => block.has(r.id))
+      const rest = all.filter((r) => !block.has(r.id))
+      const i = rest.findIndex((r) => r.id === at)
+      if (i < 0) return
+      const pos = i + (after ? 1 : 0)
+      change([...rest.slice(0, pos), ...moved, ...rest.slice(pos)])
+    },
+    [change],
+  )
   const onRediffuse = useCallback((id: string) => setIndiceReq({ rowId: id, files: [], rediffuse: true }), [])
   const onToggleHistory = useCallback((id: string) => setExpanded((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n }), [])
   const onDropFiles = useCallback((files: File[], rowId: string | null) => files.length && !readOnlyRef.current && setIndiceReq({ rowId, files }), [])
@@ -390,11 +416,12 @@ export default function CprdSheetPage() {
             showOld,
             onOpen,
             onRediffuse,
+            onMoveRow,
             onToggleHistory,
             onDropFiles,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles, onMoveRow],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)

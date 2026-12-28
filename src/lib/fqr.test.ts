@@ -71,9 +71,9 @@ describe('FQR', () => {
   })
 
   it('code GED : morceaux vides sautés, n° sur 4 chiffres, indice', () => {
-    const codes = normalizeFqrCodes({ ...DEFAULT_FQR_CODES, segments: DEFAULT_FQR_CODES.segments.map((s) => (s.key === 'emet' ? { ...s, value: 'eif' } : s)) })
-    expect(fqrRef(codes, 1, '1')).toBe('EXE-EIF-EG-FQR-0001-1')
-    expect(fqrSegments(codes, 12, 'b').map((s) => s.text)).toEqual(['EXE', 'EIF', 'EG', '', 'FQR', '0012', 'B'])
+    const codes = normalizeFqrCodes({ ...DEFAULT_FQR_CODES, segments: DEFAULT_FQR_CODES.segments.map((s) => (s.key === 'emet' ? { ...s, value: 'lgr' } : s)) })
+    expect(fqrRef(codes, 1, '1')).toBe('EXE-LGR-EG-FQR-0001-1')
+    expect(fqrSegments(codes, 12, 'b').map((s) => s.text)).toEqual(['EXE', 'LGR', 'EG', '', 'FQR', '0012', 'B'])
     expect(normalizeFqrCodes({}).segments.length).toBe(DEFAULT_FQR_CODES.segments.length)
     expect(normalizeFqrCodes({ segments: [{ key: 'phase', label: 'Phase', value: 'exe ' }], sep: '_', digits: 3 })).toEqual({
       segments: [

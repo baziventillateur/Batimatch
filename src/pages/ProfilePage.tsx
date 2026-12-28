@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, ChevronLeft, ImageUp, Trash2 } from 'lucide-react'
+import { ClaudeConnect } from '../components/ClaudeConnect'
 import { api, errorMessage } from '../data'
 import { useAuth } from '../data/auth'
 import { toProfile } from '../data/rows'
@@ -56,6 +57,8 @@ export default function ProfilePage() {
           ? 'Ces informations accompagnent vos offres : l’acheteur voit votre logo à côté du nom de votre entreprise, et vos coordonnées pour vous joindre.'
           : 'Ces informations sont visibles des entreprises que vous consultez.'}
       </p>
+
+      <ClaudeConnect />
 
       <section className="panel flex flex-wrap items-center gap-5 p-5">
         <CompanyLogo name={name} url={profile.logoUrl} size={88} />

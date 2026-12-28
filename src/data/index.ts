@@ -14,3 +14,4 @@ const useMock =
 export const api: Backend = useMock ? createMockBackend() : createSupabaseBackend()
 
 export { errorMessage } from './backend'
+export type { McpStatus } from './backend'

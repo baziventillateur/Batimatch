@@ -1872,3 +1872,9 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 
 /* Visa d'une FQR : les initiales, comme un paraphe */
 .fqr-visa { font-family: 'Segoe Script', 'Bradley Hand', 'Snell Roundhand', cursive; font-style: italic; font-weight: 700; font-size: 1.15em; color: var(--color-plan); letter-spacing: 0.04em; }
+
+/* CPRD : ligne déplacée en la glissant par son n° */
+.cprd-drop-line { position: fixed; z-index: 90; height: 3px; border-radius: 2px; background: var(--color-plan); box-shadow: 0 0 0 1px var(--color-sheet); pointer-events: none; }
+.cprd-row-dragging { opacity: 0.45; }
+body.cprd-dragging { cursor: grabbing !important; user-select: none; }
+body.cprd-dragging * { cursor: grabbing !important; }

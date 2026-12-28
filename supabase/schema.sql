@@ -4619,3 +4619,206 @@ begin
 exception when others then null;
 end
 $cron$;
+
+-- ─── Connecteur Claude (MCP) : réglages, journal sans contenu, confirmation d'envoi ───────────────────
+-- Le connecteur agit avec le jeton de l'utilisateur (mêmes droits que dans l'appli), sans suppression.
+-- Réservé pour l'instant à l'administrateur ; en lecture seule tant qu'il ne l'a pas ouvert à l'écriture.
+create table if not exists public.mcp_settings (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  read_only boolean not null default true,
+  blocked boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.mcp_settings enable row level security;
+
+create table if not exists public.mcp_usage_log (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  tool text not null,
+  status text not null,
+  write boolean not null default false,
+  duration_ms integer not null default 0,
+  target_id uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists mcp_usage_log_user_idx on public.mcp_usage_log (user_id, created_at desc);
+alter table public.mcp_usage_log enable row level security;
+
+create table if not exists public.mcp_send_tokens (
+  token_hash text primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  fqr_id uuid not null references public.fqr_items (id) on delete cascade,
+  version integer not null,
+  message text not null default '',
+  sent_on date,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+alter table public.mcp_send_tokens enable row level security;
+
+create or replace function public.mcp_read_only()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce((select read_only from public.mcp_settings where user_id = auth.uid()), true)
+$$;
+revoke all on function public.mcp_read_only() from public, anon;
+grant execute on function public.mcp_read_only() to authenticated;
+
+create or replace function public.mcp_set_read_only(_on boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then raise exception 'MCP_RESERVED'; end if;
+  insert into public.mcp_settings (user_id, read_only) values (auth.uid(), coalesce(_on, true))
+  on conflict (user_id) do update set read_only = excluded.read_only, updated_at = now();
+end;
+$$;
+revoke all on function public.mcp_set_read_only(boolean) from public, anon;
+grant execute on function public.mcp_set_read_only(boolean) to authenticated;
+
+-- Débit : secondes à attendre (0 = passez) ; -1 compte bloqué ; -2 connecteur réservé (pas administrateur)
+create or replace function public.mcp_rate_hit(_write boolean)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_min integer;
+  v_wmin integer;
+  v_whour integer;
+begin
+  if auth.uid() is null then raise exception 'MCP_AUTH'; end if;
+  if not public.is_admin() then return -2; end if;
+  if exists (select 1 from public.mcp_settings where user_id = auth.uid() and blocked) then return -1; end if;
+  select count(*) filter (where created_at > now() - interval '1 minute'),
+         count(*) filter (where write and created_at > now() - interval '1 minute'),
+         count(*) filter (where write)
+  into v_min, v_wmin, v_whour
+  from public.mcp_usage_log where user_id = auth.uid() and created_at > now() - interval '1 hour';
+  if v_min >= 60 then return 30; end if;
+  if _write and v_wmin >= 20 then return 30; end if;
+  if _write and v_whour >= 200 then return 600; end if;
+  return 0;
+end;
+$$;
+revoke all on function public.mcp_rate_hit(boolean) from public, anon;
+grant execute on function public.mcp_rate_hit(boolean) to authenticated;
+
+create or replace function public.mcp_log(_tool text, _status text, _duration_ms integer, _write boolean default false, _target uuid default null)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.mcp_usage_log (user_id, tool, status, write, duration_ms, target_id)
+  select auth.uid(), left(_tool, 60), left(_status, 20), coalesce(_write, false), greatest(0, least(coalesce(_duration_ms, 0), 600000)), _target
+  where auth.uid() is not null
+$$;
+revoke all on function public.mcp_log(text, text, integer, boolean, uuid) from public, anon;
+grant execute on function public.mcp_log(text, text, integer, boolean, uuid) to authenticated;
+
+-- Appels réussis d'un outil sur les dernières heures (plafonds : brouillons, dépôts, envois)
+create or replace function public.mcp_count(_tool text, _hours integer)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select count(*)::int from public.mcp_usage_log
+  where user_id = auth.uid() and tool = _tool and status = 'ok' and created_at > now() - make_interval(hours => greatest(1, least(_hours, 48)))
+$$;
+revoke all on function public.mcp_count(text, integer) from public, anon;
+grant execute on function public.mcp_count(text, integer) to authenticated;
+
+-- Page Profil › Connecter Claude : réglage, dernières actions, compteurs du jour
+create or replace function public.mcp_status(_limit integer default 5)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'allowed', public.is_admin(),
+    'read_only', public.mcp_read_only(),
+    'last_used', (select max(created_at) from public.mcp_usage_log where user_id = auth.uid()),
+    'drafts_today', (select count(*) from public.mcp_usage_log where user_id = auth.uid() and tool = 'create_fqr_draft' and status = 'ok' and created_at > now() - interval '24 hours'),
+    'sends_today', (select count(*) from public.mcp_usage_log where user_id = auth.uid() and tool = 'send_fqr' and status = 'ok' and created_at > now() - interval '24 hours'),
+    'recent', (select coalesce(jsonb_agg(jsonb_build_object('at', l.created_at, 'tool', l.tool, 'status', l.status, 'write', l.write,
+                 'fqr', (select jsonb_build_object('id', f.id, 'number', f.number, 'indice', f.indice) from public.fqr_items f where f.id = l.target_id)) order by l.created_at desc), '[]'::jsonb)
+               from (select * from public.mcp_usage_log where user_id = auth.uid() order by created_at desc limit greatest(1, least(coalesce(_limit, 5), 100))) l))
+$$;
+revoke all on function public.mcp_status(integer) from public, anon;
+grant execute on function public.mcp_status(integer) to authenticated;
+
+-- Envoi d'une FQR par le connecteur, en deux temps : préparation (jeton court lié à la version de la fiche,
+-- au message et à la date), puis envoi avec ce jeton. Toute modification entre les deux annule le jeton.
+-- L'envoi n'accepte qu'un brouillon : il ne peut jamais devenir une relance.
+create or replace function public.fqr_mcp_prepare(p_id uuid, p_message text default '', p_sent date default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v public.fqr_items;
+  v_token text;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  if public.mcp_read_only() then raise exception 'MCP_READ_ONLY'; end if;
+  select * into v from public.fqr_items where id = p_id;
+  if not found then raise exception 'fqr_missing'; end if;
+  if public.cprd_role(v.project_id) is null then raise exception 'fqr_forbidden'; end if;
+  if v.replaced_by is not null or v.status <> 'draft' then raise exception 'fqr_status'; end if;
+  if jsonb_array_length(v.recipients) = 0 then raise exception 'fqr_no_recipient'; end if;
+  if p_sent is not null and (p_sent > current_date or p_sent < current_date - 365) then raise exception 'MCP_DATE'; end if;
+  delete from public.mcp_send_tokens where (user_id = auth.uid() and fqr_id = p_id and used_at is null) or expires_at < now() - interval '7 days';
+  v_token := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into public.mcp_send_tokens (token_hash, user_id, fqr_id, version, message, sent_on, expires_at)
+  values (encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), auth.uid(), p_id, v.version, left(coalesce(p_message, ''), 2000), p_sent, now() + interval '15 minutes');
+  return jsonb_build_object('token', v_token, 'version', v.version, 'expires_in_s', 900);
+end;
+$$;
+revoke all on function public.fqr_mcp_prepare(uuid, text, date) from public, anon;
+grant execute on function public.fqr_mcp_prepare(uuid, text, date) to authenticated;
+
+create or replace function public.fqr_mcp_send(p_id uuid, p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.mcp_send_tokens;
+  v public.fqr_items;
+  n integer;
+begin
+  if auth.uid() is null then raise exception 'fqr_auth'; end if;
+  if public.mcp_read_only() then raise exception 'MCP_READ_ONLY'; end if;
+  select * into t from public.mcp_send_tokens
+  where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'UTF8')), 'hex') and user_id = auth.uid() and fqr_id = p_id for update;
+  if not found then raise exception 'MCP_TOKEN'; end if;
+  if t.used_at is not null then return jsonb_build_object('already', true, 'mails', 0); end if;
+  if t.expires_at < now() then raise exception 'MCP_TOKEN_EXPIRED'; end if;
+  select * into v from public.fqr_items where id = p_id for update;
+  if not found then raise exception 'fqr_missing'; end if;
+  if v.status <> 'draft' or v.replaced_by is not null then raise exception 'fqr_status'; end if;
+  if v.version <> t.version then raise exception 'MCP_CHANGED'; end if;
+  if (select count(*) from public.mcp_send_tokens where user_id = auth.uid() and used_at > now() - interval '24 hours') >= 10 then raise exception 'MCP_SEND_CAP'; end if;
+  n := public.fqr_send_dated(p_id, t.message, t.sent_on);
+  update public.mcp_send_tokens set used_at = now() where token_hash = t.token_hash;
+  return jsonb_build_object('already', false, 'mails', n);
+end;
+$$;
+revoke all on function public.fqr_mcp_send(uuid, text) from public, anon;
+grant execute on function public.fqr_mcp_send(uuid, text) to authenticated;

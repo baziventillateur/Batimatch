@@ -836,6 +836,25 @@ console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seu
   assert.equal((await as(B, `select public.fqr_close($1, true) as n`, [f1])).rows[0].n, 2, 'fiche finale envoyée aux destinataires')
   await fails(C2, `select public.fqr_answer('${f1}', 'moa', '{"text":"x"}'::jsonb)`, 'réponse sur une FQR clôturée')
   await fails(C1, `select public.fqr_set_status('${f1}', 'open')`, 'destinataire qui rouvre')
+  // Connecteur Claude : réservé à l'administrateur, lecture seule par défaut, envoi en deux temps lié à la version
+  assert.equal((await as(B, `select public.mcp_rate_hit(true) as w`)).rows[0].w, -2, 'connecteur réservé à l’administrateur')
+  const fm = (await as(B, `select public.fqr_create($1, $2::jsonb) as id`, [cprdProject, JSON.stringify(tpl)])).rows[0].id
+  await as(B, `select public.fqr_save($1, $2::jsonb, 1)`, [fm, JSON.stringify({ values: { q: { text: 'Q ?' } }, recipients: [{ email: 'c1@test.fr', party: 'MOE' }] })])
+  await fails(B, `select public.fqr_mcp_prepare('${fm}', 'Bonjour')`, 'préparation d’envoi en lecture seule')
+  await db.query(`insert into public.mcp_settings (user_id, read_only) values ($1, false)`, [B])
+  await fails(C1, `select public.fqr_mcp_prepare('${fm}', 'x')`, 'préparation par un destinataire')
+  const tk = (await as(B, `select public.fqr_mcp_prepare($1, 'Bonjour') as t`, [fm])).rows[0].t
+  await fails(B, `select public.fqr_mcp_send('${fm}', 'faux-jeton')`, 'envoi avec un mauvais jeton')
+  await as(B, `select public.fqr_save($1, $2::jsonb, 2)`, [fm, JSON.stringify({ values: { q: { text: 'Q changée ?' } } })])
+  await fails(B, `select public.fqr_mcp_send('${fm}', '${tk.token}')`, 'envoi après une modification de la fiche')
+  const tk2 = (await as(B, `select public.fqr_mcp_prepare($1, 'Bonjour') as t`, [fm])).rows[0].t
+  assert.deepEqual((await as(B, `select public.fqr_mcp_send($1, $2) as r`, [fm, tk2.token])).rows[0].r, { already: false, mails: 1 })
+  assert.deepEqual((await as(B, `select public.fqr_mcp_send($1, $2) as r`, [fm, tk2.token])).rows[0].r, { already: true, mails: 0 }, 'second appel : aucun second envoi ni relance')
+  assert.equal((await db.query(`select count(*)::int as n from public.fqr_mails where fqr_id = $1`, [fm])).rows[0].n, 1)
+  await fails(B, `select public.fqr_mcp_prepare('${fm}', 'x')`, 'préparation sur une fiche déjà envoyée')
+  await as(B, `select public.mcp_log('send_fqr', 'ok', 12, true, $1)`, [fm])
+  assert.equal((await as(B, `select public.mcp_status() as s`)).rows[0].s.recent[0].tool, 'send_fqr')
+  assert.equal((await as(C1, `select public.mcp_status() as s`)).rows[0].s.recent.length, 0, 'journal du connecteur : chacun le sien')
   // Modèles : chacun les siens ; codification : administrateur
   await as(B, `insert into public.fqr_templates (name, blocks) values ('Mon modèle', '[]'::jsonb)`)
   assert.equal((await as(C1, `select count(*)::int as n from public.fqr_templates`)).rows[0].n, 0, 'modèles d’un autre compte invisibles')

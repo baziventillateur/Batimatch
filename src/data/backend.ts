@@ -115,6 +115,13 @@ export interface Backend {
   // Profil
   getProfile(id: string): Promise<ProfileRow | null>
   updateProfile(id: string, patch: Partial<ProfileRow>): Promise<ProfileRow>
+  /** Connecteur Claude : réglage et dernières actions du compte */
+  mcpStatus(limit?: number): Promise<McpStatus>
+  setMcpReadOnly(on: boolean): Promise<void>
+  /** Demande d'accès d'un connecteur (serveur OAuth) : nom du client, ou adresse de retour si déjà accordé */
+  oauthRequest(id: string): Promise<{ client: string; redirect?: string }>
+  /** Accorde ou refuse l'accès ; renvoie l'adresse où repartir */
+  oauthDecide(id: string, approve: boolean): Promise<string>
   uploadImage(userId: string, path: string, file: Blob): Promise<string>
   // Projets
   listProjects(): Promise<ProjectListItem[]>
@@ -395,4 +402,15 @@ export function errorMessage(e: unknown): string {
   if (/row-level security|violates row-level/i.test(raw)) return 'Action refusée : la date de rendu est peut-être dépassée, ou vous n’avez pas les droits.'
   if (/failed to fetch|network/i.test(raw)) return 'Connexion impossible. Vérifiez votre réseau.'
   return raw
+}
+
+/** Profil › Connecter Claude */
+export interface McpStatus {
+  /** Connecteur ouvert à ce compte (administrateur pour l'instant) */
+  allowed: boolean
+  read_only: boolean
+  last_used: string | null
+  drafts_today: number
+  sends_today: number
+  recent: { at: string; tool: string; status: string; write: boolean; fqr: { id: string; number: number; indice: string } | null }[]
 }

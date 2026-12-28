@@ -348,6 +348,18 @@ export function createMockBackend(): Backend {
         db.projects.some((pr) => pr.owner_id === id && isMember(pr.id))
       return delay(visible ? clone(p) : null)
     },
+    async mcpStatus() {
+      return delay({ allowed: false, read_only: true, last_used: null, drafts_today: 0, sends_today: 0, recent: [] })
+    },
+    async setMcpReadOnly() {
+      await delay(null)
+    },
+    async oauthRequest() {
+      throw new Error('Connexion indisponible en démonstration.')
+    },
+    async oauthDecide() {
+      throw new Error('Connexion indisponible en démonstration.')
+    },
     async updateProfile(id, patch) {
       if (id !== me()) deny()
       let p = db.profiles.find((x) => x.id === id)
