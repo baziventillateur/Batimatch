@@ -103,7 +103,7 @@ export default function FqrSheet() {
   const setCtx = useProjectContext((x) => x.set)
   const manager = f?.role === 'manager'
   useEffect(() => {
-    if (f && manager) setCtx({ pid: f.project_id, name: f.project_name ?? '', fid: f.id, consult: true, cprd: true })
+    if (f && manager) setCtx({ pid: f.project_id, name: f.project_name ?? '', fid: f.id, consult: false, cprd: true })
   }, [f?.project_id, f?.project_name, f?.id, manager, setCtx]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!f || !manager) return

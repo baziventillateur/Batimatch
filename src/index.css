@@ -1878,3 +1878,21 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-row-dragging { opacity: 0.45; }
 body.cprd-dragging { cursor: grabbing !important; user-select: none; }
 body.cprd-dragging * { cursor: grabbing !important; }
+
+/* ─── En-tête : le projet ouvert, puis ses outils ───────────────────────────── */
+.app-bar-in { display: flex; align-items: center; gap: 0.625rem; min-height: 3rem; }
+.app-bar-tools { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.5rem; }
+.project-picker { display: inline-flex; max-width: min(100%, 20rem); align-items: center; gap: 0.375rem; height: 1.875rem; padding: 0 0.5rem; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-sheet); color: var(--color-ink); font-size: 0.875rem; font-weight: 700; }
+.project-picker:hover, .project-picker[aria-expanded='true'] { border-color: var(--color-plan); color: var(--color-plan); }
+.project-picker.is-empty { font-weight: 600; color: var(--color-ink-2); }
+@media (min-width: 640px) { .app-bar-in { min-height: 3.5rem; } }
+/* Téléphone : le projet et ses outils passent sur une deuxième ligne, pour que le nom reste lisible */
+@media (max-width: 639px) {
+  .app-bar-in.has-project { flex-wrap: wrap; justify-content: space-between; row-gap: 0; padding-bottom: 0.4375rem; }
+  .app-bar-in.has-project .app-bar-tools { order: 3; flex: 1 0 100%; justify-content: space-between; }
+}
+/* Dans un projet, sur téléphone : le nom des outils plutôt que des icônes seules */
+@media (max-width: 479px) {
+  .has-project .tool-switch a:not([aria-current='page']) .tool-label { display: inline; }
+  .has-project .tool-switch a > svg { display: none; }
+}

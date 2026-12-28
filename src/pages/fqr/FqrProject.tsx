@@ -40,7 +40,7 @@ export default function FqrProject() {
 
   const setCtx = useProjectContext((x) => x.set)
   useEffect(() => {
-    if (info) setCtx({ pid: info.id, name: info.name, consult: true, cprd: true })
+    if (info) setCtx({ pid: info.id, name: info.name, consult: false, cprd: true })
   }, [info, setCtx])
 
   const rows = useMemo(() => (items ?? []).filter((f) => (showOld || !f.replaced_by) && matchesFqrFilter(f, filter, today)), [items, showOld, filter, today])
@@ -75,12 +75,12 @@ export default function FqrProject() {
     <div className="mx-auto flex max-w-[1100px] flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <Link to="/fqr" className="text-[0.8125rem] text-ink-3 hover:text-ink">
-            ‹ FQR
+          <Link to="/" className="text-[0.8125rem] text-ink-3 hover:text-ink">
+            ‹ Mes projets
           </Link>
           <h1 className="truncate font-title text-[1.625rem] leading-tight font-bold sm:text-[1.875rem]">{info.name}</h1>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="seg-tabs flex rounded-full border border-line-2 bg-paper p-0.5 text-[0.8125rem]" role="tablist">
             {(['registre', 'equipe', 'reglages'] as const).map((t) => (
               <button

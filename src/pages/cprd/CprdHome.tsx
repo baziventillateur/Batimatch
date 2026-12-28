@@ -83,7 +83,7 @@ export default function CprdHome() {
           </h2>
           <ul className="flex flex-col gap-1.5">
             {owned.map((p) => {
-              const k = sumKpis(p.sheets.map((s) => kpis(s.rows, s.parties, s.visa_weeks)))
+              const k = sumKpis(p.sheets.map((s) => ({ ...kpis(s.rows, s.parties, s.visa_weeks), ...(s.status === 'validated' ? {} : { late: 0 }) })))
               const waiting = p.sheets.filter((s) => s.status === 'proposed').length
               return (
                 <li key={p.id}>

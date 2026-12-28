@@ -149,7 +149,7 @@ export default function CprdProject() {
 
   return (
     <div className="mx-auto flex max-w-[1100px] flex-col gap-3">
-      <Link to="/cprd" className="inline-flex items-center gap-1 self-start text-[0.8438rem] text-ink-2 hover:text-ink">
+      <Link to="/" className="inline-flex items-center gap-1 self-start text-[0.8438rem] text-ink-2 hover:text-ink">
         <ChevronLeft size={15} /> Mes projets
       </Link>
       <div className="flex flex-wrap items-end justify-between gap-2">

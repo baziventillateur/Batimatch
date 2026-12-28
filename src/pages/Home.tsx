@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { todayIso, type CprdProjectInfo, type CprdSheet } from '../lib/cprd'
+import { myFqrState, type FqrItem } from '../lib/fqr'
+import { buildOverview, toMyProjects, useMyProjects } from '../lib/overview'
+import { ProjectsOverview } from './ProjectsOverview'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, Inbox, KeyRound, Lock, Map as MapIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowRight, Inbox, KeyRound, Map as MapIcon, MoreHorizontal, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { pendingCode, useAuth } from '../data/auth'
-import type { ProjectListItem } from '../data/backend'
+import type { FqrProjectInfo, ProjectListItem } from '../data/backend'
 import { daysUntil, fmtDate } from '../lib/format'
-import { Button, CompanyLogo, Dialog, EmptyState, ErrorBox, Field, Loading, Spinner, cx } from '../components/ui'
+import { Button, CompanyLogo, Dialog, EmptyState, ErrorBox, Field, Loading, Menu, MenuItem, Spinner, cx } from '../components/ui'
 import AddressField, { type GeoAddress } from '../components/AddressField'
 import { notice } from '../components/confirm'
 
@@ -54,6 +58,33 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
     api.listInbox().then((xs) => setTodo(xs.filter((x) => x.status === 'questions' || x.status === 'sender' || x.status === 'error').length), () => {})
   }, [])
 
+  // CPRD et FQR de tous les projets : les indicateurs s'ajoutent aux cartes dès qu'ils arrivent
+  const [tools, setTools] = useState<{ sheets: CprdSheet[]; cprdProjects: CprdProjectInfo[]; fqrProjects: FqrProjectInfo[]; fqr: FqrItem[] } | null>(null)
+  const [partial, setPartial] = useState(false)
+  const { userId } = useAuth()
+  const setMine = useMyProjects((x) => x.set)
+  const loadTools = useCallback(async () => {
+    let failed = false
+    const safe = <T,>(p: Promise<T[]>) =>
+      p.catch(() => {
+        failed = true
+        return [] as T[]
+      })
+    const [sheets, cprdProjects, fqrProjects, fqr] = await Promise.all([safe(api.listCprd()), safe(api.listCprdProjects()), safe(api.fqrProjects()), safe(api.listFqr())])
+    setPartial(failed)
+    setTools({ sheets, cprdProjects, fqrProjects, fqr })
+  }, [])
+  useEffect(() => void loadTools(), [loadTools])
+  const today = todayIso()
+  const overview = useMemo(() => (items && tools ? buildOverview({ items, ...tools }, today) : null), [items, tools, today])
+  useEffect(() => {
+    if (userId && items && tools && !partial) setMine(userId, toMyProjects(items, tools.cprdProjects, tools.fqrProjects))
+  }, [userId, items, tools, partial, setMine])
+  // Ce que d'autres attendent de moi, hors de mes projets
+  const toAnswer = (tools?.fqr ?? []).filter((f) => f.role === 'recipient' && !f.replaced_by && ['todo', 'late'].includes(myFqrState(f, today)))
+  const received = (tools?.fqr ?? []).some((f) => f.role === 'recipient')
+  const toFill = (tools?.sheets ?? []).filter((x) => x.role === 'company')
+
   const demo = async () => {
     setSeeding(true)
     try {
@@ -70,30 +101,49 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2.5">
         <div className="min-w-0">
           <h1 className="font-title text-[1.75rem] leading-none font-bold sm:text-[2.5rem]">Mes projets</h1>
-          <p className="mt-1 text-[0.875rem] text-ink-2 sm:mt-2 sm:text-[0.9375rem]">Un projet par affaire ; dans chaque projet, un lot par demande d’offre.</p>
+          <p className="mt-2 hidden text-[0.9375rem] text-ink-2 sm:block">Choisissez un projet : consultation, CPRD et FQR y sont réunis.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!!items?.length && (
-            <Button variant="ghost" icon={seeding ? <Spinner /> : <Sparkles size={16} />} disabled={seeding} onClick={demo}>
-              Projet exemple
-            </Button>
-          )}
           <Button variant="ghost" icon={<Inbox size={16} />} onClick={() => nav('/offres-recues')} aria-label={todo ? `Offres reçues par e-mail, ${todo} à traiter` : 'Offres reçues par e-mail'}>
             Offres reçues
             {todo > 0 && <span className="num grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-warn px-1 text-[0.6875rem] leading-none font-bold text-white">{todo}</span>}
           </Button>
-          <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => nav('/corbeille')}>
-            Corbeille
-          </Button>
           <Button variant="primary" icon={<Plus size={18} />} onClick={() => setCreating(true)}>
             Nouveau projet
           </Button>
+          <Menu label="Plus d’actions" icon={seeding ? <Spinner /> : <MoreHorizontal size={18} />}>
+            {(close) => (
+              <>
+                <MenuItem icon={<Sparkles />} onClick={() => (close(), void demo())}>
+                  Projet exemple
+                </MenuItem>
+                <MenuItem icon={<Trash2 />} onClick={() => (close(), nav('/corbeille'))}>
+                  Corbeille
+                </MenuItem>
+              </>
+            )}
+          </Menu>
         </div>
       </div>
 
       {error && <ErrorBox message={error} onRetry={reload} />}
-      {!items && !error && <Loading />}
-      {items && items.length === 0 && (
+      {(!items || !overview) && !error && <Loading label="Chargement de vos projets" />}
+      {partial && <ErrorBox message="Certains indicateurs n’ont pas pu être chargés : les chiffres affichés sont incomplets." onRetry={() => void loadTools()} />}
+      {(toAnswer.length > 0 || toFill.length > 0 || received) && (
+        <div className="flex flex-wrap gap-2 text-[0.8438rem]">
+          {received && (
+            <Link to="/fqr" className="inline-flex items-center gap-1.5 rounded-md border border-line-2 bg-sheet px-2.5 py-1.5 font-semibold hover:border-plan">
+              💬 {toAnswer.length ? `${toAnswer.length} FQR à répondre` : 'FQR reçues'} <ArrowRight size={13} aria-hidden />
+            </Link>
+          )}
+          {toFill.length > 0 && (
+            <Link to="/cprd" className="inline-flex items-center gap-1.5 rounded-md border border-line-2 bg-sheet px-2.5 py-1.5 font-semibold hover:border-plan">
+              🗓️ {toFill.length} CPRD à remplir pour un autre chantier <ArrowRight size={13} aria-hidden />
+            </Link>
+          )}
+        </div>
+      )}
+      {items && overview && overview.length === 0 && (
         <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
           <div className="panel flex flex-col gap-6 p-6 sm:p-8">
             <h2 className="font-title text-[1.75rem] leading-tight font-semibold">Lancer une consultation en trois temps</h2>
@@ -131,13 +181,7 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
           </div>
         </div>
       )}
-      {items && items.length > 0 && (
-        <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3">
-          {items.map((it) => (
-            <ProjectCard key={it.project.id} it={it} />
-          ))}
-        </ul>
-      )}
+      {overview && overview.length > 0 && <ProjectsOverview list={overview} partial={partial} />}
 
       <ProjectForm
         open={creating}
@@ -148,55 +192,6 @@ function BuyerHome({ items, error, reload }: { items: ProjectListItem[] | null; 
         }}
       />
     </div>
-  )
-}
-
-function ProjectCard({ it }: { it: ProjectListItem }) {
-  const next = useMemo(() => {
-    const upcoming = it.lots.map((l) => daysUntil(l.due_date)).filter((d): d is number => d != null && d >= 0)
-    return upcoming.length ? Math.min(...upcoming) : null
-  }, [it.lots])
-  const submitted = it.offers.filter((o) => o.status === 'submitted').length
-  return (
-    <li className="min-w-0">
-      <Link to={`/p/${it.project.id}`} className="panel group relative flex h-full min-w-0 flex-col gap-2.5 overflow-hidden p-3.5 pl-4 sm:p-4 sm:pl-5">
-        <span aria-hidden className={cx('absolute inset-y-0 left-0 w-1', it.project.locked_at ? 'bg-warn' : it.project.is_example ? 'bg-plan/50' : 'bg-plan')} />
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <h3 className="line-clamp-2 text-[1.0625rem] leading-tight font-semibold break-words sm:text-[1.125rem]">{it.project.name}</h3>
-            <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[0.8125rem] text-ink-3">
-              {it.project.locked_at && (
-                <span className="inline-flex items-center gap-1 rounded-[3px] bg-warn-soft px-1.5 py-px text-[0.75rem] font-semibold text-warn">
-                  <Lock size={11} /> Verrouillé
-                </span>
-              )}
-              {it.project.is_example && <span className="rounded-[3px] bg-plan-soft px-1.5 py-px text-[0.75rem] font-semibold text-plan">Exemple</span>}
-              <span className="min-w-0 truncate">{it.project.reference || 'Sans référence'}</span>
-              {!it.project.is_example && (
-                <span className="num ml-auto shrink-0 rounded-[4px] border border-line bg-paper/70 px-1.5 py-px text-[0.75rem] font-semibold tracking-[0.1em] text-ink-2" title="Code du projet">
-                  {it.project.access_code}
-                </span>
-              )}
-            </p>
-          </div>
-          <ArrowRight size={16} className="mt-0.5 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-plan" aria-hidden />
-        </div>
-        <dl className="mt-auto grid grid-cols-3 divide-x divide-line/70 rounded-md bg-paper/70 py-1.5 text-center shadow-[inset_0_1px_2px_rgb(27_42_58/0.07)]">
-          <div className="min-w-0 px-1.5">
-            <dd className="num text-[1rem] leading-tight font-semibold">{it.lots.length}</dd>
-            <dt className="truncate text-[0.7188rem] text-ink-3">lot{it.lots.length > 1 ? 's' : ''}</dt>
-          </div>
-          <div className="min-w-0 px-1.5">
-            <dd className="num text-[1rem] leading-tight font-semibold">{submitted}</dd>
-            <dt className="truncate text-[0.7188rem] text-ink-3">offre{submitted > 1 ? 's' : ''}</dt>
-          </div>
-          <div className="min-w-0 px-1.5">
-            <dd className={cx('num text-[1rem] leading-tight font-semibold', next != null && next <= 3 && 'text-warn')}>{next == null ? '—' : next === 0 ? 'ce soir' : `J−${next}`}</dd>
-            <dt className="truncate text-[0.7188rem] text-ink-3">prochaine remise</dt>
-          </div>
-        </dl>
-      </Link>
-    </li>
   )
 }
 

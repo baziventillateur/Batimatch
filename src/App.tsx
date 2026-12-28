@@ -232,9 +232,9 @@ function Shell() {
       )}
       <CprdResume />
       <header className={cx('app-bar no-print', cprd ? 'tool-cprd' : fqr ? 'tool-fqr' : isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={cprd ? 'cprd' : fqr ? 'fqr' : mode}>
-        <div className="mx-auto flex h-12 max-w-[1320px] sm:h-14 items-center justify-between gap-4 px-3 sm:px-6">
-          <span className="flex min-w-0 items-center gap-2.5">
-            <Logo />
+        <div className={cx('app-bar-in mx-auto max-w-[1320px] px-3 sm:px-6', isBuyer && 'has-project')}>
+          <Logo />
+          <span className="app-bar-tools">
             <ToolSwitch />
           </span>
           <UserMenu />
