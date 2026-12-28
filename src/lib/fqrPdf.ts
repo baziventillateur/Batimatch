@@ -425,34 +425,38 @@ export async function buildFqrPdf({ f, codes, authorName, url }: FqrPdfInput): P
   doc.text(latin(`Code GED : ${code}`), M, y)
   y += 4
 
-  // ─── Annexes : les images cochées, en grand (deux par page) ───
-  if (annexes.length) {
-    newPage()
-    band('Annexes', M, CW, 7)
-    y += 10
-    for (const a of annexes) {
-      const img = await image(a.path, 1800)
-      if (!img) continue
-      const k = Math.min(CW / img.w, 118 / img.h)
-      const h = img.h * k
-      ensure(h + 9)
-      font(9, 'bold')
-      doc.text(latin(`Annexe ${a.n} - ${a.label}`), M, y + 3)
-      doc.addImage(img.data, 'JPEG', M + (CW - img.w * k) / 2, y + 5, img.w * k, h)
-      doc.setDrawColor(...INK3)
-      doc.rect(M + (CW - img.w * k) / 2, y + 5, img.w * k, h)
-      doc.setDrawColor(...INK)
-      y += h + 12
-    }
+  // ─── Annexes : une image par page, en grand sur toute la page (page à l'italienne pour une image en largeur) ───
+  for (const a of annexes) {
+    const img = await image(a.path, 2600)
+    if (!img) continue
+    const wide = img.w > img.h * 1.05
+    doc.addPage('a4', wide ? 'landscape' : 'portrait')
+    const pw = doc.internal.pageSize.getWidth()
+    const ph = doc.internal.pageSize.getHeight()
+    y = 10
+    band(`Annexe ${a.n} - ${a.label}`, M, pw - 2 * M, 7)
+    const top = 20
+    const boxW = pw - 2 * M
+    const boxH = ph - top - 12
+    const k = Math.min(boxW / img.w, boxH / img.h)
+    const w = img.w * k
+    const h = img.h * k
+    const x = M + (boxW - w) / 2
+    doc.addImage(img.data, 'JPEG', x, top, w, h)
+    doc.setDrawColor(...INK3)
+    doc.rect(x, top, w, h)
+    doc.setDrawColor(...INK)
   }
 
   // ─── Pied de page ───
   const pages = doc.getNumberOfPages()
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
+    const pw = doc.internal.pageSize.getWidth()
+    const ph = doc.internal.pageSize.getHeight()
     font(7, 'normal', INK3)
-    doc.text(latin(`FQR ${no} - ind. ${f.indice}${code ? ` - ${code}` : ''}`), M, PAGE_H - 7)
-    doc.text(`${i}/${pages}`, PAGE_W - M, PAGE_H - 7, { align: 'right' })
+    doc.text(latin(`FQR ${no} - ind. ${f.indice}${code ? ` - ${code}` : ''}`), M, ph - 7)
+    doc.text(`${i}/${pages}`, pw - M, ph - 7, { align: 'right' })
   }
   return doc.output('blob')
 }

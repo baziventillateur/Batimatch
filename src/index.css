@@ -16,6 +16,17 @@
   qu'on passe sur le moins-disant d'un comparatif imprimé.
 */
 @theme {
+  /* Noms repris de PaceApp (éditeur PDF), branchés sur la palette Batimatch */
+  --color-background: var(--color-sheet);
+  --color-foreground: var(--color-ink);
+  --color-muted: var(--color-paper);
+  --color-muted-foreground: var(--color-ink-3);
+  --color-border: var(--color-line-2);
+  --color-primary: var(--color-plan);
+  --color-primary-foreground: #fff;
+  --color-accent: var(--color-plan-soft);
+  --color-destructive: var(--color-bad);
+  --color-destructive-foreground: #fff;
   --color-paper: #f3f5f8;
   --color-sheet: #ffffff;
   --color-ink: #1b2a3a;
@@ -1851,6 +1862,10 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
   .fqr-page { width: 100% !important; max-width: 100% !important; box-sizing: border-box; overflow: visible !important; }
   .fqr-page textarea { display: none !important; }
   .fqr-annexes { break-before: page; }
-  .fqr-annex { break-inside: avoid; }
-  .fqr-annex img { max-height: 120mm !important; }
+  .fqr-annex { break-inside: avoid; break-before: page; }
+  .fqr-annex:first-of-type { break-before: auto; }
+  .fqr-annex img { width: 100% !important; height: auto !important; max-height: 255mm !important; object-fit: contain; }
 }
+
+/* Éditeur PDF repris de PaceApp : au-dessus de la visionneuse (z 80) et des fenêtres */
+.layer-dialog { z-index: 110; }

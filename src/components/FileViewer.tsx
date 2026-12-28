@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, PenLine, X } from 'lucide-react'
 import { api, errorMessage } from '../data'
 import { fmtSize, kindOf, type FileRow } from '../lib/files'
 import { downloadOne } from '../lib/zip'
@@ -22,7 +22,13 @@ export default function FileViewer({
   onOpen,
   getUrl = (f) => api.fileUrl(f),
   container,
+  onEdit,
+  onDownload,
 }: {
+  /** PDF ou image modifiable : bouton « Annoter » (éditeur repris de PaceApp) */
+  onEdit?: (f: FileRow) => void
+  /** Téléchargement depuis un autre stockage que les pièces du dossier */
+  onDownload?: (f: FileRow) => void
   file: FileRow
   files: FileRow[]
   onClose: () => void
@@ -80,16 +86,31 @@ export default function FileViewer({
         <div className="min-w-0 flex-1">
           <p className="truncate text-[0.9375rem] font-semibold">{file.name}</p>
           <p className="truncate text-[0.75rem] text-white/55">
-            {[file.folder, fmtSize(file.size), info].filter(Boolean).join('  |  ')}
+            {[file.folder, file.size > 0 && fmtSize(file.size), info].filter(Boolean).join('  |  ')}
           </p>
         </div>
-        <IconButton label="Pièce précédente" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!prev} onClick={() => prev && onOpen(prev)}>
-          <ChevronLeft size={18} />
-        </IconButton>
-        <IconButton label="Pièce suivante" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!next} onClick={() => next && onOpen(next)}>
-          <ChevronRight size={18} />
-        </IconButton>
-        <IconButton label="Télécharger" className="text-white/80 hover:bg-white/10 hover:text-white" onClick={() => downloadOne(file).catch((e) => notice(errorMessage(e)))}>
+        {onEdit && (kind === 'pdf' || kind === 'image') && (
+          <button
+            type="button"
+            title="Annoter : stylo, surligneur, texte"
+            aria-label="Annoter"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-plan px-2.5 text-[0.8125rem] font-semibold text-white hover:bg-plan-dark"
+            onClick={() => onEdit(file)}
+          >
+            <PenLine size={14} /> Annoter
+          </button>
+        )}
+        {(files.length > 1 || prev || next) && (
+          <>
+            <IconButton label="Pièce précédente" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!prev} onClick={() => prev && onOpen(prev)}>
+              <ChevronLeft size={18} />
+            </IconButton>
+            <IconButton label="Pièce suivante" className="text-white/80 hover:bg-white/10 hover:text-white" disabled={!next} onClick={() => next && onOpen(next)}>
+              <ChevronRight size={18} />
+            </IconButton>
+          </>
+        )}
+        <IconButton label="Télécharger" className="text-white/80 hover:bg-white/10 hover:text-white" onClick={() => (onDownload ? onDownload(file) : downloadOne(file).catch((e) => notice(errorMessage(e))))}>
           <Download size={18} />
         </IconButton>
       </header>

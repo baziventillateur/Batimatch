@@ -39,7 +39,7 @@ import {
 import { useProjectContext } from '../../lib/projectContext'
 import { Button, Dialog, EmptyState, Loading, Menu, MenuItem, Spinner, cx } from '../../components/ui'
 import { InfoTip } from '../cprd/IndiceDialog'
-import { AnnexContext, FileList, FqrImage, FqrStatePill, ImageGallery, useFileUrl, useNarrow } from './parts'
+import { AnnexContext, FileList, FqrStatePill, FqrViewer, ImageGallery, imageItem, useFileUrl, useNarrow } from './parts'
 
 type Patch = Partial<Pick<FqrItem, 'values' | 'subject' | 'recipients' | 'copies' | 'due_date' | 'ref' | 'template'>>
 /** Nouvelle valeur d'un bloc, ou calcul à partir de la dernière (les envois d'images finissent après la frappe) */
@@ -1002,20 +1002,22 @@ function Block({
 
 /** Annexes : les images cochées « Annexe », en grand, à la fin de la fiche (nouvelle page à l'impression) */
 function AnnexSection({ annexes }: { annexes: { path: string; label: string; n: number }[] }) {
+  const [view, setView] = useState<number | null>(null)
   return (
     <section className="fqr-annexes border-t-2 border-line">
       <h2 className="fqr-heading flex items-baseline gap-2 bg-paper px-3 py-2 text-[0.875rem] font-bold tracking-[0.02em] uppercase sm:px-4">
-        Annexes <span className="no-print text-[0.75rem] font-normal tracking-normal text-ink-3 normal-case">🔍 en grand format dans le PDF</span>
+        Annexes <span className="no-print text-[0.75rem] font-normal tracking-normal text-ink-3 normal-case">🔍 une page par annexe dans le PDF · clic pour ouvrir</span>
       </h2>
       <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-4 sm:p-4 print:grid-cols-1">
-        {annexes.map((a) => (
-          <AnnexFigure key={a.path} a={a} />
+        {annexes.map((a, i) => (
+          <AnnexFigure key={a.path} a={a} onOpen={() => setView(i)} />
         ))}
       </div>
+      {view !== null && <FqrViewer items={annexes.map((a) => imageItem(a.path, `Annexe ${a.n}`, 0))} start={view} onClose={() => setView(null)} />}
     </section>
   )
 }
-function AnnexFigure({ a }: { a: { path: string; label: string; n: number } }) {
+function AnnexFigure({ a, onOpen }: { a: { path: string; label: string; n: number }; onOpen: () => void }) {
   const url = useFileUrl(a.path)
   return (
     <figure className="fqr-annex grid gap-1.5">
@@ -1023,9 +1025,9 @@ function AnnexFigure({ a }: { a: { path: string; label: string; n: number } }) {
         Annexe {a.n} · <span className="font-normal text-ink-2">{a.label}</span>
       </figcaption>
       {url ? (
-        <a href={url} target="_blank" rel="noreferrer noopener" className="justify-self-start">
-          <img src={url} alt={`Annexe ${a.n}`} className="h-28 w-auto rounded border border-line-2 object-contain print:h-auto print:max-h-[120mm] print:w-full" loading="lazy" />
-        </a>
+        <button type="button" className="cursor-zoom-in justify-self-start" aria-label={`Ouvrir l’annexe ${a.n}`} onClick={onOpen}>
+          <img src={url} alt={`Annexe ${a.n}`} className="h-28 w-auto rounded border border-line-2 object-contain print:h-auto print:max-h-[255mm] print:w-full" loading="lazy" />
+        </button>
       ) : (
         <Spinner />
       )}
@@ -1174,7 +1176,7 @@ function AnswerBlock({
               annex={draft.annex ?? []}
               onAnnex={(annex) => setDraft((d) => ({ ...d, annex }))}
             />
-            <FileList files={draft.files ?? []} editable onChange={(files) => setDraft((d) => ({ ...d, files }))} upload={upload} />
+            <FileList primary={mine} files={draft.files ?? []} editable onChange={(files) => setDraft((d) => ({ ...d, files }))} upload={upload} />
             {b.ask && <AskBox ask={b.ask} value={draft.check ?? null} required onChange={(check) => setDraft({ ...draft, check })} />}
             {err && <p className="text-[0.75rem] text-bad">{err}</p>}
             <div className="no-print flex flex-wrap items-center justify-end gap-2">
@@ -1192,13 +1194,7 @@ function AnswerBlock({
         ) : answered ? (
           <>
             {!!v?.text?.trim() && <p className="text-[0.9062rem] leading-relaxed whitespace-pre-wrap">{v.text}</p>}
-            {!!v?.images?.length && (
-              <div className="fqr-gallery grid grid-cols-2 gap-1.5">
-                {v.images.map((p, i) => (
-                  <FqrImage key={p} path={p} alt={`${b.label} ${i + 1}`} className="aspect-[4/3]" annex={!!v.annex?.includes(p)} />
-                ))}
-              </div>
-            )}
+            <ImageGallery paths={v?.images ?? []} editable={false} label={b.label} annex={v?.annex} />
             <FileList files={v?.files ?? []} editable={false} />
             {b.ask && <AskBox ask={b.ask} value={v?.check ?? null} />}
             {v?.entered_by && <p className="text-[0.6875rem] text-ink-3">Saisie par {v.entered_by} d’après la réponse reçue</p>}
