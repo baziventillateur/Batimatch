@@ -42,7 +42,7 @@ declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (req
 const VERSION = '1.0.0'
 const APP = 'https://batimatch.paceapp.fr'
 /** Adresses publiques acceptées devant la fonction (mandataire Cloudflare) */
-const PUBLIC_HOSTS = ['mcp.batimatch.paceapp.fr']
+const PUBLIC_HOSTS = ['mcp-batimatch.paceapp.fr', 'mcp.batimatch.paceapp.fr']
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')
 const ANON = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
 

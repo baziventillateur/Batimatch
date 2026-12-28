@@ -5,7 +5,7 @@ import { Check, Copy } from 'lucide-react'
 import { api, errorMessage, type McpStatus } from '../data'
 import { Button, Toggle } from './ui'
 
-export const MCP_URL = 'https://batimatch-mcp.emir-khatmi.workers.dev'
+export const MCP_URL = 'https://mcp-batimatch.paceapp.fr'
 const TOOL: Record<string, string> = {
   list_projects: 'Projets lus',
   search_fqr: 'Recherche de FQR',

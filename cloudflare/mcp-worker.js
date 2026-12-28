@@ -1,4 +1,4 @@
-// Worker Cloudflare « batimatch-mcp » : donne au connecteur Claude l'adresse https://mcp.batimatch.paceapp.fr
+// Worker Cloudflare « batimatch-mcp » : donne au connecteur Claude l'adresse https://mcp-batimatch.paceapp.fr
 // et renvoie chaque appel à la fonction Supabase « mcp ». Aucun secret ici : l'accès se fait avec le jeton de
 // l'utilisateur, vérifié par la fonction.
 const UPSTREAM = 'https://uhdanxctslncwwmcziba.supabase.co/functions/v1/mcp'
