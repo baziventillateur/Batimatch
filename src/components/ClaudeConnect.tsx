@@ -21,6 +21,8 @@ const TOOL: Record<string, string> = {
   create_fqr_indice: '↻ Nouvel indice',
   prepare_fqr_send: 'Envoi préparé',
   send_fqr: '📨 FQR envoyée',
+  prepare_reminders: 'Relances préparées',
+  send_reminders: '🔔 Relances envoyées',
 }
 const STATUS: Record<string, string> = { ok: '', refused: 'refusé', rate_limited: 'débit', blocked: 'bloqué', error: 'erreur' }
 const when = (iso: string) => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -52,7 +54,7 @@ export function ClaudeConnect() {
         </Button>
       </div>
       <p className="text-[0.75rem] text-ink-3">Dans Claude : Paramètres › Connecteurs › Ajouter un connecteur personnalisé › collez l’adresse › connectez-vous avec ce compte.</p>
-      <div title="Activée : Claude lit seulement. Désactivée : il peut créer des brouillons de FQR, y joindre des pièces, et envoyer après votre « oui » sur un récapitulatif.">
+      <div title="Activée : Claude lit seulement. Désactivée : il peut créer des brouillons de FQR, y joindre des pièces, envoyer et relancer après votre « oui » sur un récapitulatif.">
         <Toggle
           checked={s.read_only}
           onChange={(on) => {
@@ -62,7 +64,7 @@ export function ClaudeConnect() {
           }}
           label={
             <span>
-              🔒 Lecture seule <span className="text-ink-3">· {s.read_only ? 'Claude lit, sans rien créer' : 'Claude peut créer des FQR et les envoyer après votre accord'}</span>
+              🔒 Lecture seule <span className="text-ink-3">· {s.read_only ? 'Claude lit, sans rien créer' : 'Claude peut créer des FQR, les envoyer et relancer, après votre accord'}</span>
             </span>
           }
         />

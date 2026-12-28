@@ -8,4 +8,5 @@ const common = { bundle: true, format: 'esm', platform: 'neutral', target: 'es20
 // mcp/server.ts : Supabase exécute le TypeScript tel quel).
 await build({ ...common, entryPoints: ['mcp/lib.ts'], minify: true, outfile: 'supabase/functions/mcp/lib.ts' })
 copyFileSync('mcp/server.ts', 'supabase/functions/mcp/index.ts')
+copyFileSync('mcp/remind.ts', 'supabase/functions/mcp/remind.ts')
 console.log('supabase/functions/mcp : index.ts et lib.ts prêts')

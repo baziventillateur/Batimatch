@@ -4836,3 +4836,162 @@ end;
 $$;
 revoke all on function public.fqr_mcp_send(uuid, text) from public, anon;
 grant execute on function public.fqr_mcp_send(uuid, text) to authenticated;
+
+-- ─── Connecteur Claude : relances (FQR et CPRD), en deux temps ────────────────────────────────────────
+-- Préparation : on fige la liste (fiche, version, adresses) et le message sous un jeton de 15 minutes.
+-- Envoi : chaque ligne est revérifiée ; celle qui a changé entre-temps est sautée, les autres partent.
+create table if not exists public.mcp_remind_tokens (
+  token_hash text primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  items jsonb not null,
+  message text not null default '',
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  sent_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.mcp_remind_tokens enable row level security;
+
+-- Une ligne à relancer : état actuel, adresses et motif de refus éventuel (null : elle peut partir)
+create or replace function public.mcp_remind_item(p_kind text, p_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  f public.fqr_items;
+  s public.cprd_sheets;
+  v_reason text;
+  v_to jsonb;
+begin
+  if p_kind = 'fqr' then
+    select x.* into f from public.fqr_items x join public.projects p on p.id = x.project_id and p.deleted_at is null and not coalesce(p.is_example, false) where x.id = p_id;
+    if not found or public.cprd_role(f.project_id) is null then return jsonb_build_object('kind', 'fqr', 'id', p_id, 'reason', 'forbidden'); end if;
+    select coalesce(jsonb_agg(distinct lower(r ->> 'email')), '[]'::jsonb) into v_to
+    from jsonb_array_elements(f.recipients) r
+    where (public.fqr_pending(f.template, f.data, f.recipients) -> 'pending') ? upper(r ->> 'party');
+    v_reason := case
+      when f.replaced_by is not null then 'old'
+      when f.status = 'draft' then 'draft'
+      when f.status <> 'sent' or jsonb_array_length(v_to) = 0 then 'answered'
+      when f.reopened_at is not null then 'reopened'
+      when exists (select 1 from public.fqr_mails m where m.fqr_id = p_id and m.kind in ('sent', 'reminder') and m.created_at > now() - interval '1 hour') then 'recent'
+    end;
+    return jsonb_build_object('kind', 'fqr', 'id', p_id, 'mark', f.version::text || ':' || md5(v_to::text), 'to', v_to, 'reason', v_reason);
+  elsif p_kind = 'cprd' then
+    select x.* into s from public.cprd_sheets x join public.projects p on p.id = x.project_id and p.deleted_at is null and not coalesce(p.is_example, false) where x.id = p_id;
+    if not found or not public.cprd_is_owner(p_id) then return jsonb_build_object('kind', 'cprd', 'id', p_id, 'reason', 'forbidden'); end if;
+    -- Mêmes adresses que l'e-mail : contacts et comptes qui ont rejoint, sauf ceux qui ont coupé ces messages
+    select coalesce(jsonb_agg(distinct e), '[]'::jsonb) into v_to
+    from (select lower(trim(c)) as e from unnest(s.contacts) c
+          union select lower(u.email) from public.cprd_members m join auth.users u on u.id = m.user_id where m.sheet_id = p_id) t
+    where coalesce(e, '') <> '' and not exists (
+      select 1 from jsonb_array_elements(coalesce(s.people, '[]'::jsonb)) p
+      where lower(p ->> 'email') = t.e and (p ->> 'notify' = 'none'
+        or (p ->> 'notify' = 'key' and exists (select 1 from public.cprd_members m where m.sheet_id = p_id))));
+    v_reason := case
+      when s.status = 'proposed' then 'proposed'
+      when jsonb_array_length(v_to) = 0 then 'no_contact'
+      when exists (select 1 from public.cprd_mails m where m.sheet_id = p_id and m.kind in ('invite', 'point', 'weekly')
+                   and m.status in ('queued', 'sending', 'sent') and m.created_at > now() - interval '1 hour') then 'recent'
+    end;
+    return jsonb_build_object('kind', 'cprd', 'id', p_id, 'mark', s.version::text || ':' || s.status || ':' || md5(v_to::text), 'to', v_to, 'reason', v_reason,
+                              'invite', not exists (select 1 from public.cprd_members m where m.sheet_id = p_id));
+  end if;
+  return jsonb_build_object('kind', p_kind, 'id', p_id, 'reason', 'forbidden');
+end;
+$$;
+revoke all on function public.mcp_remind_item(text, uuid) from public, anon, authenticated;
+
+create or replace function public.mcp_remind_prepare(p_fqr uuid[], p_cprd uuid[], p_message text default '')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_all jsonb;
+  v_ready jsonb;
+  v_left integer;
+  v_token text;
+begin
+  if auth.uid() is null then raise exception 'MCP_AUTH'; end if;
+  if not public.mcp_allowed() then raise exception 'MCP_RESERVED'; end if;
+  if public.mcp_read_only() then raise exception 'MCP_READ_ONLY'; end if;
+  if coalesce(cardinality(p_fqr), 0) + coalesce(cardinality(p_cprd), 0) not between 1 and 20 then raise exception 'MCP_REMIND_COUNT'; end if;
+  select coalesce(jsonb_agg(public.mcp_remind_item(k, id)), '[]'::jsonb) into v_all
+  from (select distinct 'fqr' as k, x as id from unnest(p_fqr) x union all select distinct 'cprd', x from unnest(p_cprd) x) t;
+  select coalesce(jsonb_agg(i), '[]'::jsonb) into v_ready from jsonb_array_elements(v_all) i where i ->> 'reason' is null;
+  select 30 - coalesce(sum(sent_count), 0) into v_left from public.mcp_remind_tokens where user_id = auth.uid() and used_at > now() - interval '24 hours';
+  if jsonb_array_length(v_ready) > v_left then raise exception 'MCP_REMIND_CAP'; end if;
+  -- Un seul récapitulatif valable à la fois : le précédent est annulé
+  delete from public.mcp_remind_tokens where (user_id = auth.uid() and used_at is null) or created_at < now() - interval '7 days';
+  if jsonb_array_length(v_ready) > 0 then
+    v_token := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+    insert into public.mcp_remind_tokens (token_hash, user_id, items, message, expires_at)
+    values (encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), auth.uid(), v_ready, left(coalesce(p_message, ''), 2000), now() + interval '15 minutes');
+  end if;
+  return jsonb_build_object('token', v_token, 'items', v_all, 'expires_in_s', 900);
+end;
+$$;
+revoke all on function public.mcp_remind_prepare(uuid[], uuid[], text) from public, anon;
+grant execute on function public.mcp_remind_prepare(uuid[], uuid[], text) to authenticated;
+
+create or replace function public.mcp_remind_send(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  t public.mcp_remind_tokens;
+  i jsonb;
+  c jsonb;
+  r jsonb;
+  v_id uuid;
+  v_reason text;
+  v_left integer;
+  v_out jsonb := '[]'::jsonb;
+  n integer := 0;
+begin
+  if auth.uid() is null then raise exception 'MCP_AUTH'; end if;
+  if not public.mcp_allowed() then raise exception 'MCP_RESERVED'; end if;
+  if public.mcp_read_only() then raise exception 'MCP_READ_ONLY'; end if;
+  perform pg_advisory_xact_lock(hashtext('mcp_remind:' || auth.uid()::text));
+  select * into t from public.mcp_remind_tokens
+  where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'UTF8')), 'hex') and user_id = auth.uid() for update;
+  if not found then raise exception 'MCP_TOKEN'; end if;
+  if t.used_at is not null then return jsonb_build_object('already', true, 'sent', 0, 'items', '[]'::jsonb); end if;
+  if t.expires_at < now() then raise exception 'MCP_TOKEN_EXPIRED'; end if;
+  select 30 - coalesce(sum(sent_count), 0) into v_left from public.mcp_remind_tokens where user_id = auth.uid() and used_at > now() - interval '24 hours';
+  if jsonb_array_length(t.items) > v_left then raise exception 'MCP_REMIND_CAP'; end if;
+  for i in select x from jsonb_array_elements(t.items) x loop
+    v_id := (i ->> 'id')::uuid;
+    if i ->> 'kind' = 'fqr' then perform 1 from public.fqr_items where id = v_id for update;
+    else perform 1 from public.cprd_sheets where id = v_id for update; end if;
+    c := public.mcp_remind_item(i ->> 'kind', v_id);
+    v_reason := c ->> 'reason';
+    if v_reason is null and (c ->> 'mark' is distinct from i ->> 'mark' or c ->> 'invite' is distinct from i ->> 'invite') then v_reason := 'changed'; end if;
+    if v_reason is null then
+      begin
+        if i ->> 'kind' = 'fqr' then
+          if public.fqr_send_dated(v_id, t.message) = 0 then v_reason := 'answered'; end if;
+        else
+          r := public.cprd_send(array[v_id], t.message);
+          if (r ->> 'sent')::int = 0 then v_reason := coalesce(r -> 'skipped' -> 0 ->> 'reason', 'error'); end if;
+        end if;
+      exception when others then
+        v_reason := case when sqlerrm = 'fqr_recent' then 'recent' else 'error' end;
+      end;
+    end if;
+    if v_reason is null then n := n + 1; end if;
+    v_out := v_out || jsonb_build_object('kind', i ->> 'kind', 'id', v_id, 'sent', v_reason is null, 'reason', v_reason, 'to', c -> 'to');
+  end loop;
+  update public.mcp_remind_tokens set used_at = now(), sent_count = n where token_hash = t.token_hash;
+  return jsonb_build_object('already', false, 'sent', n, 'items', v_out);
+end;
+$$;
+revoke all on function public.mcp_remind_send(text) from public, anon;
+grant execute on function public.mcp_remind_send(text) to authenticated;

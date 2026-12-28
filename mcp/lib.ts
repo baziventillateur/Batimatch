@@ -33,3 +33,4 @@ export {
 } from '../src/lib/fqr'
 export { STATE_LABEL, docState, fullRef, isDoc, kpis, limitDate, normalizeCodes, type CprdSheet, type DocState } from '../src/lib/cprd'
 
+export { composeCprdMail, pointOf } from '../src/lib/cprdMail'

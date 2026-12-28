@@ -858,6 +858,27 @@ console.log('✓ CPRD contacts : fiches nettoyées, e-mails choisis, lecture seu
   await db.query(`update public.mcp_settings set allowed = true where user_id = $1`, [B])
   assert.equal((await as(B, `select public.mcp_rate_hit(false) as w`)).rows[0].w, 0, 'compte autorisé en base : connecteur ouvert')
   assert.equal((await as(C1, `select public.mcp_rate_hit(false) as w`)).rows[0].w, -2, 'les autres comptes restent refusés')
+  // Relances par le connecteur : deux temps, seulement ceux qui n'ont pas répondu, une fiche modifiée est sautée
+  const prep = async (u, f, c, m = '') => (await as(u, `select public.mcp_remind_prepare($1::uuid[], $2::uuid[], $3) as r`, [f, c, m])).rows[0].r
+  const go = async (u, t) => (await as(u, `select public.mcp_remind_send($1) as r`, [t])).rows[0].r
+  await fails(C1, `select public.mcp_remind_prepare(array['${fm}']::uuid[], '{}', '')`, 'relance par un compte non autorisé')
+  assert.equal((await prep(B, [fm], [])).items[0].reason, 'recent', 'pas de relance dans l’heure qui suit l’envoi')
+  await db.query(`update public.fqr_mails set created_at = created_at - interval '3 hours' where fqr_id = $1`, [fm])
+  await db.query(`update public.cprd_mails set created_at = created_at - interval '3 hours'`)
+  const dr = (await as(B, `select public.fqr_create($1, $2::jsonb) as id`, [cprdProject, JSON.stringify(tpl)])).rows[0].id
+  const rp = await prep(B, [fm, dr], [sheet2.id], 'Merci de répondre')
+  assert.deepEqual(rp.items.map((x) => [x.id === fm ? 'fm' : x.id === dr ? 'dr' : 'cprd', x.reason]).sort(), [['cprd', null], ['dr', 'draft'], ['fm', null]], 'brouillon écarté')
+  assert.deepEqual(rp.items.find((x) => x.id === fm).to, ['c1@test.fr'])
+  await fails(B, `select public.mcp_remind_send('faux')`, 'relance avec un mauvais jeton')
+  await db.query(`update public.cprd_sheets set version = version + 1 where id = $1`, [sheet2.id])
+  const rs = await go(B, rp.token)
+  assert.deepEqual([rs.sent, rs.items.find((x) => x.id === fm).sent, rs.items.find((x) => x.id === sheet2.id).reason], [1, true, 'changed'], 'FQR relancée, CPRD modifié entre-temps sauté')
+  assert.deepEqual((await go(B, rp.token)).already, true, 'second appel : rien ne repart')
+  assert.deepEqual((await db.query(`select count(*)::int as n, min(message) as m from public.fqr_mails where fqr_id = $1 and kind = 'reminder'`, [fm])).rows[0], { n: 1, m: 'Merci de répondre' })
+  const rc = await prep(B, [], [sheet2.id])
+  assert.equal((await go(B, rc.token)).sent, 1, 'CPRD relancé')
+  assert.equal((await prep(B, [], [sheet2.id])).items[0].reason, 'recent', 'pas deux relances CPRD dans l’heure')
+  assert.equal((await db.query(`select status from public.fqr_items where id = $1`, [dr])).rows[0].status, 'draft', 'un brouillon n’est jamais envoyé par une relance')
   // Modèles : chacun les siens ; codification : administrateur
   await as(B, `insert into public.fqr_templates (name, blocks) values ('Mon modèle', '[]'::jsonb)`)
   assert.equal((await as(C1, `select count(*)::int as n from public.fqr_templates`)).rows[0].n, 0, 'modèles d’un autre compte invisibles')

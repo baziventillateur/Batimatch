@@ -59,7 +59,7 @@ export default function OAuthConsent({ email }: { email: string }) {
             <p className="flex gap-2 text-[0.875rem] text-ink-2">
               <ShieldCheck size={18} className="mt-0.5 shrink-0 text-plan" />
               <span>
-                {client} pourra lire vos FQR et vos CPRD avec vos droits. Il ne crée et n’envoie des FQR que si vous désactivez la « lecture seule » dans votre profil, et jamais sans votre accord sur
+                {client} pourra lire vos FQR et vos CPRD avec vos droits. Il ne crée, n’envoie et ne relance que si vous désactivez la « lecture seule » dans votre profil, et jamais sans votre accord sur
                 un récapitulatif.
               </span>
             </p>
