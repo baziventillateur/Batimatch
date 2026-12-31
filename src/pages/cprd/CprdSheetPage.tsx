@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, ChevronLeft, CloudOff, Copy, Download, ExternalLink, Info, MoreHorizontal, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
-import {
+import { duplicateNums, freeNumAfter, orderNo,
   DEFAULT_PARTIES,
   EMPTY_CODES,
   autoRefs,
@@ -113,8 +113,8 @@ export default function CprdSheetPage() {
   const [height, setHeight] = useState(480)
   const [filter, setFilterState] = useState<CprdFilter>(NO_FILTER)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [toastState, setToastState] = useState<{ text: string; action?: { label: string; run: () => void }; ms: number } | null>(null)
-  const setToast = useCallback((text: string | null, action?: { label: string; run: () => void }, ms = 2600) => setToastState(text ? { text, action, ms } : null), [])
+  const [toastState, setToastState] = useState<{ text: string; action?: { label: string; run: () => void }; ms: number; warn?: boolean } | null>(null)
+  const setToast = useCallback((text: string | null, action?: { label: string; run: () => void }, ms = 2600, warn = false) => setToastState(text ? { text, action, ms, warn } : null), [])
   const toast = toastState?.text ?? null
   useEffect(() => {
     if (!toastState) return
@@ -145,7 +145,9 @@ export default function CprdSheetPage() {
   const gridBox = useRef<HTMLDivElement>(null)
   // Lignes ajoutées ou modifiées sous un filtre : elles restent affichées jusqu'au prochain changement de filtre
   const keep = useRef(new Set<string>())
+  const dupSeen = useRef(new Set<string>())
   const setFilter = useCallback((f: CprdFilter) => {
+    dupSeen.current.clear()
     keep.current = new Set()
     setFilterState(f)
   }, [])
@@ -391,6 +393,65 @@ export default function CprdSheetPage() {
   // Lot de la fiche, s'il figure dans la codification : donné aux documents ajoutés
   const rowNos = useMemo(() => new Map(rows.map((r, i) => [r.id, i + 1])), [rows])
   const sheetLot = sheet ? sheetLotCode(sheet.lot_name, sheet.codes?.lots ?? [], sheet.lot_code) : ''
+  // N° d'ordre en double chez cette entreprise : case rouge, pastille de filtre et message au moment de la saisie
+  const codes = sheet?.codes ?? EMPTY_CODES
+  const dupRows = useMemo(() => duplicateNums(rows, versions.next, codes), [rows, versions, codes])
+  const dupText = (r: CprdRow) => `ligne ${rowNos.get(r.id)}${r.title.trim() ? ` (${r.title.trim().slice(0, 40)})` : ''}`
+  const padNo = (x: number) => String(x).padStart(codes.format?.digits ?? 3, '0')
+  const dupKey = useMemo(() => {
+    const free = new Map<number, number>()
+    return JSON.stringify(
+      [...dupRows].map(([id, others]) => {
+        const n = orderNo(others[0], codes) ?? 0
+        if (!free.has(n)) free.set(n, freeNumAfter(n, rows, codes))
+        return [id, `⚠️ N° ${padNo(n)} déjà pris : ${others.map(dupText).join(', ')}. Premier n° libre : ${padNo(free.get(n)!)}`]
+      }),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dupText et padNo ne dépendent que de rowNos et codes
+  }, [dupRows, rows, codes, rowNos])
+  const numDups = useMemo(() => new Map(JSON.parse(dupKey) as [string, string][]), [dupKey])
+  // Sous le filtre « N° en double », les lignes d'un doublon corrigé restent là le temps de finir
+  if (filter.dup) for (const id of dupRows.keys()) dupSeen.current.add(id)
+  /** Document signalé par le message du bas : le message part dès que le doublon est réglé */
+  const dupToast = useRef<{ id: string; n: number } | null>(null)
+  /** Donne à cette ligne le premier n° libre, si elle porte toujours ce n° en double */
+  const giveFree = (id: string, n: number) => {
+    setToast(null)
+    const all = live.current.rows
+    const row = all.find((r) => r.id === id)
+    if (!row || orderNo(row, codes) !== n) return
+    const free = padNo(freeNumAfter(n, all, codes))
+    keep.current.add(id)
+    change(all.map((r) => (r.id === id ? { ...r, num: free } : r)))
+    setToast(`N° ${free} donné`, { label: 'Annuler', run: () => (setToast(null), void step('undo')) }, 5000)
+  }
+  /** Lignes dont le n° vient d'être tapé ou collé ici : seules celles-là préviennent */
+  const numTyped = useRef(new Set<string>())
+  useEffect(() => {
+    const shown = dupToast.current
+    if (shown && (!dupRows.has(shown.id) || orderNo(live.current.rows.find((r) => r.id === shown.id) ?? newRow(), codes) !== shown.n)) {
+      dupToast.current = null
+      setToastState((t) => (t?.warn ? null : t))
+    }
+    if (!numTyped.current.size) return
+    // Court délai : en tapant « 201 », on passe par 2 puis 20
+    const t = window.setTimeout(() => {
+      const ids = [...numTyped.current].filter((id) => dupRows.has(id))
+      numTyped.current.clear()
+      if (!ids.length) return
+      if (ids.length > 1) return setToast(`${ids.length} lignes portent un N° déjà pris`, { label: 'Voir', run: () => (setToast(null), setFilter({ ...NO_FILTER, dup: true })) }, 8000, true)
+      const id = ids[0]
+      const all = live.current.rows
+      const row = all.find((r) => r.id === id)
+      const n = row && orderNo(row, codes)
+      if (!row || n == null) return
+      dupToast.current = { id, n }
+      setToast(`N° ${padNo(n)} déjà pris : ${dupRows.get(id)!.map(dupText).join(', ')}`, { label: `Mettre ${padNo(freeNumAfter(n, all, codes))}`, run: () => giveFree(id, n) }, 8000, true)
+    }, 800)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- suit les lignes ; le reste est relu au moment du message
+  }, [rows, dupRows])
+
   const ctx: GridCtx | null = useMemo(
     () =>
       sheet
@@ -419,15 +480,16 @@ export default function CprdSheetPage() {
             onMoveRow,
             onToggleHistory,
             onDropFiles,
+            numDups,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles, onMoveRow],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles, onMoveRow, numDups],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)
   const visible = useMemo(() => {
     if (!sheet) return rows
-    const shown = (r: CprdRow) => (filtered ? keep.current.has(r.id) || matchRow(r, filter, sheet.parties, sheet.visa_weeks, today) : true)
+    const shown = (r: CprdRow) => (filtered ? keep.current.has(r.id) || ((!filter.dup || dupRows.has(r.id) || dupSeen.current.has(r.id)) && matchRow(r, filter, sheet.parties, sheet.visa_weeks, today)) : true)
     // Sous un filtre, un titre reste affiché si un document de sa section l'est
     const out = rows.filter((r) => {
       if (r.heading) return true
@@ -437,7 +499,7 @@ export default function CprdSheetPage() {
       return (showOld || (cur && expanded.has(cur.id))) && (!cur || shown(cur))
     })
     return filtered ? pruneHeadings(out, (r) => keep.current.has(r.id)) : out
-  }, [rows, filter, filtered, sheet, today, versions, showOld, expanded])
+  }, [rows, filter, filtered, sheet, today, versions, showOld, expanded, dupRows])
   shownIds.current = filtered ? new Set(visible.map((r) => r.id)) : null
   // Documents sans N° (ou au N° automatique d'un ancien format) que « Numéroter » complète, et N° tapés hors format
   const numbering = useMemo(() => {
@@ -505,6 +567,11 @@ export default function CprdSheetPage() {
         const back = { ...r, indice: old.indice, sent: old.sent }
         return JSON.stringify(back) === JSON.stringify(old) ? old : back
       })
+      const cs = codesRef.current
+      for (const r of next) {
+        const old = byId.get(r.id)
+        if (r !== old && orderNo(r, cs) !== (old ? orderNo(old, cs) : null)) numTyped.current.add(r.id)
+      }
       change(next)
       if (pending) setIndiceReq(pending)
     },
@@ -807,7 +874,7 @@ export default function CprdSheetPage() {
         {guide.action && <span className="flex flex-wrap gap-1.5">{guide.action}</span>}
       </div>
 
-      <StateChips k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter({ ...filter, state: null })} />
+      <StateChips k={k} active={filter.state} onPick={(st) => setFilter({ ...filter, state: st })} onAll={() => setFilter({ ...filter, state: null, dup: false })} dup={{ n: dupRows.size, on: !!filter.dup, onToggle: () => setFilter({ ...filter, dup: !filter.dup }) }} />
 
       <FilterBar
         rows={rows.filter((r) => !versions.next.has(r.id))}
@@ -852,6 +919,7 @@ export default function CprdSheetPage() {
           today={today}
           meId={userId ?? undefined}
           notes={notes}
+          dup={openRow && dupRows.has(openRow) ? { text: numDups.get(openRow) ?? '', onFix: s.readonly ? undefined : (id) => giveFree(id, orderNo(live.current.rows.find((r) => r.id === id) ?? newRow(), codes) ?? -1) } : null}
           onNewIndice={onRediffuse}
           onFiles={(files, id) => setIndiceReq({ rowId: id, files })}
           onChange={(r) => {
@@ -886,7 +954,7 @@ export default function CprdSheetPage() {
       {indiceReq && <IndiceDialog request={indiceReq} rows={rows} versions={versions} sheet={s} today={today} onCancel={() => setIndiceReq(null)} onDone={applyIndice} />}
       {toast && (
         <div role="status" className="anim-rise fixed inset-x-3 bottom-4 z-[95] mx-auto flex max-w-md items-center gap-2 rounded-lg bg-night px-3.5 py-2.5 text-[0.875rem] text-white shadow-[var(--shadow-3)]">
-          <Check size={16} className="shrink-0 text-good" />
+          {toastState?.warn ? <span aria-hidden>⚠️</span> : <Check size={16} className="shrink-0 text-good" />}
           <span className="min-w-0 flex-1">{toast}</span>
           {toastState?.action && (
             <button type="button" className="shrink-0 rounded px-2 py-0.5 font-semibold text-[#8ab4ff] hover:bg-white/10" onClick={toastState.action.run}>

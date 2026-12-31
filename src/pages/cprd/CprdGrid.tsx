@@ -95,6 +95,8 @@ export interface GridCtx {
   rowNo?: Map<string, number>
   /** Déplace une ligne juste avant ou juste après une autre (glisser le n° de ligne, ou menu Monter / Descendre) */
   onMoveRow?: (id: string, anchorId: string, after: boolean) => void
+  /** N° d'ordre en double : ligne → explication (qui d'autre le porte, premier n° libre) */
+  numDups: Map<string, string>
 }
 
 // ─── Largeurs des colonnes : réglées à la poignée, gardées sur l'appareil ───────
@@ -433,7 +435,7 @@ const RefInput = refText.component as ComponentType<CellProps<string, unknown>>
 // ─── N° d'ordre imposé (colonne Num) : tapé, il remplace le n° d'ordre automatique ; vide, celui du N° s'affiche en gris ───
 const numText = textCol(6, (v) => v.replace(/\D/g, ''))
 const NumInput = numText.component as ComponentType<CellProps<string, unknown>>
-type NumData = { auto: (r: CprdRow) => string; digits: number }
+type NumData = { auto: (r: CprdRow) => string; digits: number; dups: Map<string, string> }
 const NumCell = memo((p: CellProps<CprdRow, NumData>) => {
   const row = useRef(p.rowData)
   row.current = p.rowData
@@ -442,11 +444,12 @@ const NumCell = memo((p: CellProps<CprdRow, NumData>) => {
   const free = !p.focus && !p.rowData.num && !p.rowData.heading
   const auto = free ? p.columnData.auto(p.rowData) || (p.rowData.ref.trim() ? '—' : '') : ''
   const shown = !p.focus && p.rowData.num ? p.rowData.num.padStart(p.columnData.digits, '0') : ''
+  const dup = p.columnData.dups.get(p.rowData.id)
   return (
     <span
-      className={cx('cprd-titlecell', (auto || shown) && 'is-autoref')}
+      className={cx('cprd-titlecell', (auto || shown) && 'is-autoref', dup && 'is-dupnum')}
       title={
-        p.rowData.num
+        dup ? dup : p.rowData.num
           ? 'N° imposé : il remplace le n° automatique (effacez-le pour revenir à l’automatique)'
           : auto === '—'
             ? 'N° hors format : tapez un n° pour le recomposer, ou « Renuméroter »'
@@ -457,10 +460,11 @@ const NumCell = memo((p: CellProps<CprdRow, NumData>) => {
     >
       <NumInput {...p} rowData={p.rowData.num ?? ''} setRowData={set as never} columnData={numText.columnData} />
       {(auto || shown) && <span className={cx('cprd-autoref', shown && 'is-forced')}>{shown || auto}</span>}
+      {dup && <span className="sr-only">{dup}</span>}
     </span>
   )
 })
-type RefData = Pick<GridCtx, 'replaced' | 'older' | 'codes'> & { sep: string; joker: string; numAt: number; dups: Map<string, { id: string; label: string }[]> }
+type RefData = Pick<GridCtx, 'replaced' | 'older' | 'codes'> & { sep: string; joker: string; numAt: number; dups: Map<string, { id: string; label: string }[]>; numDups: Map<string, string> }
 
 const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   const row = useRef(p.rowData)
@@ -476,12 +480,15 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
   const parts = full ? full.segs : auto ? p.rowData.ref.split(sep) : []
   const missing = (auto || !!full) && !!joker && parts.some((s, i) => s === joker && (auto || i === full?.ind))
   const others = !p.focus && p.rowData.ref.trim() ? (p.columnData.dups.get(p.rowData.ref.trim().toUpperCase()) ?? []).filter((o) => o.id !== p.rowData.id) : []
+  const numDup = p.focus ? undefined : p.columnData.numDups.get(p.rowData.id)
   const dup = others.length > 0
   return (
     <span
-      className={cx('cprd-titlecell', chained && !p.focus && !full && 'has-refind', (auto || full) && 'is-autoref', full && !auto && 'is-fullref', dup && 'is-dupref')}
+      className={cx('cprd-titlecell', chained && !p.focus && !full && 'has-refind', (auto || full) && 'is-autoref', full && !auto && 'is-fullref', dup && 'is-dupref', numDup && 'has-dupmark')}
       title={
-        dup
+        numDup
+          ? `${p.rowData.ref}\n${numDup}`
+          : dup
           ? `${p.rowData.ref}\n⚠️ N° déjà pris par ${others.map((o) => o.label).join(', ')}`
           : auto || full
             ? `${parts.join(sep)}\n${missing ? `${joker} = code manquant à renseigner` : auto ? 'N° automatique : il suit les codes du document jusqu’à la diffusion' : ''}${full ? `${missing || auto ? '\n' : ''}Indice repris de la colonne Indice` : ''}`
@@ -498,6 +505,8 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
                 <mark className="cprd-joker">{s}</mark>
               ) : full && i === full.ind ? (
                 <span className="cprd-ref-indseg">{s}</span>
+              ) : numDup && i === p.columnData.numAt ? (
+                <b className="text-bad">{s}</b>
               ) : p.rowData.num && i === p.columnData.numAt ? (
                 <b className="text-ink">{s}</b>
               ) : (
@@ -507,8 +516,8 @@ const RefCell = memo((p: CellProps<CprdRow, RefData>) => {
           ))}
         </span>
       )}
-      {dup && (
-        <span className="cprd-dupmark" aria-label="N° en double">
+      {(dup || numDup) && (
+        <span className="cprd-dupmark" role="img" aria-label="N° en double">
           ⚠️
         </span>
       )}
@@ -1259,6 +1268,7 @@ export function CprdGrid({
           joker: ctx.codes.format?.joker ?? '',
           numAt: ctx.codes.fields.filter((f) => f.inRef).findIndex((f) => f.mode === 'num'),
           dups,
+          numDups: ctx.numDups,
         } satisfies RefData,
         copyValue: ({ rowData }) => rowData.ref,
         pasteValue: ({ rowData, value }) => ({ ...rowData, ref: oneLine(value).slice(0, 60) }),
@@ -1290,7 +1300,7 @@ export function CprdGrid({
               title: head('num', nameOf('num', 'Num') === 'N° d’ordre' ? 'Num' : nameOf('num', 'Num'), 'N° d’ordre : tapez un n° (de plan…) pour l’imposer dans le N° ; vide, le n° automatique s’affiche en gris'),
               ...size('num'),
               component: NumCell as never,
-              columnData: { auto: (r: CprdRow) => refNumberText(r.ref, ctx.codes), digits: ctx.codes.format?.digits ?? 3 } satisfies NumData,
+              columnData: { auto: (r: CprdRow) => refNumberText(r.ref, ctx.codes), digits: ctx.codes.format?.digits ?? 3, dups: ctx.numDups } satisfies NumData,
               copyValue: ({ rowData }: { rowData: CprdRow }) => rowData.num ?? '',
               pasteValue: ({ rowData, value }: { rowData: CprdRow; value: string }) => ({ ...rowData, num: numOf(value) || undefined }),
               deleteValue: ({ rowData }: { rowData: CprdRow }) => ({ ...rowData, num: undefined }),
@@ -1411,7 +1421,7 @@ export function CprdGrid({
             : c.cellClassName,
       }
     })
-  }, [ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes, ctx.readOnly, phone])
+  }, [ctx.numDups, ctx.parties, ctx.today, ctx.showVisas, ctx.showPlanning, ctx.visaWeeks, ctx.replaced, ctx.older, ctx.expanded, ctx.showOld, ctx.onToggleHistory, ctx.onRediffuse, kindData, lotData, levelData, hasLot, hasLevel, size, head, ctx.codes.format, ctx.codes.fields, extras, hasNum, dups, ctx.codes, ctx.readOnly, phone])
 
   // ─── Lignes de titre : insérer, transformer, supprimer (toujours par onChange, donc annulables) ───
   const grid = useRef<DataSheetGridRef>(null)

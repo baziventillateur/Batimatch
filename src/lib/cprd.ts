@@ -1283,7 +1283,11 @@ export function autoRefs(prev: CprdRow[], next: CprdRow[], codes: CprdCodes, all
       const p = parseRef(x.ref, codes)
       if (p && key(p.key) === k) max = Math.max(max, p.n)
     }
-    return max + 1
+    // Un n° tapé ailleurs dans la fiche n'est pas repris par la numérotation automatique
+    const typed = new Set((out ?? next).filter((x) => x.num && x.id !== id).map((x) => Number(x.num)))
+    let n = max + 1
+    while (typed.has(n)) n++
+    return n
   }
   next.forEach((r, i) => {
     const p = before.get(r.id)
@@ -1324,6 +1328,42 @@ export function duplicateRefs(rows: CprdRow[], replaced: { has: (id: string) => 
   const seen = new Map<string, number>()
   for (const r of rows) if (isDoc(r) && !replaced.has(r.id) && r.ref.trim()) seen.set(r.ref.trim().toUpperCase(), (seen.get(r.ref.trim().toUpperCase()) ?? 0) + 1)
   return new Set([...seen].filter(([, n]) => n > 1).map(([ref]) => ref))
+}
+
+/** N° d'ordre d'un document (colonne Num) : imposé, sinon lu dans son N° ; null s'il n'en a pas */
+export const orderNo = (r: CprdRow, codes: CprdCodes): number | null => {
+  const t = r.num || refNumberText(r.ref, codes)
+  return t ? Number(t) : null
+}
+
+/**
+ * N° d'ordre pris par plusieurs documents de l'entreprise : id de chaque ligne concernée → les autres lignes.
+ * Les anciens indices d'un même document ne comptent pas. Quand la numérotation automatique repart à 1 par type et niveau,
+ * deux n° automatiques égaux sont voulus : il faut qu'un des deux soit tapé pour que ce soit un doublon.
+ */
+export function duplicateNums(rows: CprdRow[], replaced: { has: (id: string) => boolean }, codes: CprdCodes): Map<string, CprdRow[]> {
+  const by = new Map<number, CprdRow[]>()
+  for (const r of rows) {
+    if (!isDoc(r) || replaced.has(r.id)) continue
+    const n = orderNo(r, codes)
+    if (n != null) by.set(n, [...(by.get(n) ?? []), r])
+  }
+  const out = new Map<string, CprdRow[]>()
+  for (const list of by.values()) {
+    for (const r of list) {
+      const others = list.filter((x) => x !== r && (codes.format?.count === 'sheet' || r.num || x.num))
+      if (others.length) out.set(r.id, others)
+    }
+  }
+  return out
+}
+
+/** Premier n° libre après celui-ci : 201 pris jusqu'à 210 → 211 (on reste dans la série) */
+export function freeNumAfter(n: number, rows: CprdRow[], codes: CprdCodes): number {
+  const taken = new Set(rows.map((r) => orderNo(r, codes)))
+  let x = n + 1
+  while (taken.has(x)) x++
+  return x
 }
 
 // ─── Contacts de l'entreprise : une fiche par personne (nom, fonction, e-mails reçus, droit sur le CPRD) ───

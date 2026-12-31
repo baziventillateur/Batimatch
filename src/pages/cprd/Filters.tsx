@@ -17,11 +17,13 @@ export interface CprdFilter {
   level?: string | null
   /** Champs « liste » ajoutés à la codification (Bat…) : clé du champ → code ('' : sans code) */
   extra?: Record<string, string>
+  /** Seulement les n° en double (repérés par la page) */
+  dup?: boolean
 }
 
 export const NO_FILTER: CprdFilter = { kinds: [], date: null, state: null, lot: null, level: null }
 
-export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.date || !!f.state || f.lot != null || f.level != null || Object.keys(f.extra ?? {}).length > 0
+export const isFiltered = (f: CprdFilter) => f.kinds.length > 0 || !!f.dup || !!f.date || !!f.state || f.lot != null || f.level != null || Object.keys(f.extra ?? {}).length > 0
 
 export function matchRow(r: CprdRow, f: CprdFilter, parties: CprdParty[], visaWeeks: number, today: string): boolean {
   if (!isDoc(r)) return false

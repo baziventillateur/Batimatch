@@ -53,7 +53,7 @@ export function StateMark({ kind, label, className }: { kind: MarkKind; label?: 
 }
 
 /** Puces d'état : la légende des repères, qui filtre aussi la grille */
-export function StateChips({ k, active, onPick, onAll }: { k: CprdKpis; active?: Pick | null; onPick: (s: Pick | null) => void; onAll: () => void }) {
+export function StateChips({ k, active, onPick, onAll, dup }: { /** N° en double : pastille affichée seulement s'il y en a */ dup?: { n: number; on: boolean; onToggle: () => void }; k: CprdKpis; active?: Pick | null; onPick: (s: Pick | null) => void; onAll: () => void }) {
   const [help, setHelp] = useState(false)
   const chips: { key: Pick; kind: MarkKind; label: string; n: number; alarm?: 'bad' | 'warn'; hint: string }[] = [
     { key: 'late', kind: 'late', label: 'En retard', n: k.late, alarm: 'bad', hint: 'Date de diffusion prévue dépassée, document non diffusé' },
@@ -65,7 +65,7 @@ export function StateChips({ k, active, onPick, onAll }: { k: CprdKpis; active?:
   return (
     <div className="grid gap-1">
       <div className="cprd-stchips flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
-        <button type="button" onClick={onAll} aria-pressed={!active} className={cx('cprd-chip', !active && 'is-on')}>
+        <button type="button" onClick={onAll} aria-pressed={!active && !dup?.on} className={cx('cprd-chip', !active && !dup?.on && 'is-on')}>
           Tous <b className="num">{k.total}</b>
         </button>
         {chips.map((c) => {
@@ -86,6 +86,18 @@ export function StateChips({ k, active, onPick, onAll }: { k: CprdKpis; active?:
             </button>
           )
         })}
+        {dup && (dup.n > 0 || dup.on) && (
+          <button type="button" aria-pressed={dup.on} title="Documents qui portent le même n° d’ordre : chaque n° ne doit servir qu’une fois dans ce CPRD (deux n° automatiques de types ou niveaux différents ne comptent pas)" onClick={dup.onToggle} className={cx('cprd-chip', dup.on && 'is-on', dup.on && dup.n > 0 && 'is-bad')}>
+            {dup.n ? (
+              <>
+                ⚠️ N° en double <b className="num text-bad">{dup.n}</b>
+              </>
+            ) : (
+              '✅ Plus de doublon'
+            )}
+            {dup.on && <X size={11} className="-mr-0.5" aria-hidden />}
+          </button>
+        )}
         <button type="button" className="grid size-6 place-items-center rounded-full text-ink-3 hover:text-ink" aria-expanded={help} aria-label="Légende des repères" onClick={() => setHelp((h) => !h)}>
           <Info size={14} />
         </button>

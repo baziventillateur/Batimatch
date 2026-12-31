@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, fullRef, fullRefParts, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, lotKey, findLotCode, lotCodeLike, projectLots, isLotNumber, foldText, lotText, settleLotCode, type CprdRow } from './cprd'
+import { orderNo, duplicateNums, freeNumAfter, chainOf, cmpIndice, insertIndice, newIndiceRow, recognizeFile, versionIndex, DEFAULT_PARTIES, addDays, nextIndice, beyondLimit, docState, inPeriod, kpis, limitDate, mergeVisible, newRow, normalizeLink, normalizeRows, parseDate, partyKey, safeHref, stampRows, toggleStaff, autoRefs, canBeHeading, codesUsage, isDoc, newHeading, pruneHeadings, toDocument, toHeading, DEFAULT_FORMAT, lotCodes, normalizeFields, normalizeFormat, refExample, refNumberText, duplicateRefs, fullRef, fullRefParts, mergeCodes, normalizeCodes, parseCodes, rowsChange, sheetLotCode, lotKey, findLotCode, lotCodeLike, projectLots, isLotNumber, foldText, lotText, settleLotCode, type CprdRow } from './cprd'
 
 const row = (p: Partial<ReturnType<typeof newRow>>) => ({ ...newRow(), title: 'Plan', ...p })
 const parties = DEFAULT_PARTIES.slice(0, 2) // ARC, BC
@@ -362,5 +362,29 @@ describe('lignes de titre', () => {
     expect([back.heading, back.title, back.trigram]).toEqual([undefined, 'Doc a', 'IDE'])
     expect(canBeHeading(d('b', { sent: '2027-01-01' }), [])).toBe(false)
     expect(canBeHeading(d('c'), [d('c2', { prev: 'c' })])).toBe(false)
+  })
+})
+
+describe('n° d’ordre en double', () => {
+  const codes = normalizeCodes({})
+  const d = (id: string, num?: string, x: Partial<CprdRow> = {}): CprdRow => ({ ...newRow('FLI'), id, title: id, ...(num ? { num } : {}), ...x })
+  it('repère un n° pris par deux documents, quels que soient leurs zéros, sauf entre indices du même document', () => {
+    const rows = [d('a', '201'), d('b', '0201'), d('c', '202'), d('c2', '202', { prev: 'c', indice: 'B' })]
+    const dup = duplicateNums(rows, versionIndex(rows).next, codes)
+    expect([...dup.keys()]).toEqual(['a', 'b'])
+    expect(dup.get('a')!.map((r) => r.id)).toEqual(['b'])
+  })
+  it('laisse deux n° automatiques égaux quand la numérotation repart par type, sauf face à un n° tapé', () => {
+    const auto = normalizeCodes({ types: [{ code: 'PLA', label: 'Plan' }, { code: 'NOT', label: 'Note' }], fields: [{ key: 'kind', label: 'Type' }, { key: 'num', label: 'Num' }], format: DEFAULT_FORMAT })
+    const rows = autoRefs([], [d('a', undefined, { kind: 'PLA' }), d('b', undefined, { kind: 'NOT' })], auto)
+    expect(orderNo(rows[0], auto)).toBe(1)
+    expect(orderNo(rows[1], auto)).toBe(1)
+    expect(duplicateNums(rows, new Map(), auto).size).toBe(0)
+    const dup = duplicateNums([...rows, d('c', '1')], new Map(), auto)
+    expect(dup.get('a')!.map((r) => r.id)).toEqual(['c'])
+    expect(dup.get('c')!.map((r) => r.id)).toEqual(['a', 'b'])
+  })
+  it('propose le premier n° libre de la série', () => {
+    expect(freeNumAfter(201, [d('a', '201'), d('b', '202'), d('c', '204')], codes)).toBe(203)
   })
 })

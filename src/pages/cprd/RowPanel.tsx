@@ -101,6 +101,7 @@ export function RowPanel({
   notes,
   meId,
   onChange,
+  dup,
   onNewIndice,
   onFiles,
   onNote,
@@ -116,6 +117,8 @@ export function RowPanel({
   notes: CprdNote[]
   meId: string | undefined
   onChange: (row: CprdRow) => void
+  /** N° d'ordre déjà pris par un autre document */
+  dup: { text: string; onFix?: (rowId: string) => void } | null
   onNewIndice: (rowId: string) => void
   /** PDF choisis ou déposés sur la fiche */
   onFiles: (files: File[], rowId: string) => void
@@ -269,6 +272,16 @@ export function RowPanel({
   return (
     <Dialog open onClose={onClose} wide sheet bar={bar} title={[row.ref, row.title || 'Document sans titre'].filter(Boolean).join(' · ')}>
       <div ref={bodyRef} className="grid gap-4">
+        {dup && !isOld && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[8px] border border-bad/35 bg-bad-soft px-3 py-1.5 text-[0.8125rem]">
+            <span className="min-w-0 flex-1">{dup.text}</span>
+            {dup.onFix && (
+              <Button size="sm" onClick={() => dup.onFix!(row.id)}>
+                Prendre ce n°
+              </Button>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-ink-2">
           {row.kind && <span className="cprd-tag">{row.kind}</span>}
           {row.lot && <span className="cprd-tag">🏗️ {row.lot}</span>}

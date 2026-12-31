@@ -1762,7 +1762,9 @@ body:has(.cprd-grip.is-dragging) { cursor: col-resize; user-select: none; }
 .cprd-ref-indseg { font-weight: 700; color: var(--color-plan); }
 .cprd-titlecell.is-dupref { box-shadow: inset 0 -2px 0 var(--color-bad); }
 .cprd-titlecell.is-dupref .cprd-autoref, .cprd-titlecell.is-dupref:not(.is-autoref) .dsg-input { color: var(--color-bad); }
-.cprd-titlecell.is-dupref .cprd-autoref { padding-right: 20px; }
+.cprd-titlecell.is-dupref .cprd-autoref, .cprd-titlecell.has-dupmark .cprd-autoref { padding-right: 20px; }
+.cprd-titlecell.is-dupnum { background: var(--color-bad-soft); box-shadow: inset 0 0 0 1.5px var(--color-bad); }
+.cprd-titlecell.is-dupnum .cprd-autoref, .cprd-titlecell.is-dupnum:not(.is-autoref) .dsg-input { color: var(--color-bad); font-weight: 700; }
 .cprd-dupmark { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); font-size: 0.6875rem; pointer-events: none; }
 .cprd-joker { margin: 0 1px; padding: 0 2px; border-radius: 3px; background: var(--color-warn-soft); font-weight: 600; color: var(--color-warn); }
 @media (max-width: 639px) {
