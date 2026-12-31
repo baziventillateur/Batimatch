@@ -489,6 +489,8 @@ create table if not exists public.offer_comments (
   body text not null check (length(body) between 1 and 4000),
   created_at timestamptz not null default now()
 );
+-- Ligne de la DPGF commentée (null : l'offre entière)
+alter table public.offer_comments add column if not exists item_id text;
 create index if not exists offer_comments_offer_idx on public.offer_comments (offer_id);
 
 -- ─── Mise à jour automatique de updated_at ──────────────────────────────────
@@ -1043,8 +1045,8 @@ begin
   from public.offer_reviews r join public.lots l on l.id = r.lot_id
   where l.project_id = p_project and exists (select 1 from public.offers o where o.id = md5(v_new::text || ':' || r.offer_id::text)::uuid);
 
-  insert into public.offer_comments (offer_id, lot_id, author_id, body, created_at)
-  select md5(v_new::text || ':' || c.offer_id::text)::uuid, md5(v_new::text || ':' || c.lot_id::text)::uuid, v_uid, c.body, c.created_at
+  insert into public.offer_comments (offer_id, lot_id, author_id, body, created_at, item_id)
+  select md5(v_new::text || ':' || c.offer_id::text)::uuid, md5(v_new::text || ':' || c.lot_id::text)::uuid, v_uid, c.body, c.created_at, c.item_id
   from public.offer_comments c join public.lots l on l.id = c.lot_id
   where l.project_id = p_project and exists (select 1 from public.offers o where o.id = md5(v_new::text || ':' || c.offer_id::text)::uuid);
 
@@ -4995,3 +4997,29 @@ end;
 $$;
 revoke all on function public.mcp_remind_send(text) from public, anon;
 grant execute on function public.mcp_remind_send(text) to authenticated;
+
+-- ─── Fichiers d'une offre et commentaires par ligne ─────────────────────────
+-- offers.files = [{ kind: 'devis' | 'notice', path, name, size, mime, at }] : plusieurs devis et notices par offre.
+-- tech_note reste rempli avec la première notice PDF (jointe à l'e-mail de copie).
+alter table public.offers add column if not exists files jsonb not null default '[]'::jsonb;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'offers_files_check') then
+    alter table public.offers add constraint offers_files_check check (jsonb_typeof(files) = 'array' and jsonb_array_length(files) <= 40);
+  end if;
+end $$;
+
+-- Commentaire interne sur une ligne de l'offre (item_id = ligne de la DPGF ; null = sur l'offre entière), avec pièces
+alter table public.offer_comments add column if not exists item_id text;
+alter table public.offer_comments add column if not exists files jsonb not null default '[]'::jsonb;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'offer_comments_files_check') then
+    alter table public.offer_comments add constraint offer_comments_files_check
+      check (jsonb_typeof(files) = 'array' and jsonb_array_length(files) <= 12 and length(coalesce(item_id, '')) <= 100);
+  end if;
+end $$;
+
+update storage.buckets set file_size_limit = 26214400, allowed_mime_types = array[
+  'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
+  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+where id = 'offer-files';

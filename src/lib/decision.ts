@@ -1,4 +1,5 @@
 // Aide à la décision : notation multicritère et points forts / points faibles de chaque offre.
+import { filesOfKind } from './offerFiles'
 import type { Analysis, OfferResult } from './calc'
 import type { Criterion, Review } from './types'
 
@@ -90,7 +91,7 @@ export function strengthsAndWeaknesses(a: Analysis, r: OfferResult) {
   }
   const variants = r.offer.extras.filter((e) => e.kind === 'variante')
   if (variants.some((e) => e.amount < 0)) plus.push(`Propose ${variants.length > 1 ? 'des variantes' : 'une variante'} d’économie`)
-  if (r.offer.techNote) plus.push('Notice technique fournie')
+  if (filesOfKind(r.offer, 'notice').length) plus.push('Notice technique fournie')
   if (r.offer.reserves.trim()) minus.push('Émet des réserves')
   if (r.offer.validUntil && r.offer.validUntil < today) minus.push('Offre expirée')
   // Chapitre où l'entreprise est la moins chère

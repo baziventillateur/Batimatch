@@ -6,6 +6,8 @@ import {
   type Consultation,
   type DpgfItem,
   type Extra,
+  type NoteFile,
+  type OfferFile,
   type TechNote,
   type Offer,
   type PriceValue,
@@ -213,6 +215,7 @@ export interface OfferRow {
   reserves: string
   message: string
   tech_note?: TechNote | null
+  files?: OfferFile[]
   submitted_at: string | null
   updated_at?: string
 }
@@ -231,6 +234,8 @@ export interface CommentRow {
   author_id: string | null
   body: string
   created_at: string
+  item_id?: string | null
+  files?: NoteFile[]
 }
 
 export interface MemberRow {
@@ -308,6 +313,7 @@ export const toOffer = (r: OfferRow): Offer => ({
   reserves: r.reserves ?? '',
   message: r.message ?? '',
   techNote: r.tech_note ?? null,
+  files: Array.isArray(r.files) ? r.files : [],
   quantities: r.quantities ?? {},
 })
 
@@ -334,6 +340,7 @@ export const fromOffer = (o: Offer, lotId: string): OfferRow => ({
   reserves: o.reserves,
   message: o.message,
   tech_note: o.techNote ?? null,
+  files: o.files ?? [],
   quantities: o.quantities ?? {},
   submitted_at: o.submittedAt,
 })
@@ -376,6 +383,8 @@ export const toComment = (r: CommentRow): Comment => ({
   body: r.body,
   createdAt: r.created_at,
   authorId: r.author_id,
+  itemId: r.item_id ?? null,
+  files: Array.isArray(r.files) ? r.files : [],
 })
 
 // ─── Import des offres par e-mail ───────────────────────────────────────────

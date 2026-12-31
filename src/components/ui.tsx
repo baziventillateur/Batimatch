@@ -122,7 +122,7 @@ export function Field({
   htmlFor?: string
 }) {
   return (
-    <div className={cx('flex flex-col gap-1.5', className)}>
+    <div className={cx('flex min-w-0 flex-col gap-1.5', className)}>
       {info ? (
         <span className="flex items-start gap-1">
           <label htmlFor={htmlFor} className="text-[0.8438rem] font-medium text-ink-2">
@@ -657,4 +657,30 @@ export function Descriptif({
       )}
     </div>
   )
+}
+
+/** Zone de texte qui grandit avec son contenu : rien n'est caché derrière une barre de défilement */
+export function AutoTextarea({ className, value, ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const fit = () => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+  }
+  useLayoutEffect(fit, [value])
+  // La largeur change (fenêtre, téléphone tourné) : le texte se replie autrement
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let w = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === w) return
+      w = el.clientWidth
+      fit()
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return <textarea ref={ref} value={value} className={cx('field resize-none overflow-hidden text-[0.875rem] leading-snug break-words disabled:bg-paper', className)} {...rest} />
 }

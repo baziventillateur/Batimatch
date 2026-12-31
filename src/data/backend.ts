@@ -221,10 +221,10 @@ export interface Backend {
   upsertOffer(row: OfferRow): Promise<void>
   deleteOffer(id: string): Promise<void>
   /** Dépose la notice technique (PDF) d'une offre. `folder` = compte de l'entreprise, ou « manual » pour une offre saisie par l'acheteur. */
-  uploadOfferFile(lotId: string, folder: string, offerId: string, file: File): Promise<TechNote>
+  uploadOfferFile(lotId: string, folder: string, fileName: string, file: File): Promise<TechNote>
   removeOfferFile(path: string): Promise<void>
   /** Lien temporaire pour ouvrir un fichier d'offre */
-  offerFileUrl(path: string): Promise<string>
+  offerFileUrl(path: string, download?: string): Promise<string>
   // Import des offres par e-mail
   /** Adresse personnelle d'import (créée à la première demande) et adresses autorisées à y transférer */
   inboxAddress(): Promise<InboxAddress>

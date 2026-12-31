@@ -4,7 +4,7 @@ import { create } from 'zustand'
 import { api, errorMessage } from '.'
 import { fromOffer, toComment, toConsultation, toReview } from './rows'
 import { useStore } from '../store'
-import type { Consultation, Offer, Review, Role } from '../lib/types'
+import type { Consultation, NoteFile, Offer, Review, Role } from '../lib/types'
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error'
 
@@ -130,8 +130,8 @@ export function saveReview(lotId: string, offerId: string, patch: Partial<Review
   )
 }
 
-export async function addComment(lotId: string, offerId: string, body: string) {
-  const row = await api.addComment({ lot_id: lotId, offer_id: offerId, body })
+export async function addComment(lotId: string, offerId: string, body: string, line?: { itemId: string; files: NoteFile[] }) {
+  const row = await api.addComment({ lot_id: lotId, offer_id: offerId, body, ...(line ? { item_id: line.itemId, files: line.files } : {}) })
   const st = useStore.getState()
   st.setComments(offerId, [...(st.comments[offerId] ?? []), toComment(row)])
 }

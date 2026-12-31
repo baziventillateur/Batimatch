@@ -8,10 +8,12 @@ import { loadLot, startLotSync, useSync } from '../data/sync'
 import { confetti } from '../lib/confetti'
 import { daysUntil, fmtDate, fmtEur, todayIso } from '../lib/format'
 import type { Consultation, Offer } from '../lib/types'
-import { Button, CompanyLogo, Dialog, ErrorBox, Field, Loading, NumberInput, Spinner, cx, dueLabel } from '../components/ui'
+import { AutoTextarea, Button, CompanyLogo, Dialog, ErrorBox, Field, Loading, NumberInput, Spinner, cx, dueLabel } from '../components/ui'
 import { ExtrasEditor, MobileTotalBar, PriceGrid, Recap, useOfferTotals } from './OfferEditor'
 import { LotUndoRedo, SaveIndicator } from './ConsultationLayout'
-import { TechNoteField } from '../components/TechNote'
+import { OfferFilesPanel } from '../components/OfferFiles'
+import { filesOf } from '../lib/offerFiles'
+import { useFileDragGuard } from '../lib/useFileDrop'
 import { IntentPanel } from '../components/IntentPanel'
 import { Dossier } from '../components/Dossier'
 import { Questions } from '../components/Questions'
@@ -69,6 +71,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
   const updateOffer = useStore((s) => s.updateOffer)
   const { profile } = useAuth()
   const totals = useOfferTotals(c, offer)
+  const dragging = useFileDragGuard()
   const days = daysUntil(c.dueDate)
   const suspended = c.status === 'suspended'
   const closed = suspended || !!c.locked || (days != null && days < 0)
@@ -211,7 +214,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
         </section>
       )}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px] 2xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <section className="panel grid gap-3 p-4" aria-label="Vos coordonnées">
             <div className="flex items-center gap-3">
@@ -224,7 +227,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
                 Modifier le logo
               </Link>
             </div>
-            <div className="grid gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Prénom<input aria-label="Prénom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} /></label>
               <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Nom<input aria-label="Nom" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} /></label>
               <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Email<input aria-label="Email" type="email" disabled={closed} className="field h-9 py-1 text-[0.875rem] disabled:bg-paper" value={contact.email} onChange={(e) => setContact({ email: e.target.value })} /></label>
@@ -246,16 +249,16 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
               </Field>
             </div>
             <Field label="Réserves et exclusions" htmlFor="r-res">
-              <textarea id="r-res" rows={3} disabled={closed} className="field resize-y text-[0.875rem] disabled:bg-paper" value={offer.reserves} onChange={(e) => updateOffer(c.id, offer.id, { reserves: e.target.value })} />
+              <AutoTextarea id="r-res" rows={3} disabled={closed} value={offer.reserves} onChange={(e) => updateOffer(c.id, offer.id, { reserves: e.target.value })} />
             </Field>
             <Field label="Message à l’acheteur" htmlFor="r-msg">
-              <textarea id="r-msg" rows={2} disabled={closed} className="field resize-y text-[0.875rem] disabled:bg-paper" placeholder="Moyens, références, disponibilité…" value={offer.message} onChange={(e) => updateOffer(c.id, offer.id, { message: e.target.value })} />
+              <AutoTextarea id="r-msg" rows={2} disabled={closed} placeholder="Moyens, références, disponibilité…" value={offer.message} onChange={(e) => updateOffer(c.id, offer.id, { message: e.target.value })} />
             </Field>
-            <TechNoteField c={c} offer={offer} editable={!closed} folder={offer.companyId ?? ''} />
           </section>
+          <OfferFilesPanel c={c} offer={offer} editable={!closed} folder={offer.companyId ?? ''} dragging={dragging} audience="👁 Visibles par l’acheteur une fois l’offre envoyée" />
         </div>
 
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-[4.5rem]">
           <Recap c={c} offer={offer} totals={totals} readOnly={closed} />
           {!closed && !sent && (
             <Button variant="primary" className="hidden h-12 text-[1rem] lg:inline-flex" icon={<Send size={18} />} onClick={() => setConfirming(true)} disabled={nothingYet}>
@@ -316,7 +319,7 @@ function Response({ c, offer, pid, flush }: { c: Consultation; offer: Offer; pid
           <p className="flex items-start gap-2 rounded-md bg-plan-soft px-3 py-2 text-[0.875rem] text-plan-dark">
             <FileText size={16} className="mt-0.5 shrink-0" />
             <span>
-              Vous recevrez une copie en PDF à {profile?.email || 'votre adresse'}, avec vos conditions{offer.techNote ? ' et votre notice technique' : ''}. Vous pourrez encore modifier l’offre jusqu’au {fmtDate(c.dueDate)}.
+              Vous recevrez une copie en PDF à {profile?.email || 'votre adresse'}, avec vos conditions{filesOf(offer).length ? '. Vos fichiers joints sont visibles de l’acheteur' : ''}. Vous pourrez encore modifier l’offre jusqu’au {fmtDate(c.dueDate)}.
             </span>
           </p>
           <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-3 py-2.5">

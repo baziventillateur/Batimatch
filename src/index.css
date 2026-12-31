@@ -1896,3 +1896,35 @@ body.cprd-dragging * { cursor: grabbing !important; }
   .has-project .tool-switch a:not([aria-current='page']) .tool-label { display: inline; }
   .has-project .tool-switch a > svg { display: none; }
 }
+
+/* ─── Largeur des pages : profite des grands écrans ─────────────────────────── */
+.page-w { margin-inline: auto; width: 100%; max-width: 1760px; }
+
+/* ─── Fichiers d'une offre et commentaires par ligne ────────────────────────── */
+.field { min-width: 0; max-width: 100%; }
+.offer-drop { display: flex; min-width: 0; min-height: 2.125rem; width: 100%; align-items: center; justify-content: center; gap: 0.375rem; border: 1.5px dashed var(--color-line); border-radius: 7px; padding: 0.25rem 0.625rem; font-size: 0.8125rem; font-weight: 600; color: var(--color-plan); transition: background-color 0.15s, border-color 0.15s, padding 0.15s; }
+.offer-drop:hover { border-color: var(--color-plan); background: color-mix(in srgb, var(--color-plan) 5%, transparent); }
+.offer-drop.is-ready { border-color: var(--color-plan); padding-block: 0.75rem; }
+.offer-drop.is-over { border-style: solid; border-color: var(--color-plan); background: var(--color-plan-soft); padding-block: 0.75rem; }
+.note-btn { display: inline-flex; height: 1.625rem; min-width: 1.625rem; align-items: center; justify-content: center; gap: 0.1875rem; border-radius: 6px; padding: 0 0.25rem; font-size: 0.75rem; color: var(--color-ink-3); }
+.note-btn.hidden { display: none; }
+.note-btn:hover, .note-btn:focus-visible { background: var(--color-plan-soft); color: var(--color-plan); }
+.note-btn.is-on { background: var(--color-plan-soft); color: var(--color-plan); }
+@media (min-width: 768px) { .note-btn.hidden { display: inline-flex; } }
+.line-notes { margin: 0 0.75rem 0.625rem; padding: 0.625rem; border-radius: 8px; border: 1px solid var(--color-line-2); border-left: 3px solid var(--color-plan); background: var(--color-paper); }
+.line-notes.is-over { border-color: var(--color-plan); background: var(--color-plan-soft); }
+@media (min-width: 768px) { .line-notes { margin-left: 5.25rem; max-width: 52rem; } }
+.line-drop-ready { outline: 1px dashed color-mix(in srgb, var(--color-plan) 35%, transparent); outline-offset: -2px; }
+.line-drop-over { outline: 2px solid var(--color-plan); outline-offset: -2px; background: var(--color-plan-soft) !important; }
+.line-drop-label { position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%); margin-block: auto; height: fit-content; border-radius: 99px; background: var(--color-plan); padding: 0.1875rem 0.75rem; font-size: 0.8125rem; font-weight: 600; color: #fff; pointer-events: none; white-space: nowrap; }
+.note-btn { position: relative; }
+.note-dot { position: absolute; top: 1px; right: 1px; width: 7px; height: 7px; border-radius: 99px; background: var(--color-warn); }
+@media (pointer: coarse) { .note-btn { height: 2rem; min-width: 2.25rem; } .note-x { width: 1.75rem; height: 1.75rem; } }
+/* Lecture d'une ligne sur grand écran : la ligne survolée ou en saisie se détache */
+@media (hover: hover) { .price-line:hover { background-color: color-mix(in srgb, var(--color-paper) 80%, transparent); } }
+.price-line:focus-within { background-color: color-mix(in srgb, var(--color-plan-soft) 45%, transparent); }
+.line-last-note { display: none; }
+@media (min-width: 1536px) { .line-last-note { display: block; float: right; max-width: 45%; overflow: hidden; margin: 0.0625rem 0 0 1rem; padding: 0.0625rem 0.5rem; border-radius: 99px; background: var(--color-plan-soft); font-size: 0.75rem; color: var(--color-ink-2); text-overflow: ellipsis; white-space: nowrap; } .line-last-note:hover { color: var(--color-plan); } }
+/* Colonne de droite : reste à l'écran et défile seule, pour y déposer un fichier depuis n'importe quelle ligne */
+@media (min-width: 1024px) { .offer-aside { position: sticky; top: 4.25rem; max-height: calc(100dvh - 5rem); overflow-y: auto; overscroll-behavior: contain; margin: -0.5rem; padding: 0.5rem; scrollbar-width: thin; } }
+

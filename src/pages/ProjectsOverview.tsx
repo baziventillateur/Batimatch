@@ -154,7 +154,7 @@ export function ProjectsOverview({ list, partial }: { list: ProjectOverview[]; p
   const real = list.filter((p) => !p.example)
   const examples = list.filter((p) => p.example)
   const shown = all ? real : real.slice(0, 8)
-  const grid = 'grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3'
+  const grid = 'grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 2xl:grid-cols-3'
   return (
     <>
       {real.some((p) => p.cprd || p.fqr) && <GlobalStrip list={real} />}

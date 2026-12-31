@@ -4,7 +4,9 @@ import { Ban, FileText, Lock, MessageSquare, Plus, Send, Star, Trash2, Trophy, X
 import { useC } from './ConsultationLayout'
 import { useStore } from '../store'
 import { addComment, deleteComment, saveReview } from '../data/sync'
-import { errorMessage } from '../data'
+import { api, errorMessage } from '../data'
+import { useAuth } from '../data/auth'
+import { ask } from '../components/confirm'
 import { analyze, companyKey, type Analysis } from '../lib/calc'
 import { scoreOffers, strengthsAndWeaknesses, totalWeight, type ScoredOffer } from '../lib/decision'
 import { confetti } from '../lib/confetti'
@@ -13,7 +15,7 @@ import { uid } from '../lib/id'
 import type { Consultation, Criterion, Verdict } from '../lib/types'
 import { AnimatedNumber, Button, CompanyLogo, EmptyState, IconButton, Spinner, cx } from '../components/ui'
 import { ContactLine } from './OfferEditor'
-import { TechNoteBadge } from '../components/TechNote'
+import { OfferFilesBadge } from '../components/OfferFiles'
 
 const fmtScore = (v: number) => fmtNum(Math.round(v * 10) / 10)
 
@@ -299,7 +301,7 @@ function OfferCard({ c, a, s }: { c: Consultation; a: Analysis; s: ScoredOffer }
         <div className="min-w-0 flex-1 pr-16">
           <h3 className="truncate text-[1.1875rem] leading-tight font-semibold">{r.label}</h3>
           <ContactLine offer={o} />
-          <TechNoteBadge c={c} offer={o} className="mt-1" />
+          <OfferFilesBadge c={c} offer={o} className="mt-1" />
         </div>
       </header>
 
@@ -427,7 +429,13 @@ function PointList({ title, items, tone }: { title: string; items: string[]; ton
   )
 }
 
+const lineName = (c: Consultation, id: string) => {
+  const it = c.items.find((x) => x.id === id)
+  return it ? [it.ref, it.label].filter(Boolean).join(' ') : 'Ligne supprimée'
+}
+
 function Comments({ c, offerId }: { c: Consultation; offerId: string }) {
+  const { userId } = useAuth()
   const list = useStore((s) => s.comments[offerId]) ?? []
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -442,15 +450,24 @@ function Comments({ c, offerId }: { c: Consultation; offerId: string }) {
           {list.map((cm) => (
             <li key={cm.id} className="group anim-pop grid grid-cols-[1fr_auto] gap-2 rounded-md border border-line bg-sheet px-3 py-2 text-[0.875rem]">
               <div>
+                {cm.itemId && (
+                  <Link to={`../offres/${offerId}`} relative="path" className="mb-0.5 block truncate text-[0.75rem] font-semibold text-plan hover:underline" title="Voir la ligne dans l’offre">
+                    💬 {lineName(c, cm.itemId)}
+                  </Link>
+                )}
                 <p className="whitespace-pre-line">{cm.body}</p>
+                {!!cm.files?.length && <p className="text-[0.75rem] text-ink-3">📎 {cm.files.map((f) => f.name).join(', ')}</p>}
                 <p className="mt-0.5 text-[0.75rem] text-ink-3">{new Date(cm.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
               </div>
+              {cm.authorId === userId && (
               <IconButton
                 label="Supprimer le commentaire"
                 className="size-7 opacity-60 group-hover:opacity-100"
                 onClick={async () => {
+                  if (!(await ask('Supprimer ce commentaire ?'))) return
                   try {
                     await deleteComment(offerId, cm.id)
+                    for (const f of cm.files ?? []) void api.removeOfferFile(f.path).catch(() => undefined)
                   } catch (e) {
                     setError(errorMessage(e))
                   }
@@ -458,6 +475,7 @@ function Comments({ c, offerId }: { c: Consultation; offerId: string }) {
               >
                 <Trash2 size={14} />
               </IconButton>
+              )}
             </li>
           ))}
         </ul>

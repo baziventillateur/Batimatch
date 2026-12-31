@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, ChevronLeft, ClipboardPaste, CopyPlus, Eye, EyeOff, ImageUp, Lock, Mail, Phone, Plus, Search, Trash2, Undo2 } from 'lucide-react'
+import { Check, ChevronLeft, ClipboardPaste, CopyPlus, Eye, EyeOff, ImageUp, Lock, Mail, MessageSquare, MessageSquarePlus, Phone, Plus, Search, Trash2, Undo2 } from 'lucide-react'
 import { useC } from './ConsultationLayout'
 import { useStore } from '../store'
 import { useAuth } from '../data/auth'
@@ -13,8 +13,10 @@ import { UNITS, guessPriceColumn, parsePrice, splitClipboard } from '../lib/pars
 import { resizeImage } from '../lib/image'
 import type { Consultation, DpgfItem, Extra, ExtraKind, Offer, PriceValue } from '../lib/types'
 import { uid } from '../lib/id'
-import { TechNoteField } from '../components/TechNote'
-import { Button, CompanyLogo, Descriptif, DeviationChip, Dialog, EmptyState, Field, IconButton, NumberInput, Progress, Segmented, Spinner, Toggle, cx, useAutoSelect } from '../components/ui'
+import { OfferFilesPanel } from '../components/OfferFiles'
+import { LineNotes, useLineNotes, useNoteDrafts } from '../components/LineNotes'
+import { useFileDragGuard, useFileDrop } from '../lib/useFileDrop'
+import { AutoTextarea, Button, CompanyLogo, Descriptif, DeviationChip, Dialog, EmptyState, Field, IconButton, NumberInput, Progress, Segmented, Spinner, Toggle, cx, useAutoSelect } from '../components/ui'
 import { ask, notice } from '../components/confirm'
 
 // ═════════════════════════ Page acheteur : détail d'une offre ═════════════════════════
@@ -41,6 +43,7 @@ function BuyerOffer({ offer }: { offer: Offer }) {
   const removeOffer = useStore((s) => s.removeOffer)
   const newVersion = useStore((s) => s.newVersion)
   const readOnly = offer.source === 'platform'
+  const dragging = useFileDragGuard()
   const totals = useOfferTotals(c, offer)
   const siblings = useMemo(() => [...c.offers].sort((a, b) => a.company.localeCompare(b.company) || a.version - b.version), [c.offers])
 
@@ -70,7 +73,7 @@ function BuyerOffer({ offer }: { offer: Offer }) {
         )}
       </div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="flex min-w-0 flex-col gap-4">
           <CompanyHeader c={c} offer={offer} editable={!readOnly} />
           {readOnly && (
@@ -85,12 +88,13 @@ function BuyerOffer({ offer }: { offer: Offer }) {
               <p className="whitespace-pre-line">{offer.message}</p>
             </blockquote>
           )}
-          <PriceGrid c={c} offer={offer} readOnly={readOnly} showMedians budgetPrices={c.budgetPrices} />
+          <PriceGrid c={c} offer={offer} readOnly={readOnly} showMedians budgetPrices={c.budgetPrices} lineNotes dragging={dragging} />
           <ExtrasEditor c={c} offer={offer} readOnly={readOnly} buyer />
         </div>
 
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+        <aside className="offer-aside flex flex-col gap-4">
           <Recap c={c} offer={offer} totals={totals} readOnly={readOnly} />
+          <OfferFilesPanel c={c} offer={offer} editable={!readOnly && !c.locked} folder="manual" dragging={dragging} audience={readOnly ? '🏢 Déposés par l’entreprise' : '🔒 Visibles par vous seul'} />
           <section className="panel grid gap-3 p-4" aria-label="Conditions de l'offre">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Reçue le" htmlFor="o-recv">
@@ -104,9 +108,8 @@ function BuyerOffer({ offer }: { offer: Offer }) {
               </Field>
             </div>
             <Field label="Réserves et exclusions" htmlFor="o-res" hint="Reprises dans les points de vigilance du comparatif.">
-              <textarea id="o-res" rows={3} disabled={readOnly} className="field resize-y text-[0.875rem] disabled:bg-paper" value={offer.reserves} onChange={(e) => updateOffer(c.id, offer.id, { reserves: e.target.value })} />
+              <AutoTextarea id="o-res" rows={3} disabled={readOnly} value={offer.reserves} onChange={(e) => updateOffer(c.id, offer.id, { reserves: e.target.value })} />
             </Field>
-            <TechNoteField c={c} offer={offer} editable={!readOnly} folder="manual" />
           </section>
           <div className="no-print flex flex-wrap gap-2">
             <Button
@@ -202,7 +205,7 @@ function CompanyHeader({ c, offer, editable }: { c: Consultation; offer: Offer; 
         <span className="num rounded-[4px] border border-ink px-2 py-0.5 text-[0.875rem] font-semibold">V{offer.version}</span>
       </div>
       {editable ? (
-        <div className="grid gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Prénom<input aria-label="Prénom du contact" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.firstName} onChange={(e) => setContact({ firstName: e.target.value })} /></label>
           <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Nom<input aria-label="Nom du contact" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.lastName} onChange={(e) => setContact({ lastName: e.target.value })} /></label>
           <label className="flex min-w-0 flex-col gap-0.5 text-[0.75rem] font-medium text-ink-3">Email<input aria-label="Email" type="email" className="field h-9 py-1 text-[0.875rem]" value={offer.contact.email} onChange={(e) => setContact({ email: e.target.value })} /></label>
@@ -378,6 +381,8 @@ export function PriceGrid({
   readOnly,
   showMedians,
   budgetPrices,
+  lineNotes,
+  dragging,
 }: {
   c: Consultation
   offer: Offer
@@ -385,7 +390,16 @@ export function PriceGrid({
   showMedians: boolean
   /** Prix budget de l'acheteur. Fournis uniquement côté acheteur ; masqués tant qu'il ne les affiche pas. */
   budgetPrices?: Record<string, number>
+  /** Commentaires internes par ligne : acheteur seulement */
+  lineNotes?: boolean
+  /** Un fichier est en train d'être glissé sur la page */
+  dragging?: boolean
 }) {
+  const notes = useLineNotes(offer.id)
+  const drafted = useNoteDrafts(offer.id)
+  const [openNote, setOpenNote] = useState<string | null>(null)
+  const [incoming, setIncoming] = useState<File[]>([])
+  const cols = lineNotes ? LINE_COLS_NOTES : LINE_COLS
   const hasBudget = !!budgetPrices && Object.keys(budgetPrices).length > 0
   const [showBudget, setShowBudget] = useState(false)
   const [confirmBudget, setConfirmBudget] = useState(false)
@@ -406,7 +420,7 @@ export function PriceGrid({
     else q[itemId] = v
     updateOffer(c.id, offer.id, { quantities: q })
   }
-  const [filter, setFilter] = useState<'all' | 'todo'>('all')
+  const [filter, setFilter] = useState<'all' | 'todo' | 'notes'>('all')
   const [todoSnapshot, setTodoSnapshot] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -439,11 +453,13 @@ export function PriceGrid({
       const p = offer.prices[it.id]
       if (typeof p === 'number') for (const o of open) o.subtotal += p * offerQtyOf(offer, it)
       if (filter === 'todo' && !todoSnapshot.has(it.id)) continue
+      if (filter === 'notes' && !notes.has(it.id)) continue
       if (q && !norm(`${it.ref} ${it.label}`).includes(q)) continue
       out.push({ kind: 'line', item: it, idx: idx++ })
     }
     return pruneChapters(out, (r) => (r.kind === 'chapter' ? (r.item.level ?? 1) : null))
-  }, [c.items, offer.prices, filter, todoSnapshot, query])
+  }, [c.items, offer, filter, todoSnapshot, query, notes])
+  const noted = lineNotes ? lines.filter((l) => notes.has(l.item.id)).length : 0
   const visibleLines = useMemo(() => rows.filter((r): r is Extract<Row, { kind: 'line' }> => r.kind === 'line'), [rows])
 
   // Saute les lignes sans case prix (SO, PM, compris)
@@ -476,7 +492,7 @@ export function PriceGrid({
   return (
     <div className="flex flex-col gap-3">
       <div className="no-print flex flex-wrap items-center gap-2">
-        {!readOnly && (
+        {(!readOnly || noted > 0) && (
           <Segmented
             label="Lignes affichées"
             size="sm"
@@ -487,7 +503,8 @@ export function PriceGrid({
             }}
             options={[
               { value: 'all', label: 'Toutes les lignes' },
-              { value: 'todo', label: `À chiffrer (${todoCount})` },
+              ...(readOnly ? [] : [{ value: 'todo' as const, label: `À chiffrer (${todoCount})` }]),
+              ...(noted || filter === 'notes' ? [{ value: 'notes' as const, label: `💬 ${noted}` }] : []),
             ]}
           />
         )}
@@ -538,7 +555,7 @@ export function PriceGrid({
       )}
 
       <div ref={tableRef} className="panel overflow-hidden">
-        <div className="hidden grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem] gap-2 border-b border-line bg-paper/70 px-3 py-2 text-[0.8125rem] text-ink-3 md:grid">
+        <div className={cx('hidden gap-2 border-b border-line bg-paper/70 px-3 py-2 text-[0.8125rem] text-ink-3 md:grid', cols)}>
           <span>N°</span>
           <span>Désignation</span>
           <span>Unité</span>
@@ -546,6 +563,7 @@ export function PriceGrid({
           <span className="pr-2 text-right">PU HT</span>
           <span className="text-right">Montant HT</span>
           <span className="text-right">{medians.count ? 'Écart' : ''}</span>
+          {lineNotes && <span className="sr-only">Commentaires</span>}
         </div>
         {rows.length === 0 && <p className="px-4 py-6 text-ink-2">{c.items.length ? 'Aucune ligne ne correspond.' : 'La DPGF de ce lot est vide.'}</p>}
         <ul>
@@ -559,8 +577,16 @@ export function PriceGrid({
                 <span className="num text-[0.875rem] text-ink-2">{r.subtotal ? fmtEur(r.subtotal) : ''}</span>
               </li>
             ) : (
+              <Fragment key={r.item.id}>
               <PriceRow
-                key={r.item.id}
+                cols={cols}
+                dragging={!!lineNotes && !!dragging}
+                notes={lineNotes && (!c.locked || notes.has(r.item.id)) ? (notes.get(r.item.id)?.length ?? 0) : undefined}
+                lastNote={lineNotes ? notes.get(r.item.id)?.at(-1)?.body : undefined}
+                noteDraft={!!lineNotes && drafted(r.item.id)}
+                noteOpen={openNote === r.item.id}
+                onNote={() => setOpenNote(openNote === r.item.id ? null : r.item.id)}
+                onDropFiles={lineNotes && !c.locked ? (fs) => (setIncoming(fs), setOpenNote(r.item.id)) : undefined}
                 item={r.item}
                 idx={r.idx}
                 value={offer.prices[r.item.id]}
@@ -573,6 +599,25 @@ export function PriceGrid({
                 onNav={(d) => focusIdx(r.idx + d, d < 0 ? -1 : 1)}
                 onPasteMany={(vals) => applyMany(r.idx, vals)}
               />
+              {lineNotes && openNote === r.item.id && (
+                <li className="border-b border-line-2">
+                  <LineNotes
+                    lotId={c.id}
+                    offerId={offer.id}
+                    itemId={r.item.id}
+                    label={`${r.item.ref} ${r.item.label}`.trim()}
+                    notes={notes.get(r.item.id) ?? []}
+                    incoming={incoming}
+                    onTaken={() => setIncoming([])}
+                    onClose={() => {
+                      setOpenNote(null)
+                      for (const b of tableRef.current?.querySelectorAll<HTMLElement>(`[data-note="${CSS.escape(r.item.id)}"]`) ?? []) if (b.offsetParent) b.focus()
+                    }}
+                    locked={c.locked}
+                  />
+                </li>
+              )}
+              </Fragment>
             ),
           )}
         </ul>
@@ -649,7 +694,36 @@ function BudgetBanner({ lines, prices, quantities, budgetPrices }: { lines: Dpgf
   )
 }
 
+function NoteButton({ id, count, open, draft, label, onClick, className }: { id: string; count: number; open: boolean; draft: boolean; label: string; onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      data-note={id}
+      aria-expanded={open}
+      aria-label={count ? `${count} commentaire${count > 1 ? 's' : ''}, ${label}` : `Commenter, ${label}`}
+      title={draft ? 'Commentaire commencé, pas encore publié' : count ? `${count} commentaire${count > 1 ? 's' : ''}` : 'Commenter cette ligne (ou glissez une photo dessus)'}
+      onClick={onClick}
+      className={cx('note-btn', (count > 0 || open) && 'is-on', className)}
+    >
+      {count ? <MessageSquare size={14} aria-hidden /> : <MessageSquarePlus size={14} aria-hidden />}
+      {count > 0 && <b className="num">{count}</b>}
+      {draft && <span className="note-dot" aria-label="brouillon" />}
+    </button>
+  )
+}
+
+const LINE_COLS = 'md:grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem]'
+const LINE_COLS_NOTES = 'md:grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem_2rem]'
+
 const PriceRow = memo(function PriceRow({
+  cols,
+  dragging,
+  notes,
+  lastNote,
+  noteDraft,
+  noteOpen,
+  onNote,
+  onDropFiles,
   item,
   idx,
   value,
@@ -675,7 +749,19 @@ const PriceRow = memo(function PriceRow({
   /** Quantité retenue pour cette offre (null = à définir) */
   offerQty: number | null
   onQty: (v: number | null) => void
+  cols: string
+  dragging: boolean
+  /** Nombre de commentaires sur la ligne ; undefined : commentaires absents de cette page */
+  notes?: number
+  /** Dernier commentaire, en aperçu sur grand écran */
+  lastNote?: string
+  /** Commentaire commencé, pas publié */
+  noteDraft: boolean
+  noteOpen: boolean
+  onNote: () => void
+  onDropFiles?: (files: File[]) => void
 }) {
+  const drop = useFileDrop(onDropFiles)
   const [draft, setDraft] = useState<string | null>(null)
   const sel = useAutoSelect()
   const amount = value === undefined ? null : value === 'inclus' ? 0 : value * (offerQty ?? 0)
@@ -728,8 +814,13 @@ const PriceRow = memo(function PriceRow({
 
   return (
     <li
+      {...drop.props}
       className={cx(
-        'grid grid-cols-[minmax(0,1fr)_8.25rem] items-center gap-x-3 border-b border-line-2 px-3 py-2 last:border-0 md:grid-cols-[4rem_minmax(0,1fr)_3.25rem_6rem_8.5rem_8rem_5.5rem] md:gap-x-2 md:py-1',
+        'price-line relative grid grid-cols-[minmax(0,1fr)_8.25rem] items-center gap-x-3 border-b border-line-2 px-3 py-2 last:border-0 md:gap-x-2 md:py-1',
+        cols,
+        noteOpen && '!border-b-transparent bg-plan-soft/40',
+        dragging && !drop.over && 'line-drop-ready',
+        drop.over && 'line-drop-over',
         value === undefined && !readOnly && !np && 'bg-[linear-gradient(90deg,var(--color-warn-soft)_0_3px,transparent_3px)]',
         np && 'text-ink-2',
         item.scope === 'option' && 'border-l-[3px] border-l-plan bg-plan-soft/60',
@@ -737,10 +828,16 @@ const PriceRow = memo(function PriceRow({
     >
       <span className="num hidden text-[0.875rem] text-ink-2 md:block">{item.ref}</span>
       <div className="min-w-0">
+        {lastNote && !noteOpen && (
+          <button type="button" tabIndex={-1} className="line-last-note" title={lastNote} onClick={onNote}>
+            💬 {lastNote}
+          </button>
+        )}
         <p className="text-[0.9062rem] leading-snug">
           <span className="num mr-1.5 text-ink-3 md:hidden">{item.ref}</span>
           {item.label || <span className="text-ink-3">Sans désignation</span>}
           {item.scope === 'option' && <span className="ml-2 rounded-[3px] bg-plan px-1.5 text-[0.7188rem] font-bold text-white">PSE</span>}
+          {notes !== undefined && <NoteButton id={item.id} count={notes} open={noteOpen} draft={noteDraft} label={`${item.ref} ${item.label}`} onClick={onNote} className="-my-2 ml-1 align-middle md:!hidden" />}
         </p>
         <Descriptif className="-ml-1.5" value={item.description ?? ''} />
         <p className={cx('num mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.7812rem] text-ink-3 md:hidden', np && 'hidden')}>
@@ -839,6 +936,8 @@ const PriceRow = memo(function PriceRow({
       <span className="hidden text-right md:block">
         <DeviationChip value={deviation} strong={strong} />
       </span>
+      {notes !== undefined && <NoteButton id={item.id} count={notes} open={noteOpen} draft={noteDraft} label={`${item.ref} ${item.label}`} onClick={onNote} className="hidden justify-self-end md:inline-flex" />}
+      {drop.over && <span className="line-drop-label">💬 Lâchez pour commenter cette ligne</span>}
     </li>
   )
 })

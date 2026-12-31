@@ -3,6 +3,7 @@
  * Joint à l'e-mail de copie envoyé à l'entreprise (et à l'avis envoyé à l'acheteur).
  */
 import { jsPDF } from 'jspdf'
+import { filesOfKind } from './offerFiles'
 import autoTable, { type RowInput } from 'jspdf-autotable'
 import type { Consultation, Offer } from './types'
 import { discountOf, noPriceOf, offerQtyOf } from './calc'
@@ -191,7 +192,8 @@ export async function buildOfferPdf({ c, offer, buyer, email }: OfferPdfInput): 
     ['Offre valable jusqu’au', date(offer.validUntil)],
     ['Réserves et exclusions', offer.reserves.trim()],
     ['Message à l’acheteur', offer.message.trim()],
-    ['Notice technique', offer.techNote ? `${offer.techNote.name} (jointe)` : ''],
+    ['Devis joints', filesOfKind(offer, 'devis').map((f) => f.name).join('\n')],
+    ['Notices techniques', filesOfKind(offer, 'notice').map((f) => f.name).join('\n')],
   ]
   const rows = cond.filter((r) => r[1])
   if (rows.length) {

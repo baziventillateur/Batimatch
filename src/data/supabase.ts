@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { offerMime } from '../lib/offerFiles'
 import type { AdminAudience, Backend, McpStatus, FqrProjectInfo, DpgfImportResult, OfferLite, ProjectBundle, ProjectListItem, ProjectPreview, TrashItems } from './backend'
 import { storageName, type FileRow } from '../lib/files'
 import { companyTrigram, normalizeFqrCodes, normalizeRecipients, normalizeTemplate, type FqrItem, type FqrTemplate } from '../lib/fqr'
@@ -488,9 +489,9 @@ export function createSupabaseBackend(): Backend {
     async deleteOffer(id) {
       check(await sb.from('offers').delete().eq('id', id))
     },
-    async uploadOfferFile(lotId, folder, offerId, file) {
-      const path = `${lotId}/${folder}/${offerId}.pdf`
-      const { error } = await sb.storage.from('offer-files').upload(path, file, { upsert: true, contentType: 'application/pdf', cacheControl: '0' })
+    async uploadOfferFile(lotId, folder, fileName, file) {
+      const path = `${lotId}/${folder}/${fileName}`
+      const { error } = await sb.storage.from('offer-files').upload(path, file, { contentType: offerMime(fileName) ?? file.type })
       if (error) throw error
       return { path, name: file.name, size: file.size, at: new Date().toISOString() }
     },
@@ -785,8 +786,8 @@ export function createSupabaseBackend(): Backend {
       if (error) throw error
       return data.signedUrl
     },
-    async offerFileUrl(path) {
-      const { data, error } = await sb.storage.from('offer-files').createSignedUrl(path, 300)
+    async offerFileUrl(path, download) {
+      const { data, error } = await sb.storage.from('offer-files').createSignedUrl(path, 300, download ? { download } : undefined)
       if (error || !data) throw error ?? new Error('Fichier introuvable.')
       return data.signedUrl
     },

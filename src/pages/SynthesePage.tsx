@@ -142,7 +142,8 @@ export default function SynthesePage() {
           <div className="grid gap-4">
             {scored.map((s) => {
               const sw = strengthsAndWeaknesses(a, s.result)
-              const cms = comments[s.result.offer.id] ?? []
+              // Les commentaires de ligne sont des notes de travail : pas dans la synthèse à présenter
+              const cms = (comments[s.result.offer.id] ?? []).filter((x) => !x.itemId)
               return (
                 <div key={s.result.offer.id} className="break-inside-avoid rounded-md border border-line p-4">
                   <p className="flex items-center gap-2 font-semibold">

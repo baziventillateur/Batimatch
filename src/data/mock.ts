@@ -915,11 +915,10 @@ export function createMockBackend(): Backend {
       save()
       await delay(null)
     },
-    async uploadOfferFile(lotId, folder, offerId, file) {
+    async uploadOfferFile(lotId, folder, fileName, file) {
       const mine = folder === me() && hasAccess(lotId) && lotOpen(lotId)
       if (!mine && !(folder === 'manual' && isOwner(lotProject(lotId)))) deny()
-      if (file.type !== 'application/pdf') throw new Error('mime type not supported')
-      const path = `${lotId}/${folder}/${offerId}.pdf`
+      const path = `${lotId}/${folder}/${fileName}`
       // En démonstration, le fichier reste en mémoire : il disparaît au rechargement de la page
       files.set(path, file)
       await delay(null)

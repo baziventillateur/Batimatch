@@ -93,6 +93,18 @@ export interface TechNote {
   at: string
 }
 
+/** Fichier joint à une offre : devis ou notice technique */
+export type OfferFileKind = 'devis' | 'notice'
+export interface OfferFile extends TechNote {
+  kind: OfferFileKind
+}
+/** Pièce d'un commentaire */
+export interface NoteFile {
+  path: string
+  name: string
+  size: number
+}
+
 export interface Offer {
   id: string
   /** Compte de l'entreprise (null pour une offre saisie par l'acheteur) */
@@ -121,6 +133,8 @@ export interface Offer {
   message: string
   /** Notice technique (PDF) jointe par l'entreprise, facultative */
   techNote?: TechNote | null
+  /** Devis et notices : lire avec filesOf(), qui inclut l'ancienne notice unique */
+  files?: OfferFile[]
 }
 
 export type FillMode = 'median' | 'max' | 'none'
@@ -194,6 +208,9 @@ export interface Comment {
   body: string
   createdAt: string
   authorId: string | null
+  /** Ligne de la DPGF commentée ; absent : commentaire sur l'offre entière */
+  itemId?: string | null
+  files?: NoteFile[]
 }
 
 export const DEFAULT_CRITERIA: Criterion[] = [

@@ -232,7 +232,7 @@ function Shell() {
       )}
       <CprdResume />
       <header className={cx('app-bar no-print', cprd ? 'tool-cprd' : fqr ? 'tool-fqr' : isBuyer ? 'mode-buyer' : 'mode-company')} data-mode={cprd ? 'cprd' : fqr ? 'fqr' : mode}>
-        <div className={cx('app-bar-in mx-auto max-w-[1320px] px-3 sm:px-6', isBuyer && 'has-project')}>
+        <div className={cx('app-bar-in page-w px-3 sm:px-6', isBuyer && 'has-project')}>
           <Logo />
           <span className="app-bar-tools">
             <ToolSwitch />
@@ -240,7 +240,7 @@ function Shell() {
           <UserMenu />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[1320px] flex-1 px-3 pt-3 pb-24 sm:px-6 sm:pt-7">
+      <main className="page-w w-full flex-1 px-3 pt-3 pb-24 sm:px-6 sm:pt-7">
         <div key={loc.pathname.split('/').slice(0, 5).join('/')} className="anim-fade">
         <Routes>
           <Route path="/" element={<Home />} />

@@ -197,6 +197,16 @@ await as(B, `insert into storage.objects (bucket_id, name) values ('offer-files'
 await as(C1, `update public.offers set tech_note = '{"path":"p","name":"n.pdf","size":1,"at":"x"}' where id = $1`, [oid])
 console.log('✓ notice technique : dépôt cloisonné, lecture par l’acheteur après envoi')
 
+// Plusieurs fichiers par offre ; commentaires par ligne réservés à l'acheteur, pièces comprises
+await as(C1, `update public.offers set files = '[{"kind":"devis","path":"p","name":"d.pdf","size":1,"at":"x"},{"kind":"notice","path":"q","name":"n.png","size":1,"at":"x"}]' where id = $1`, [oid])
+await fails(C1, `update public.offers set files = '{}' where id = '${oid}'`, 'fichiers : une liste')
+await as(B, `insert into public.offer_comments (offer_id, lot_id, author_id, body, item_id, files) values ($1, $2, $3, 'PU élevé', 'ligne-1', '[{"path":"z","name":"photo.webp","size":9}]')`, [oid, lid, B])
+await as(B, `insert into storage.objects (bucket_id, name) values ('offer-files', '${lid}/manual/note-1.webp')`)
+assert.equal((await as(C1, `select * from public.offer_comments`)).rows.length, 0)
+assert.equal((await as(C1, `select name from storage.objects where name like '%/manual/%'`)).rows.length, 0, 'pièces des commentaires invisibles de l’entreprise')
+await fails(C1, `insert into public.offer_comments (offer_id, lot_id, author_id, body, item_id) values ('${oid}', '${lid}', '${C1}', 'x', 'ligne-1')`, 'commentaire de ligne par une entreprise')
+console.log('✓ fichiers multiples et commentaires par ligne internes à l’acheteur')
+
 // Notifications : créées par la base, lisibles par leur seul destinataire, non falsifiables
 const nB = (await as(B, `select kind, read_at, data from public.notifications order by created_at`)).rows
 assert.ok(nB.some((n) => n.kind === 'access_requested' && n.data.company === 'TP Val-de-Seine'), 'demande d’accès notifiée à l’acheteur')
