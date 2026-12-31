@@ -86,6 +86,8 @@ export interface GridCtx {
   onOpen: (rowId: string) => void
   /** Nouvel indice d'un document (boîte « Nouvel indice ») */
   onRediffuse: (rowId: string) => void
+  /** Indice suivant créé tout de suite, sans fenêtre (clic droit) */
+  onNextIndice: (rowId: string) => void
   onToggleHistory: (rowId: string) => void
   /** PDF déposés sur la grille : sur une ligne, ou à côté (null) */
   onDropFiles: (files: File[], rowId: string | null) => void
@@ -818,7 +820,7 @@ function PopMenu({
       </button>
       {at &&
         createPortal(
-          <div ref={box} role="menu" className="cprd-popmenu" style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 140) }}>
+          <div ref={box} role="menu" className="cprd-popmenu" style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 240) }}>
             {actions().map((a) => (
               <button
                 key={a.label}
@@ -1488,12 +1490,21 @@ export function CprdGrid({
     (index: number): RowAction[] => {
       const r = rowsNow.current[index]
       if (!r || ctx.readOnly) return []
-      const out: RowAction[] = [...(isBlank(r) && !r.heading ? [] : moveMenu(index)), { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
+      const canUp = isDoc(r) && !ctx.replaced.has(r.id)
+      const up = nextIndice(r.indice)
+      const out: RowAction[] = [
+        ...(canUp
+          ? [
+              { label: `🔼 Passer à l’indice ${up === r.indice ? 'suivant…' : up}`, run: () => ctx.onNextIndice(r.id) },
+              { label: `📎 Indice ${up === r.indice ? 'suivant' : up} avec PDF, date, commentaire…`, run: () => ctx.onRediffuse(r.id) },
+            ]
+          : []),
+        ...(isBlank(r) && !r.heading ? [] : moveMenu(index)), { label: '🔖 Insérer un titre au-dessus', run: () => insertHeading(index) }]
       if (r.heading) out.push({ label: '📄 Transformer en document', run: () => setRow(r.id, (x) => toDocument(x, ctx.trigram)) })
       else if (headingAllowed(r)) out.push({ label: '🔖 Transformer en titre', run: () => setRow(r.id, toHeading) })
       return out
     },
-    [insertHeading, setRow, headingAllowed, ctx.trigram, ctx.readOnly, moveMenu],
+    [insertHeading, setRow, headingAllowed, ctx.trigram, ctx.readOnly, ctx.replaced, ctx.onNextIndice, ctx.onRediffuse, moveMenu],
   )
   // « 🔖 Titre » : au-dessus de la dernière ligne choisie, sinon après le dernier document
   const selIndex = selRow ? rows.findIndex((r) => r.id === selRow) : -1

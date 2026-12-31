@@ -4,7 +4,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, ChevronLeft, CloudOff, Copy, Download, ExternalLink, Info, MoreHorizontal, Plus, RefreshCw, Send, Settings2, Undo2, X } from 'lucide-react'
 import { api, errorMessage } from '../../data'
 import { useAuth } from '../../data/auth'
-import { duplicateNums, freeNumAfter, orderNo,
+import {
+  addDays,
+  duplicateNums,
+  freeNumAfter,
+  orderNo,
   DEFAULT_PARTIES,
   EMPTY_CODES,
   autoRefs,
@@ -383,6 +387,20 @@ export default function CprdSheetPage() {
     [change],
   )
   const onRediffuse = useCallback((id: string) => setIndiceReq({ rowId: id, files: [], rediffuse: true }), [])
+  // Clic droit « Passer à l'indice B » : la ligne suivante est créée tout de suite, à diffuser ; « Annuler » reste proposé
+  const applyRef = useRef<((ops: IndiceOp[]) => Promise<void>) | null>(null)
+  const onNextIndice = useCallback(
+    (id: string) => {
+      const from = live.current.rows.find((r) => r.id === id)
+      if (!from) return
+      const indice = nextIndice(from.indice)
+      // Indice hors suite (« A1 », « Z ») : on demande lequel
+      if (indice === from.indice) return onRediffuse(id)
+      const planned = from.planned && from.planned >= today ? from.planned : addDays(today, 7)
+      void applyRef.current?.([{ type: 'new', from: id, indice, sent: null, planned, file: null, comment: '' }])
+    },
+    [onRediffuse, today],
+  )
   const onToggleHistory = useCallback((id: string) => setExpanded((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n }), [])
   const onDropFiles = useCallback((files: File[], rowId: string | null) => files.length && !readOnlyRef.current && setIndiceReq({ rowId, files }), [])
   // Types employés (et type donné aux nouvelles lignes sous un filtre de type) : stables tant que la liste ne change pas
@@ -477,13 +495,14 @@ export default function CprdSheetPage() {
             showOld,
             onOpen,
             onRediffuse,
+            onNextIndice,
             onMoveRow,
             onToggleHistory,
             onDropFiles,
             numDups,
           }
         : null,
-    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles, onMoveRow, numDups],
+    [sheet, today, notesByRow, cols, onOpen, kinds, defaultKind, filter, sheetLot, rowNos, replaced, older, expanded, showOld, onRediffuse, onToggleHistory, onDropFiles, onMoveRow, onNextIndice, numDups],
   )
   const k = useMemo(() => (sheet ? kpis(rows, sheet.parties, sheet.visa_weeks, today) : null), [rows, sheet, today])
   const filtered = isFiltered(filter)
@@ -604,6 +623,7 @@ export default function CprdSheetPage() {
         madeDocs.push(row)
       }
     }
+    for (const c of created) keep.current.add(c.row.id)
     change(next)
     // L'ancien indice reste visible sous le nouveau ; le badge de l'indice le replie
     if (created.length) setExpanded((cur) => new Set([...cur, ...created.map((c) => c.row.id)]))
@@ -625,10 +645,12 @@ export default function CprdSheetPage() {
       setNotes((xs) => xs.filter((n) => !notesMade.includes(n.id)))
       setToast(null)
     }
-    if (created.length === 1 && ops.length === 1) setToast(`Indice ${created[0].row.indice} créé : l’indice ${created[0].from.indice || 'précédent'} reste dessous, grisé.`, { label: 'Annuler', run: undo }, 10_000)
+    if (created.length === 1 && ops.length === 1) setToast(`Indice ${created[0].row.indice} créé : l’indice ${created[0].from.indice || 'précédent'} reste dessous, grisé.${created[0].row.sent ? '' : ` Prévu le ${fmtFr(created[0].row.planned)}, à ajuster.`}`, { label: 'Annuler', run: undo }, 10_000)
     else if (made.length) setToast(`${made.length} ligne${made.length > 1 ? 's' : ''} ajoutée${made.length > 1 ? 's' : ''}.`, { label: 'Annuler', run: undo }, 10_000)
     else setToast('PDF joint.')
   }
+
+  applyRef.current = applyIndice
 
   if (error) return <ErrorBox message={error} onRetry={load} />
   if (sheet === null)

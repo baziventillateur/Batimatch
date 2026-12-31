@@ -1929,4 +1929,5 @@ body.cprd-dragging * { cursor: grabbing !important; }
 @media (min-width: 1536px) { .line-last-note { display: block; float: right; max-width: 45%; overflow: hidden; margin: 0.0625rem 0 0 1rem; padding: 0.0625rem 0.5rem; border-radius: 99px; background: var(--color-plan-soft); font-size: 0.75rem; color: var(--color-ink-2); text-overflow: ellipsis; white-space: nowrap; } .line-last-note:hover { color: var(--color-plan); } }
 /* Colonne de droite : reste à l'écran et défile seule, pour y déposer un fichier depuis n'importe quelle ligne */
 @media (min-width: 1024px) { .offer-aside { position: sticky; top: 4.25rem; max-height: calc(100dvh - 5rem); overflow-y: auto; overscroll-behavior: contain; margin: -0.5rem; padding: 0.5rem; scrollbar-width: thin; } }
-
+/* Barre d'avancement du CPRD : refusé en rouge rayé, en retard en rouge plein */
+.docbar-ref { background: repeating-linear-gradient(135deg, var(--color-bad) 0 3px, color-mix(in srgb, var(--color-bad) 45%, white) 3px 6px); }

@@ -139,13 +139,21 @@ export function StatePill({ state, extra, label }: { state: DocState; extra?: st
 }
 
 /** Barre d'avancement : visés, en visa, refusés, sur l'ensemble des documents */
+/** Avancement des documents : visés, en visa, refusés, en retard ; le reste est à diffuser */
 export function DocBar({ k, className }: { k: CprdKpis; className?: string }) {
-  const pct = (n: number) => (k.total ? `${(n / k.total) * 100}%` : '0%')
+  const parts = [
+    { n: k.ok, cls: 'bg-good', label: `${k.ok} visé${k.ok > 1 ? 's' : ''}` },
+    { n: k.review, cls: 'bg-plan', label: `${k.review} en visa` },
+    { n: k.refused, cls: 'docbar-ref', label: `${k.refused} refusé${k.refused > 1 ? 's' : ''}` },
+    { n: k.late, cls: 'bg-bad', label: `${k.late} en retard` },
+  ].filter((p) => p.n > 0)
+  const rest = k.total - parts.reduce((n, p) => n + p.n, 0)
+  const text = [...parts.map((p) => p.label), rest > 0 && `${rest} à diffuser`].filter(Boolean).join(' · ') || 'Aucun document'
   return (
-    <div className={cx('gauge-track flex h-1.5 w-full overflow-hidden rounded-full', className)} role="img" aria-label={`${k.ok} visés, ${k.review} en visa, ${k.refused} refusés sur ${k.total} documents`}>
-      <span className="h-full bg-good" style={{ width: pct(k.ok) }} />
-      <span className="h-full bg-plan" style={{ width: pct(k.review) }} />
-      <span className="h-full bg-bad" style={{ width: pct(k.refused) }} />
+    <div className={cx('gauge-track flex h-1.5 w-full gap-px overflow-hidden rounded-full', className)} role="img" aria-label={`${text}, sur ${k.total} documents`} title={text}>
+      {parts.map((p) => (
+        <span key={p.cls} className={cx('h-full min-w-1', p.cls)} style={{ width: `${(p.n / k.total) * 100}%` }} />
+      ))}
     </div>
   )
 }

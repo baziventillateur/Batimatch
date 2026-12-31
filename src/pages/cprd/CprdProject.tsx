@@ -334,7 +334,7 @@ function CompanyList({
   const sorted = useMemo(
     () =>
       sheets
-        .map((s) => ({ s, h: handOf(s, today), k: kpis(s.rows, s.parties, s.visa_weeks, today) }))
+        .map((s) => ({ s, h: handOf(s, today), k: { ...kpis(s.rows, s.parties, s.visa_weeks, today), ...(s.status === 'validated' ? {} : { late: 0 }) } }))
         .sort((a, b) => HAND_ORDER[a.h.hand] - HAND_ORDER[b.h.hand] || b.k.late - a.k.late || a.s.company_name.localeCompare(b.s.company_name)),
     [sheets, today],
   )
