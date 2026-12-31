@@ -1,4 +1,5 @@
 // Export du CPRD en fichier Excel (exceljs, déjà utilisé par la visionneuse), chargé à la demande
+import type { Grid } from './cprdStats'
 import { STATE_LABEL, STATUS_LABEL, currentVisa, docState, fullRef, isBlank, limitDate, safeHref, versionIndex, type CprdSheet } from './cprd'
 
 // Excel lit les dates en temps universel : on y range le jour (et l'heure) tels qu'affichés ici, sans décalage de fuseau
@@ -7,6 +8,17 @@ const toStamp = (iso: string | null | undefined) => {
   if (!iso || Number.isNaN(Date.parse(iso))) return null
   const d = new Date(iso)
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()))
+}
+
+function save(buf: ArrayBuffer | ArrayBufferView, name: string) {
+  const blob = new Blob([buf as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name.replace(/[\\/:*?"<>|]+/g, '-')
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000)
 }
 
 export async function exportCprd(sheet: CprdSheet) {
@@ -95,12 +107,33 @@ export async function exportCprd(sheet: CprdSheet) {
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + docs.length, column: head.length } }
 
   const buf = await wb.xlsx.writeBuffer()
-  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `CPRD ${sheet.project_name} - ${sheet.company_name}.xlsx`.replace(/[\\/:*?"<>|]+/g, '-')
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+  save(buf, `CPRD ${sheet.project_name} - ${sheet.company_name}.xlsx`)
+}
+
+/** Liste de documents du suivi avancé, telle qu'affichée */
+export async function exportGrid(g: Grid, title: string, sub: string, fileName: string) {
+  const { default: ExcelJS } = await import('exceljs')
+  const wb = new ExcelJS.Workbook()
+  wb.creator = 'Batimatch'
+  const ws = wb.addWorksheet('Documents', { views: [{ state: 'frozen', ySplit: 4 }] })
+  ws.getCell(1, 1).value = title
+  ws.getCell(1, 1).font = { bold: true, size: 14 }
+  ws.getCell(2, 1).value = sub
+  ws.getCell(2, 1).font = { color: { argb: 'FF46586A' } }
+  g.head.forEach((h, i) => {
+    const c = ws.getRow(4).getCell(i + 1)
+    c.value = h
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1B2A3A' } }
+  })
+  g.rows.forEach((r, n) =>
+    r.forEach((v, i) => {
+      const c = ws.getRow(5 + n).getCell(i + 1)
+      c.value = (v && typeof v === 'object' ? toDate(v.date) : v) as never
+      if (v && typeof v === 'object') c.numFmt = 'dd/mm/yyyy'
+    }),
+  )
+  g.head.forEach((h, i) => (ws.getColumn(i + 1).width = Math.min(60, Math.max(h.length + 3, ...g.rows.map((r) => (typeof r[i] === 'string' ? (r[i] as string).length + 2 : 11))))))
+  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + g.rows.length, column: g.head.length } }
+  save(await wb.xlsx.writeBuffer(), fileName)
 }

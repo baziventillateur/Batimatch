@@ -22,6 +22,7 @@ import { personName, shortName } from '../../lib/person'
 import { useProjectContext } from '../../lib/projectContext'
 
 const CprdDashboard = lazy(() => import('./CprdDashboard'))
+const CprdAdvanced = lazy(() => import('./CprdAdvanced'))
 
 export async function copyText(text: string) {
   try {
@@ -103,6 +104,16 @@ export default function CprdProject() {
   const admin = info?.role === 'admin'
   const tab = ((params.get('t') as Tab | null) ?? 'entreprises') as Tab
   const setTab = (t: Tab) => setParams((p) => (t === 'entreprises' ? (p.delete('t'), p) : (p.set('t', t), p)), { replace: true })
+  // Suivi avancé : dans l'adresse, avec le viseur et l'entreprise choisis
+  const adv = params.get('avance') === '1'
+  const openAdv = (on: boolean, viseur?: string) =>
+    setParams((p) => {
+      for (const k of ['viseur', 'ent']) p.delete(k)
+      if (on) p.set('avance', '1')
+      else p.delete('avance')
+      if (viseur) p.set('viseur', viseur)
+      return p
+    })
   // Administrateur : bascule « Mes entreprises / Tout le projet »
   const [scope, setScope] = useState<'all' | 'mine'>('all')
   const mine = useCallback((s: CprdSheet) => !!profile && staffOf(s).some((x) => x.user_id === profile.id), [profile])
@@ -148,7 +159,7 @@ export default function CprdProject() {
     )
 
   return (
-    <div className="mx-auto flex max-w-[1100px] flex-col gap-3">
+    <div className={cx('mx-auto flex w-full flex-col gap-3', tab === 'suivi' && adv ? 'max-w-[1500px]' : 'max-w-[1100px]')}>
       <Link to="/" className="inline-flex items-center gap-1 self-start text-[0.8438rem] text-ink-2 hover:text-ink">
         <ChevronLeft size={15} /> Mes projets
       </Link>
@@ -233,7 +244,20 @@ export default function CprdProject() {
         ))}
       {tab === 'suivi' && (
         <Suspense fallback={<Loading label="Chargement du suivi" />}>
-          <CprdDashboard sheets={visible} today={today} onOpen={(id) => nav(`/cprd/s/${id}`)} onSend={(ids) => setSending({ ids, all: ids.length > 1 })} />
+          {sheets.length > 0 && (
+            <div className="inline-flex justify-self-start self-start rounded-[7px] border border-line-2 bg-paper p-0.5 text-[0.8125rem]" role="group" aria-label="Niveau de détail du suivi">
+              {([false, true] as const).map((v) => (
+                <button key={String(v)} type="button" aria-pressed={adv === v} className={cx('rounded-[5px] px-2.5 py-1 font-semibold', adv === v ? 'bg-sheet text-ink shadow-sm' : 'text-ink-3 hover:text-ink')} onClick={() => openAdv(v)}>
+                  {v ? '🔍 Suivi avancé' : '📊 Vue d’ensemble'}
+                </button>
+              ))}
+            </div>
+          )}
+          {adv && sheets.length > 0 ? (
+            <CprdAdvanced sheets={visible} today={today} project={info.name} mine={!admin || scope === 'mine'} />
+          ) : (
+            <CprdDashboard sheets={visible} today={today} onOpen={(id) => nav(`/cprd/s/${id}`)} onSend={(ids) => setSending({ ids, all: ids.length > 1 })} onParty={(key) => openAdv(true, key)} />
+          )}
         </Suspense>
       )}
       {tab === 'equipe' && <TeamTab projectId={pid} team={team} sheets={sheets} admin={admin} meId={profile?.id ?? ''} onChanged={load} onToast={setToast} />}

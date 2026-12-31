@@ -6,20 +6,19 @@ import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Toolt
 import { Send } from 'lucide-react'
 import { addDays, beyondLimit, currentVisa, docState, fmtShort, isDoc, kpis, staffLabel, versionIndex, type CprdRow, type CprdSheet } from '../../lib/cprd'
 import { HAND_ORDER, handOf, pointOf, toNudge } from '../../lib/cprdMail'
+import { OLD_DAYS, daysBetween } from '../../lib/cprdStats'
 import { cx } from '../../components/ui'
 import { HAND_ICON, ago, handTone } from './CprdProject'
 import { recentMail } from './SendDialog'
 import { sumKpis } from './parts'
 import { InfoTip } from './IndiceDialog'
 
-const DAY = 86_400_000
 /** Lundi de la semaine d'une date (AAAA-MM-JJ) */
 function monday(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`)
   const wd = (d.getUTCDay() + 6) % 7
   return addDays(iso, -wd)
 }
-const weeksBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / (7 * DAY))
 
 interface Doc {
   sheet: CprdSheet
@@ -43,9 +42,9 @@ const PERIODS = [
   { key: 'long', label: '6 mois', back: 16, ahead: 10 },
 ] as const
 
-export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheets: CprdSheet[]; today: string; onOpen: (id: string) => void; onSend: (ids: string[]) => void }) {
+export default function CprdDashboard({ sheets, today, onOpen, onSend, onParty }: { sheets: CprdSheet[]; today: string; onOpen: (id: string) => void; onSend: (ids: string[]) => void; /** Ouvre le suivi avancé sur ce viseur */ onParty: (key: string) => void }) {
   const docs = useMemo(() => docsOf(sheets), [sheets])
-  const k = useMemo(() => sumKpis(sheets.map((s) => kpis(s.rows, s.parties, s.visa_weeks, today))), [sheets, today])
+  const k = useMemo(() => sumKpis(sheets.map((s) => ({ ...kpis(s.rows, s.parties, s.visa_weeks, today), ...(s.status === 'validated' ? {} : { late: 0 }) }))), [sheets, today])
   const phone = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches
   const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>(phone ? 'near' : 'wide')
   const [week, setWeek] = useState<string | null>(null)
@@ -60,7 +59,7 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
       const w = addDays(m0, i * 7)
       const end = addDays(w, 6)
       const planned = docs.filter((d) => d.ref && d.ref >= w && d.ref <= end)
-      const late = planned.filter((d) => !d.row.sent && d.ref! < today)
+      const late = planned.filter((d) => !d.row.sent && d.ref! < today && d.sheet.status === 'validated')
       const sent = docs.filter((d) => d.row.sent && d.row.sent >= w && d.row.sent <= end)
       out.push({ week: w, label: fmtShort(w).slice(0, 5), planned: planned.length - late.length, late: late.length, sent: sent.length, now: i === 0, past: end < today })
     }
@@ -82,7 +81,7 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
         if (currentVisa(d.row, p.key)) continue
         const e = by.get(p.key) ?? { key: p.key, label: p.label, n: 0, old: 0 }
         e.n++
-        if (weeksBetween(d.row.sent, today) >= 3) e.old++
+        if (daysBetween(d.row.sent, today) > OLD_DAYS) e.old++
         by.set(p.key, e)
       }
     }
@@ -255,7 +254,7 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
                     {HAND_ICON[h.hand]} {h.label}
                   </span>
                 </td>
-                <td className={cx('num px-1 py-1.5 text-right', p.late.length > 0 && 'font-semibold text-bad')}>{p.late.length || '·'}</td>
+                <td className={cx('num px-1 py-1.5 text-right', s.status === 'validated' && p.late.length > 0 && 'font-semibold text-bad')}>{(s.status === 'validated' && p.late.length) || '·'}</td>
                 <td className={cx('num px-1 py-1.5 text-right max-sm:hidden', p.refused.length > 0 && 'font-semibold text-bad')}>{p.refused.length || '·'}</td>
                 <td className="num px-1 py-1.5 whitespace-nowrap max-md:hidden">{sk.next ? fmtShort(sk.next).slice(0, 5) : '·'}</td>
                 <td className="px-1 py-1.5 text-[0.75rem] whitespace-nowrap text-ink-3 max-md:hidden">{s.last_mail ? `${ago(s.last_mail.at)}${s.last_mail.by === 'auto' ? ' · auto' : ''}` : '·'}</td>
@@ -299,7 +298,8 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
             {pending.map((x) => {
               const max = Math.max(...pending.map((y) => y.n))
               return (
-                <li key={x.key} className="grid grid-cols-[4.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 text-[0.8125rem]">
+                <li key={x.key}>
+                  <button type="button" onClick={() => onParty(x.key)} title={`${x.label} : voir son suivi et ses documents`} className="grid w-full grid-cols-[4.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 rounded-[5px] text-left text-[0.8125rem] hover:bg-paper">
                   <span className="truncate font-semibold" title={x.label}>
                     {x.key}
                   </span>
@@ -311,6 +311,7 @@ export default function CprdDashboard({ sheets, today, onOpen, onSend }: { sheet
                     {x.n}
                     {x.old ? <span className="text-warn"> ({x.old})</span> : null}
                   </span>
+                  </button>
                 </li>
               )
             })}

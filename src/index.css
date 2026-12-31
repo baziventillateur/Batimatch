@@ -1931,3 +1931,24 @@ body.cprd-dragging * { cursor: grabbing !important; }
 @media (min-width: 1024px) { .offer-aside { position: sticky; top: 4.25rem; max-height: calc(100dvh - 5rem); overflow-y: auto; overscroll-behavior: contain; margin: -0.5rem; padding: 0.5rem; scrollbar-width: thin; } }
 /* Barre d'avancement du CPRD : refusé en rouge rayé, en retard en rouge plein */
 .docbar-ref { background: repeating-linear-gradient(135deg, var(--color-bad) 0 3px, color-mix(in srgb, var(--color-bad) 45%, white) 3px 6px); }
+
+/* ─── Suivi avancé du CPRD ──────────────────────────────────────────────────── */
+:root { --viz-ok: #1d7344; --viz-vao: #4fb583; --viz-ref: #b42318; --viz-wait: #2a78d6; --viz-old: #c97a12; }
+[data-theme='dark'] { --viz-ok: #23794f; --viz-vao: #4fb786; --viz-ref: #e0564a; --viz-wait: #4f94e8; --viz-old: #c98a24; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme='light'])) { --viz-ok: #23794f; --viz-vao: #4fb786; --viz-ref: #e0564a; --viz-wait: #4f94e8; --viz-old: #c98a24; } }
+.adv-filter { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.adv-filter > span { font-size: 0.75rem; font-weight: 600; color: var(--color-ink-2); }
+.adv-filter > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.adv-minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr)); gap: 0.5rem; }
+.adv-table th { padding: 0.3125rem 0.5rem; text-align: left; font-size: 0.7188rem; font-weight: 500; color: var(--color-ink-3); white-space: nowrap; background: var(--color-paper); }
+.adv-table th.text-right { text-align: right; } .adv-table th.text-center { text-align: center; }
+.adv-table td { padding: 0.3125rem 0.5rem; border-top: 1px solid var(--color-line-2); }
+.adv-table tbody tr:hover { background: var(--color-paper); }
+.adv-table th:first-child, .adv-table td:first-child { padding-left: 0.75rem; }
+@media (max-width: 639px) {
+  .adv-filter { grid-template-columns: 1fr; gap: 0.25rem; }
+  .adv-filter > div { flex-wrap: nowrap; overflow-x: auto; margin-inline: -0.75rem; padding-inline: 0.75rem; scrollbar-width: none; }
+  .adv-minis { grid-template-columns: 1fr 1fr; gap: 0.375rem; }
+  .adv-mini { align-items: flex-start; gap: 0.5rem; padding: 0.5rem; }
+  .adv-mini > span:first-child { zoom: 0.82; }
+}

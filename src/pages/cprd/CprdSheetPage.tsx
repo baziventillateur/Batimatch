@@ -108,7 +108,8 @@ export default function CprdSheetPage() {
   const [error, setError] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [notes, setNotes] = useState<CprdNote[]>([])
-  const [openRow, setOpenRow] = useState<string | null>(null)
+  // « ?doc= » (suivi avancé) : ouvre directement ce document
+  const [openRow, setOpenRow] = useState<string | null>(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('doc'))
   const [settings, setSettings] = useState(false)
   const [sending, setSending] = useState(false)
   const [cols, setCols] = useState(readCols)
